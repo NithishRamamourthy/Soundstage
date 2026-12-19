@@ -530,7 +530,7 @@ fn spec(cmd: &str) -> Option<Spec> {
         // "profiles" and "tests" are lists of strings, checked by the handler.
         "calib.start" => &[("trials", Num, false)],
         "calib.answer" => &[("trial", Num, true), ("azimuth", Num, true), ("elevation", Num, true), ("distanceBin", Str, false)],
-        "calib.next" | "calib.replay" | "calib.stop" | "calib.history" => &[],
+        "calib.status" | "calib.next" | "calib.replay" | "calib.stop" | "calib.history" => &[],
         "calib.result" => &[("runId", Str, false)],
         "calib.apply" => &[("profile", Str, true), ("runId", Str, false)],
         _ => return None,
