@@ -210,7 +210,7 @@
       h("section", { class: "card eqp-main", "data-search": "eq-curve" },
         h("div", { class: "card-head" },
           h("div", null,
-            h("h2", null, "Soundstage EQ", preview ? h("span", { class: "pill-soft eqp-preview", title: "Browser preview: made-up data, not the engine" }, "Preview") : null),
+            h("h2", null, "Soundstage EQ", null /* the shell shows the Preview badge */),
             h("p", { class: "hint", text: "Software EQ inside Soundstage, after spatial rendering. It is separate from the headphones' own EQ on the Headphones page; both can be used together." })),
           h("div", { class: "eqp-headright" },
             h("label", { class: "eqp-inline" }, h("span", { text: "Processing" }), h("span", { class: "switch" }, masterToggle, h("span"))),

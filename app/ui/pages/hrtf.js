@@ -97,7 +97,7 @@
       banner,
       h("div", { class: "grid hr-grid" },
         h("section", { class: "card hr-listcard", "data-search": "hrtf-list" },
-          h("div", { class: "card-head" }, h("div", null, h("h2", null, "Ear profiles", preview ? h("span", { class: "pill-soft hr-preview", title: "Browser preview: made-up data, not the engine" }, "Preview") : null), h("p", { class: "hint", text: "HRTF sets the measured renderer can use." }))),
+          h("div", { class: "card-head" }, h("div", null, h("h2", null, "Ear profiles", null /* the shell shows the Preview badge */), h("p", { class: "hint", text: "HRTF sets the measured renderer can use." }))),
           search,
           h("div", { class: "hr-filters" }, h("div", { class: "select-wrap compact" }, originSel), h("div", { class: "select-wrap compact" }, datasetSel)),
           countLine, list, libLine),
