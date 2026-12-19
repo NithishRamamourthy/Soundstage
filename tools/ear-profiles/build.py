@@ -62,6 +62,18 @@ SUBJECTS = [
 RATE = 48000
 TAPS = 192          # 4 ms at 48 kHz: the onset plus everything the engines keep
 
+# index.json metadata (schema 2; read by engine/src/dsp/hrtf_set.rs). Older readers
+# (the classic C# engine) use only id, name, file and source and ignore the rest.
+INDEX_SCHEMA = 2
+PROFILE_VERSION = 1  # bump when a pack is rebuilt with different processing
+SOURCE_URL = "https://zenodo.org/records/12092466"
+ATTRIBUTION = (
+    'C. Armstrong, L. Thresh, D. Murphy and G. Kearney, "A Perceptual Evaluation of Individual and '
+    'Non-Individual HRTFs: A Case Study of the SADIE II Database", Applied Sciences 8(11), 2029, 2018. '
+    "SADIE II Database, Audio Lab, University of York, Apache License 2.0. Repacked by "
+    f"tools/ear-profiles/build.py (half sphere, diffuse-field equalized, {TAPS} samples)."
+)
+
 
 def az_step(el):
     """Azimuth spacing kept for a ring: denser near the ear plane, as in the MIT set."""
@@ -234,6 +246,17 @@ def build(subject, md5, label, out_dir, cache):
         "name": label,
         "file": file_name,
         "source": f"SADIE II subject {subject}",
+        "dataset": "SADIE II",
+        "subject": subject,
+        "licence": "Apache-2.0",
+        "sourceUrl": SOURCE_URL,
+        "attribution": ATTRIBUTION,
+        "sampleRate": RATE,
+        "rings": len(rings),
+        "directions": count,
+        "taps": TAPS,
+        "version": PROFILE_VERSION,
+        "formatVersion": 1,
         "sha256": hashlib.sha256(data).hexdigest(),
     }
 
@@ -247,7 +270,8 @@ def main():
     open(os.path.join(out_dir, "SADIE-LICENSE.txt"), "wb").write(lic)
     profiles = [build(s, m, n, out_dir, cache) for s, m, n in SUBJECTS]
     index = {
-        "source": "SADIE II Database, University of York, Apache License 2.0, https://zenodo.org/records/12092466",
+        "schemaVersion": INDEX_SCHEMA,
+        "source": f"SADIE II Database, University of York, Apache License 2.0, {SOURCE_URL}",
         "profiles": profiles,
     }
     with open(os.path.join(out_dir, "index.json"), "w", newline="\n") as f:
