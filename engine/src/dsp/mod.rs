@@ -5,6 +5,8 @@ pub mod fft;
 pub mod fx;
 pub mod hrtf;
 pub mod hrtf_set;
+pub mod ir;
+pub mod room;
 pub mod simple;
 pub mod timbre;
 
