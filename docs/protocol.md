@@ -1,0 +1,307 @@
+# Engine protocol
+
+The Soundstage app (the Tauri shell in `app/`) runs one of two engine programs and talks to it over the engine's
+standard input and output:
+
+| Engine | Program | Source |
+| --- | --- | --- |
+| Rust (default) | `soundstage-engine.exe` | `engine/src/service/` |
+| Classic (fallback) | `soundstage-engine-classic.exe` | `src/Soundstage.Service/` |
+
+Both speak the same protocol, described here. The protocol is local only: there is no socket, port or network
+listener; the engine reads commands from the pipe the app opened when it started it.
+
+- **App to engine:** one JSON object per line on stdin: `{"cmd": "name", ...arguments}`.
+- **Engine to app:** one JSON object per line on stdout: `{"type": "name", "data": ...}`.
+- Nothing else is written to stdout. Diagnostics go to stderr, which the app copies to `engine.log` in its log
+  folder (started afresh past 1 MB).
+- Lines are UTF-8 and end with `\n` (a trailing `\r` is ignored).
+
+## Versions
+
+| Protocol | What it adds |
+| --- | --- |
+| 1 | Commands and events as listed below, without request ids. |
+| 2 | Optional request ids with exactly one `reply` each, error codes, input limits and argument checks, `hello` answered with `engineInfo`, `health` and `protocolError` events, profile commands (Rust engine). |
+
+Protocol 2 is backward compatible: a client that never sends an `id` sees the same events as before, plus three new
+event types (`engineInfo`, `health`, `protocolError`) it can ignore. A client says which protocol it speaks in
+`hello`; an engine that predates protocol 2 sends no `engineInfo`, which is how a client can tell.
+
+## Requests and replies (protocol 2)
+
+Any command may carry an `"id"`: a number, or a string of 1 to 128 characters. A command with an id gets **exactly
+one** reply event:
+
+```json
+{"type": "reply", "data": {"id": 7, "ok": true, "result": {"isOn": true, "testing": false, "error": null}}}
+{"type": "reply", "data": {"id": "ui-8", "ok": false, "error": {"code": "invalid_argument", "message": "\"on\" must be true or false."}}}
+```
+
+- The id is echoed exactly as sent.
+- An id of the wrong type (object, array, boolean, empty or too-long string) is answered with `"id": null` and
+  `invalid_argument`.
+- If the engine stops before a queued command runs, the command is answered with `internal`.
+- For app commands, the reply is sent after the command has been carried out on the engine's command thread, so
+  the `state` event it caused comes first. Work that continues in the background (a device refresh, a tracker
+  repair) reports its outcome in later `state` events.
+- Headphone commands (`hp.*`) go to their own Bluetooth queue. Their reply, `{"accepted": true}`, means the command
+  was checked and queued; the headphones' answer arrives as the next `headphones` event, or as an `error` event if
+  they refuse the change.
+
+**`selectOutput` and `selectSource`** have always used `"id"` for the device. For them the device goes in
+`"deviceId"` and `"id"` is the request id. Without `"deviceId"`, `"id"` is the device and the command carries no
+request id (protocol 1).
+
+```json
+{"cmd": "selectOutput", "id": "{0.0.0.00000000}.{…}"}                 // protocol 1
+{"cmd": "selectOutput", "deviceId": "{0.0.0.00000000}.{…}", "id": 12}  // protocol 2
+```
+
+### Error codes
+
+| Code | Meaning |
+| --- | --- |
+| `bad_json` | The line is not valid JSON, or not UTF-8. |
+| `not_object` | The line is JSON but not an object. |
+| `line_too_long` | The line is longer than 64 KiB. |
+| `too_deep` | Objects and arrays nest deeper than 32 levels. |
+| `unknown_command` | No command by that name. |
+| `invalid_argument` | A missing or wrongly typed argument, a value out of range, an unknown setting key, an invalid profile name or path. |
+| `busy` | 256 app commands are already waiting; try again shortly. |
+| `device_not_found` | The audio device the command names is not present. |
+| `not_found` | The named profile (or export folder) does not exist. |
+| `already_exists` | A profile or file by that name already exists. |
+| `unsupported` | This engine does not support the command (profiles on the classic engine), or the file is from a newer Soundstage. |
+| `io` | Reading or writing a file failed. |
+| `internal` | The command failed inside the engine, or the engine stopped before it ran. |
+
+Replies may in future carry other codes; clients should treat an unknown code like `internal`.
+
+### Limits and checks
+
+- **Line length:** 64 KiB. A longer line is skipped as it arrives, without being stored, and reported as a
+  `protocolError` (`line_too_long`).
+- **Nesting:** 32 levels of objects and arrays.
+- **Strings:** arguments up to 4096 characters; ids up to 128.
+- **Arguments:** every command in the tables below has its argument types checked. With an id, a bad argument is
+  answered with `invalid_argument` and the command is not run. Without an id the command runs exactly as in
+  protocol 1 (missing or wrongly typed values fall back to their defaults) and the problem is logged.
+- **Unknown commands:** with an id, `unknown_command`; without an id, a log line, as before.
+- **Queue:** the engine never blocks reading stdin. At most 256 app commands wait for the command thread; more are
+  answered with `busy` (or dropped with a log line when they carry no id). Lines that are not commands are skipped.
+  A command whose handler fails is caught; the engine carries on.
+
+Lines that cannot be tied to an id (`bad_json`, `not_object`, `line_too_long`, `too_deep`) are logged, counted in
+`health` and sent as a `protocolError` event.
+
+## Commands
+
+Arguments marked *required* must be present when the command has an id.
+
+### Session and devices
+
+| Command | Arguments | Reply result | Effect |
+| --- | --- | --- | --- |
+| `hello` | `protocol` (number, optional, default 1), `client` (string, optional) | the `engineInfo` data | Sends `state`, `headphones` and `engineInfo`. |
+| `refreshDevices` | `force` (bool, optional): forget cached channel counts | `{}` | Lists audio devices in the background; a `state` follows. |
+| `selectOutput` | `deviceId` (string) or, in protocol 1, `id` | `{"outputId"}` or `device_not_found` | Chooses the headphones; restarts a running session. |
+| `selectSource` | `deviceId` (string) or, in protocol 1, `id` | `{"sourceId"}` or `device_not_found` | Chooses the virtual device to capture; restarts a running session. |
+| `setSpatial` | `on` (bool, required) | `{"isOn", "testing", "error"}` | Turns spatial audio on or off. A failure to start shows in `error` and in `state`. |
+| `toggleSpatial` | none | same as `setSpatial` | Turns spatial audio on if off, off if on. |
+| `testSound` | none | same as `setSpatial` | Starts or stops the test sound. |
+| `recenter` | none | `{}` | Takes the current head direction as straight ahead. |
+| `directCompare` | `on` (bool, required) | `{"on"}` | Plays the capture without spatial processing, for comparison. |
+| `fixTracker` | none | `{}` | Repairs the head tracker's driver binding (asks for administrator rights); the outcome follows in `state`. |
+| `dismissError` | none | `{}` | Clears the error shown in `state`. |
+| `setSetting` | `key` (string, required), `value` (bool, number or string, required) | `{"key"}` | Changes one setting (table below). Unknown keys are `invalid_argument`. |
+| `shutdown` | none | `{}` | Restores the Windows output, releases the headphones, sends `bye` and exits. Closing stdin does the same. The app's window may not send this; the shell does. |
+
+`setSetting` keys and value types:
+
+| Key | Type | Range / effect |
+| --- | --- | --- |
+| `tracking` | bool | Head tracking on or off. |
+| `autoCenter` | bool | Slowly re-centre when the head stays turned. |
+| `predictionMs` | number | 0 to 250; how far ahead head motion is predicted. |
+| `measuredModel` | bool | Measured ear responses (true) or the simple head model; restarts a running session. |
+| `earProfile` | string | An id from `state.earProfiles`; unknown ids are `invalid_argument`. Restarts a running session. |
+| `roomPercent` | number | 0 to 100; amount of room sound. |
+| `matchDirect` | bool | Match the spatial mix's tone and level to plain playback. |
+| `autoSwitchOutput` | bool | Point Windows at the capture device while spatial audio is on. |
+| `latency` | number | 0 lowest, 1 balanced, 2 safest; restarts a running session. |
+| `engine` | number | 0 Rust engine, 1 classic engine; the app switches engines when it sees the new value. |
+| `closeToTray` | bool | Closing the window keeps Soundstage in the tray. |
+| `hotkeys` | bool | Ctrl+Alt+S / R / N system-wide shortcuts. |
+| `checkForUpdates` | bool | Ask GitHub for a newer release at startup. |
+
+### Headphones
+
+All go to the headphones' Bluetooth queue; see the reply rule above. Values follow what the headphones report in
+the `headphones` event.
+
+| Command | Arguments |
+| --- | --- |
+| `hp.connect` | none: look for the headphones and connect now. |
+| `hp.noise` | `mode` (`"nc"`, `"ambient"` or `"off"`), `ambientLevel` (number), `focusOnVoice` (bool), `autoAmbient` (bool), all optional. |
+| `hp.toggleNoise` | none: noise cancelling to ambient sound and back. |
+| `hp.setNoiseMode` | `mode` (required): keeps the current ambient options. |
+| `hp.eqPreset` | `value` (number, required): a value from `eq.presets`. |
+| `hp.eqBands` | `steps` (array of up to 64 numbers, required): band levels as the headphones count them. |
+| `hp.speakToChat`, `hp.dsee`, `hp.pauseWhenRemoved` | `on` (bool, required). |
+| `hp.priority`, `hp.autoPowerOff`, `hp.volume` | `value` (number, required). |
+| `hp.switch` | `slot` (number, required, 0xD1 to 0xD4 as listed in `switches`), `on` (bool, required). |
+| `hp.powerOff` | none. The app asks the user to confirm first. |
+
+### Profiles (Rust engine)
+
+The classic engine answers every `profile.*` command with `unsupported`. Profiles are described in
+[configuration.md](configuration.md#profiles). Names are 1 to 64 characters with no path separators, no
+`< > : " | ? *`, no control characters, no leading or trailing dot, and not a name Windows reserves (`CON`, `NUL`,
+`COM1` and so on). Names are matched without regard to case.
+
+| Command | Arguments | Reply result |
+| --- | --- | --- |
+| `profile.list` | none | `{"profiles": [{"name", "active"}], "active"}` |
+| `profile.create` | `name` (required), `from` (`"current"` default, or `"default"`) | `{"name"}`; `already_exists` if taken |
+| `profile.saveCurrent` | `name` (required) | `{"name", "created"}`: replaces a profile of that name, or creates one |
+| `profile.apply` | `name` (required) | `{"name", "changed": [keys], "restarted": bool, "notes": [text]}` |
+| `profile.delete` | `name` (required) | `{"name"}` |
+| `profile.duplicate` | `name`, `newName` (required) | `{"name"}` (the new one) |
+| `profile.rename` | `name`, `newName` (required) | `{"name", "from"}`; a change of case only is allowed |
+| `profile.import` | `path` (required), `name` (optional), `overwrite` (bool, optional) | `{"name"}` |
+| `profile.export` | `name`, `path` (required), `overwrite` (bool, optional) | `{"name", "path"}` |
+
+`profile.apply` merges the profile over the current settings and puts them into effect through the same paths as
+`setSetting`. A running session restarts only when something that needs a restart changed (`restarted` says
+whether it did). A device the profile names that is not connected, or an ear profile this build does not have,
+keeps the current choice and is explained in `notes`.
+
+Import and export paths must be absolute, end in `.json`, contain no `..`, and not be network or device paths
+(`\\server\share`, `\\.\…`). Imports are capped at 256 KiB and must be Soundstage profile files of a format version
+this engine understands. Export writes only into a folder that exists, and replaces an existing file only with
+`overwrite: true` and only if that file is itself a Soundstage profile.
+
+After every profile change except `list`, a `profiles` event carries the new list.
+
+## Events
+
+### `state`
+
+Sent whenever something the window shows changes.
+
+```json
+{
+  "version": "0.5.0", "engine": "rust",
+  "isOn": false, "isRunning": false, "testing": false, "directCompare": false, "isFixing": false, "trackerMissing": false,
+  "statusText": "Off", "statusKind": "idle",
+  "error": null,
+  "devices": [{"id": "…", "name": "…", "channels": 8, "maxChannels": 8, "sampleRate": 48000}],
+  "outputId": "…", "sourceId": "…",
+  "sourceLayoutText": "Set to 7.1 surround.", "canSetUpSurround": false, "noVirtualDevice": false, "sourceHint": "…",
+  "layout": {"names": ["FL", "FR"], "azimuth": [-30, 30], "isLfe": [false, false]},
+  "update": {"version": "0.6.0", "url": "https://github.com/NithishRamamourthy/soundstage/releases/…"},
+  "earProfiles": [{"id": "mit-kemar", "name": "…", "source": "…"}],
+  "settings": {"tracking": true, "autoCenter": true, "predictionMs": 100, "measuredModel": true, "earProfile": "mit-kemar",
+               "roomPercent": 15, "matchDirect": true, "autoSwitchOutput": true, "closeToTray": true, "hotkeys": true,
+               "checkForUpdates": true, "latency": 0, "engine": 0}
+}
+```
+
+`engine` is `"rust"` or `"classic"`. `statusKind` is `idle`, `ok`, `warn` or `error`. `layout` and `update` may be
+`null`. `error` also carries a problem found when loading the settings file (see configuration.md).
+
+### `status`
+
+About 30 times a second: `running`, `yaw`, `pitch`, `roll` (degrees), `trackerRate` (head tracker reports per
+second), `tracked`, `inputDb`, `outputDb`, `peaks` (per channel), `bufferMs`, `underruns`, `latencyMs`, `targetMs`.
+These are measured by the engine while it runs.
+
+### `headphones`
+
+`{"connected": false, "connecting": bool, "status": "…"}` when no headphones are connected; otherwise also `model`,
+`firmware`, `battery`, `charging`, `codec`, `noise` (`supported`, `mode`, `ambientLevel`, `focusOnVoice`,
+`autoAmbientSupported`, `autoAmbient`), `eq` (`supported`, `preset`, `bands`, `centre`, `presets`), `speakToChat`,
+`dsee`, `pauseWhenRemoved`, `priority`, `autoPowerOff`, `autoPowerOffOptions`, `volume` and `switches`
+(`slot`, `name`, `on`). Values are what the headphones report; fields they do not report are `null`.
+
+### `engineInfo` (protocol 2)
+
+Sent in answer to every `hello`, and the `result` of a `hello` with an id:
+
+```json
+{"protocol": 2, "minProtocol": 1, "engine": "rust", "version": "0.5.0", "schemaVersion": 2,
+ "capabilities": ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "headphones"],
+ "client": "soundstage-app 0.5.0", "clientProtocol": 2}
+```
+
+`capabilities` lists what this engine supports; clients should check it rather than the engine name. The classic
+engine lists `protocol.ids`, `protocol.errors`, `protocol.health`, `settings.schema` and `headphones`. Other
+features add their own strings.
+
+### `health` (protocol 2)
+
+Every 5 seconds, from a thread of its own so it keeps coming even if the command thread is stuck:
+
+```json
+{"engine": "rust", "protocol": 2, "uptimeSec": 125, "pendingCommands": 0, "commandsHandled": 42, "protocolErrors": 0,
+ "lastError": {"code": "invalid_argument", "message": "…", "atSec": 97}}
+```
+
+All values are counted by the engine. `pendingCommands` is the number of app commands waiting for the command
+thread; a value that keeps growing means it is stuck. `lastError` is `null` until something fails.
+
+### `protocolError` (protocol 2)
+
+`{"code": "bad_json", "message": "…"}` for a line that could not be read as a command and had no usable id.
+
+### `profiles` (protocol 2, Rust engine)
+
+The same data as the `profile.list` result, after each change.
+
+### `error`, `fatal`, `bye`
+
+- `error`: `{"message": "…"}`, sometimes with a `code` (`settings_unreadable`). Something failed that the user should
+  know about.
+- `fatal` (classic engine): `{"message": "…"}` just before the process exits on an unhandled exception.
+- `bye`: `null`, the last event after `shutdown`.
+
+`engineState` notifications are not part of protocol 2 yet; engine state changes arrive as `state` events.
+
+## The app's side
+
+The Tauri shell (`app/src-tauri/src/engine.rs`) says `hello` with `"protocol": 2` and an id beginning `shell-` when
+it starts an engine, keeps the latest `state`, `headphones`, `engineInfo` and `health`, and forwards events to the
+window as `engine://state`, `engine://headphones`, `engine://status`, `engine://error`, `engine://info`,
+`engine://health`, `engine://profiles`, `engine://protocol-error` and `engine://reply`. Replies to `shell-` ids are
+the shell's own and are not forwarded. `engine_snapshot` returns `state`, `headphones`, `forcedClassic`,
+`engineInfo`, `capabilities` (an empty list for an engine without protocol 2) and `health`.
+
+The window sends commands with the `engine_send` command, which accepts only a JSON object with a `cmd` of letters,
+digits, `.` and `_` (at most 64 characters), an optional number or short string `id` that does not start with
+`shell-`, at most 64 KiB in all, and never `shutdown`.
+
+In `app/ui/bridge.js`:
+
+```js
+Bridge.send({ cmd: "recenter" });                                  // protocol 1, no reply
+const result = await Bridge.request("profile.apply", { name: "Gaming" });
+try { await Bridge.request("setSpatial", { on: true }, 5000); }
+catch (e) { console.log(e.code, e.message); }                      // engine code, "timeout", "engine_down" or "send_failed"
+```
+
+`request` gives each request an id `ui-<n>`, resolves with the reply's `result`, rejects with an `Error` carrying
+`.code`, times out after 10 s by default, and rejects every waiting request when the engine stops. For
+`selectOutput` and `selectSource` it moves `id` to `deviceId` itself.
+
+## Trying it by hand
+
+```sh
+cd engine
+cargo build --release
+printf '%s\n' '{"cmd":"hello","protocol":2,"id":1}' '{"cmd":"profile.list","id":2}' '{"cmd":"shutdown","id":3}' \
+  | target/release/soundstage-engine
+```
+
+On Linux the engine runs without audio devices or headphones, which is enough to exercise the protocol and the
+settings and profile files (it uses `$HOME/.config/Soundstage` there instead of `%AppData%\Soundstage`).
