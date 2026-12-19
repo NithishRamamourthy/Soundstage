@@ -1,0 +1,65 @@
+# Checks the dependencies of both engines and the app against public advisory databases:
+# RustSec (cargo audit) for engine/Cargo.lock and app/src-tauri/Cargo.lock, and NuGet's
+# advisories (dotnet list package --vulnerable) for the C# projects.
+#
+# A known vulnerability fails this workflow. "Unmaintained" and similar RustSec warnings are
+# printed but do not fail it. build.yml calls it on every push and pull request, but does not
+# make the build or release wait for it, so an advisory published overnight flags the
+# pull request without stopping an urgent fix. It also runs weekly on main, because new
+# advisories appear without any change to the code.
+name: audit
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'   # Mondays 04:17 UTC
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_AUDIT_VERSION: 0.23.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo-audit
+        id: cache-audit
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-${{ env.CARGO_AUDIT_VERSION }}-${{ runner.os }}
+
+      - name: Install cargo-audit
+        if: steps.cache-audit.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked
+
+      - name: Audit the Rust engine's dependencies
+        working-directory: engine
+        run: cargo audit
+
+      - name: Audit the Tauri app's dependencies
+        if: ${{ !cancelled() }}
+        working-directory: app/src-tauri
+        run: cargo audit
+
+      - uses: actions/setup-dotnet@v4
+        if: ${{ !cancelled() }}
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Audit the C# projects' NuGet packages
+        if: ${{ !cancelled() }}
+        run: |
+          dotnet restore Soundstage.slnx -p:EnableWindowsTargeting=true --nologo
+          dotnet list Soundstage.slnx package --vulnerable --include-transitive | tee nuget-audit.txt
+          # dotnet list exits 0 even when it finds something, so look at what it printed.
+          if grep -q "has the following vulnerable packages" nuget-audit.txt; then
+            echo "::error::NuGet packages with known vulnerabilities; see the list above."
+            exit 1
+          fi

@@ -1,8 +1,23 @@
 name: build
 
-# Builds both engines (the Rust one and the classic C# one), runs their self-tests,
-# builds the Tauri app and its installer, and uploads them. When main (or a v* tag) has a version in app/package.json that has no
-# GitHub release yet, it also publishes one. To release, raise the version and merge.
+# Checks, builds and releases Soundstage.
+#
+#   checks   (Linux, fast)  Rust unit tests, both engines' self-tests, the C# unit tests,
+#                           the cross-engine conformance suite, a Windows compile check of
+#                           the Rust engine, and the interface's script syntax and element
+#                           ids. Clippy and rustfmt run as reports that do not block yet.
+#   audit    (Linux)        Known vulnerabilities in Rust and NuGet dependencies
+#                           (.github/workflows/audit.yml). Reported, not waited for.
+#   build    (Windows)      Needs checks, so a failing test stops a release. Builds both
+#                           engines (the Rust one and the classic C# one), runs their
+#                           self-tests and the C# tests again on Windows, builds the Tauri
+#                           app, its installer and the portable zip, checks what is inside
+#                           them and writes SHA256SUMS.txt.
+#   release  (Linux)        When main (or a v* tag) has a version in app/package.json that
+#                           has no GitHub release yet, publishes one with the downloads,
+#                           SHA256SUMS.txt and notes made from .github/release-notes.md plus
+#                           the commits since the previous release. To release, raise the
+#                           version and merge.
 on:
   push:
     branches: [ main ]
@@ -18,7 +33,101 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # ---- Rust engine ----
+      - name: Rust engine unit tests
+        run: cargo test --release --locked --manifest-path engine/Cargo.toml
+
+      - name: Rust engine self-test (Linux build)
+        run: |
+          cargo build --release --locked --manifest-path engine/Cargo.toml
+          engine/target/release/soundstage-engine --selftest
+
+      - name: Rust engine compiles for Windows
+        # Catches errors in the cfg(windows) code before the slower Windows job does.
+        run: cargo check --release --locked --manifest-path engine/Cargo.toml --target x86_64-pc-windows-msvc
+
+      - name: Clippy report (not blocking yet)
+        # Becomes blocking once the existing findings are fixed; see docs/testing.md.
+        continue-on-error: true
+        run: |
+          set +e
+          cargo clippy --release --locked --manifest-path engine/Cargo.toml --target x86_64-pc-windows-msvc -- -D warnings > clippy.txt 2>&1
+          code=$?
+          cat clippy.txt
+          n=$(grep -E '^error(\[|:)' clippy.txt | grep -vc 'could not compile')
+          echo "### Clippy (Rust engine, Windows target): $([ $code -eq 0 ] && echo clean || echo "$n finding(s), not blocking yet")" >> "$GITHUB_STEP_SUMMARY"
+          exit $code
+
+      - name: rustfmt report (not blocking yet)
+        # The code has not been run through rustfmt yet; this becomes blocking once it is.
+        continue-on-error: true
+        run: |
+          set +e
+          cargo fmt --manifest-path engine/Cargo.toml --check > fmt-engine.txt 2>&1; e=$?
+          cargo fmt --manifest-path app/src-tauri/Cargo.toml --check > fmt-app.txt 2>&1; a=$?
+          echo "### rustfmt: engine $(grep -c '^Diff in' fmt-engine.txt) hunk(s), app $(grep -c '^Diff in' fmt-app.txt) hunk(s) to format (not blocking yet)" >> "$GITHUB_STEP_SUMMARY"
+          [ $e -eq 0 ] && [ $a -eq 0 ]
+
+      # ---- classic C# engine ----
+      - name: Build the C# projects (warnings are errors)
+        run: dotnet build Soundstage.slnx -c Release -p:EnableWindowsTargeting=true -warnaserror --nologo
+
+      - name: C# unit tests
+        run: dotnet test src/Soundstage.Tests/Soundstage.Tests.csproj -c Release --no-build --nologo --logger "console;verbosity=normal"
+
+      - name: Classic engine self-test (on Linux)
+        run: dotnet src/Soundstage.Cli/bin/Release/net10.0-windows/soundstage-cli.dll --selftest
+
+      # ---- both engines ----
+      - name: Cross-engine conformance
+        # Contract checks (protocol, settings file, layout, ear profile list) block. Numeric
+        # parity between the engines only warns while wave-1 DSP work lands in the Rust
+        # engine first; see tests/conformance/README.md.
+        run: python3 tests/conformance/conformance.py --parity warn --json conformance.json
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: conformance-report
+          path: conformance.json
+          if-no-files-found: ignore
+
+      # ---- interface ----
+      - name: Interface scripts parse
+        run: for f in app/ui/*.js; do echo "node --check $f"; node --check "$f"; done
+
+      - name: Interface element ids and references
+        run: python3 tools/check-ui.py
+
+  audit:
+    uses: ./.github/workflows/audit.yml
+
   build:
+    needs: checks
     runs-on: windows-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -68,6 +177,13 @@ jobs:
       - name: Run the classic engine self-test
         run: src\Soundstage.Cli\bin\Release\net10.0-windows\soundstage-cli.exe --selftest
 
+      - name: Run the C# unit tests on Windows
+        run: dotnet test src\Soundstage.Tests\Soundstage.Tests.csproj -c Release --no-build --nologo
+
+      - name: Compare the engines' self-tests on Windows
+        # The suite's protocol part runs only on Linux, where there are no audio devices.
+        run: python tests/conformance/conformance.py --parity warn
+
       - name: Publish the classic engine as one file
         run: >
           dotnet publish src\Soundstage.Service\Soundstage.Service.csproj -c Release -r win-x64
@@ -105,6 +221,60 @@ jobs:
           Compress-Archive -Path dist\portable\* -DestinationPath dist\out\Soundstage-portable.zip
           Get-ChildItem dist\out | Format-Table Name, Length
 
+      - name: Check the downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $problems = @()
+          $minBytes = 10MB   # two engines (one with the .NET runtime inside) and the app
+          foreach ($name in 'Soundstage-Setup.exe', 'Soundstage-portable.zip') {
+            $f = Get-Item "dist\out\$name" -ErrorAction SilentlyContinue
+            if (-not $f) { $problems += "$name is missing"; continue }
+            if ($f.Length -lt $minBytes) { $problems += "$name is only $($f.Length) bytes" }
+          }
+          $head = [System.IO.File]::ReadAllBytes("$PWD\dist\out\Soundstage-Setup.exe")[0..1]
+          if ([System.Text.Encoding]::ASCII.GetString($head) -ne 'MZ') { $problems += "Soundstage-Setup.exe is not a Windows program" }
+
+          $x = Join-Path $env:RUNNER_TEMP 'portable-check'
+          if (Test-Path $x) { Remove-Item -Recurse -Force $x }
+          Expand-Archive dist\out\Soundstage-portable.zip -DestinationPath $x
+          $required = 'Soundstage.exe', 'soundstage-engine.exe', 'soundstage-engine-classic.exe',
+                      'LICENSE', 'NOTICE.md', 'sony-head-tracker.LICENSE.txt',
+                      'ear-profiles\index.json', 'ear-profiles\SADIE-LICENSE.txt'
+          foreach ($r in $required) { if (-not (Test-Path (Join-Path $x $r))) { $problems += "portable zip lacks $r" } }
+          $indexPath = Join-Path $x 'ear-profiles\index.json'
+          if (Test-Path $indexPath) {
+            $index = Get-Content $indexPath -Raw | ConvertFrom-Json
+            foreach ($p in $index.profiles) {
+              $pack = Join-Path $x "ear-profiles\$($p.file)"
+              if (-not (Test-Path $pack)) { $problems += "portable zip lacks ear-profiles\$($p.file)"; continue }
+              if ($p.sha256 -and ((Get-FileHash $pack -Algorithm SHA256).Hash.ToLower() -ne $p.sha256)) {
+                $problems += "ear-profiles\$($p.file) does not match its sha256 in index.json"
+              }
+            }
+          }
+          # The packaged engines must start and report this version.
+          foreach ($exe in 'soundstage-engine.exe', 'soundstage-engine-classic.exe') {
+            $path = Join-Path $x $exe
+            if (-not (Test-Path $path)) { continue }
+            $v = (& $path --version | Out-String).Trim()
+            if ($v -ne $env:VERSION) { $problems += "$exe --version printed '$v', expected $env:VERSION" }
+          }
+          if ($problems) {
+            $problems | ForEach-Object { Write-Host "::error::$_" }
+            throw "The downloads failed $($problems.Count) check(s)."
+          }
+          Write-Host "Installer and portable zip look complete."
+
+      - name: Write SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          # Same format as sha256sum: lower-case hash, two spaces, file name, LF line ends.
+          $lines = Get-ChildItem dist\out -File | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object Name |
+            ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
+          [System.IO.File]::WriteAllText("$PWD\dist\out\SHA256SUMS.txt", (($lines -join "`n") + "`n"))
+          Get-Content dist\out\SHA256SUMS.txt
+
       - uses: actions/upload-artifact@v4
         with:
           name: Soundstage-${{ env.VERSION }}
@@ -119,10 +289,16 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the notes list the commits since the previous release tag
       - uses: actions/download-artifact@v4
         with:
+          # Only the downloads; the conformance report is not part of a release.
+          name: Soundstage-${{ needs.build.outputs.version }}
           path: out
-          merge-multiple: true
+      - name: Verify the downloads against SHA256SUMS.txt
+        working-directory: out
+        run: sha256sum --check --strict SHA256SUMS.txt
       - name: Publish a release for a new version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -133,5 +309,8 @@ jobs:
             echo "Release $tag already exists, so there is nothing new to publish."
             exit 0
           fi
+          python3 tools/release-notes.py --version "$VERSION" --ref "$GITHUB_SHA" \
+            --static .github/release-notes.md --sums out/SHA256SUMS.txt --out "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md"
           gh release create "$tag" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Soundstage $VERSION" --notes-file .github/release-notes.md
+            --title "Soundstage $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"
