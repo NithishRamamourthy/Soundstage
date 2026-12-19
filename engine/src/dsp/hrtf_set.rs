@@ -126,6 +126,18 @@ impl ProfileInfo {
         self.file.as_deref()
     }
 
+    /// The short form sent with every state event.
+    pub fn summary_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id,
+            "name": self.name,
+            "source": self.source,
+            "dataset": self.dataset,
+            "licence": self.licence,
+            "origin": self.origin.as_str(),
+        })
+    }
+
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "id": self.id,
