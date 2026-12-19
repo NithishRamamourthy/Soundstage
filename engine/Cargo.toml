@@ -43,6 +43,12 @@ features = [
     "Win32_Networking_WinHttp",
 ]
 
+# The COM callback for device notifications (IMMNotificationClient) is written with the
+# `implement` macro, whose generated code refers to windows-core directly. It is already
+# part of the build through the windows crate.
+[target.'cfg(windows)'.dependencies.windows-core]
+version = "0.62"
+
 [profile.release]
 codegen-units = 1
 lto = true
