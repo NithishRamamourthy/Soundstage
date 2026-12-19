@@ -8,23 +8,41 @@ table) when you test a model.
 
 ## Headphones
 
+Nothing in this table has been run on hardware in this development cycle. "Implemented,
+hardware testing pending" means the code exists with evidence that the message layout is the
+model's own; "not verified" means the code was written for another model and is disabled on
+this one (unless the user turns on *Allow unverified controls* on the Devices page, which is
+labelled experimental). The full per-feature table and the evidence behind it are in
+[hardware-abstraction.md](hardware-abstraction.md).
+
 | Model | Audio (any output works) | Head tracking | Control channel | Status |
 |---|---|---|---|---|
-| WH-1000XM6 | yes | written for it (Android Head Tracker HID sensor) | written and checked against its published protocol tables (noise control layout, ten-band EQ) | Implemented, hardware testing pending |
-| WH-1000XM5 | yes | the ported tracker's axis convention is documented as correct for the XM5 and later | same protocol family, unverified | Unknown / unverified |
-| WF-1000XM5, other WF-, WI-, LinkBuds, ULT WEAR | yes | unknown whether the sensor is exposed to Windows | tried automatically (name match); models answering with an older protocol are refused with a message | Unknown / unverified |
-| WH-1000XM4 and older | yes | no Android Head Tracker sensor known | likely older protocol ("This model uses an older control protocol that is not supported yet.") | Unknown / unverified |
-| Non-Sony headphones | yes (spatial audio without head tracking) | no | no | Unknown / unverified |
+| WH-1000XM6 | yes | written for it (Android Head Tracker HID sensor) | written and checked against its published protocol tables (noise control layout, ten-band EQ); every control feature enabled | Implemented, hardware testing pending |
+| WH-1000XM5 | yes | the ported tracker's axis convention is documented as correct for the XM5 and later; detected at runtime | same control service UUID (transport evidence only); every control feature shown as "Not verified on this model" and disabled | Head tracking: implemented, hardware testing pending. Controls: not verified |
+| WH-1000XM4 | yes | no head tracking sensor documented in this codebase | the control service is documented as the one "on XM4 and later"; every control feature not verified and disabled; models answering with an older protocol are refused with a message | Not verified |
+| WF-1000XM5, other WF-, WI-, LinkBuds, ULT WEAR | yes | unknown whether a sensor is exposed to Windows | found by name and connected if they answer; every control feature not verified and disabled | Not verified |
+| Non-Sony headphones | yes (spatial audio without head tracking) | no | no backend | Unknown / unverified |
+
+Per feature on the WH-1000XM6 (all *implemented, hardware testing pending*): battery,
+codec and firmware reporting; noise cancelling / ambient / off, ambient level, focus on voice,
+adaptive ambient level; equaliser presets and custom bands; DSEE; speak-to-chat; pause when
+taken off; automatic power off; connection priority; headphone volume; the headset's own named
+switches (multipoint and touch panel appear when the headset reports them); power off; head
+tracking sensor. Not supported on any model: firmware update (no documented, safe protocol;
+use Sony's app), multipoint device lists, touch gesture assignments.
 
 Notes:
 
 - Audio needs only a Windows playback device; any headphones (Bluetooth, USB, wired) can
   play the spatial mix, with head tracking off.
-- The Headphones page looks for a connected paired device whose name starts with WH-, WF- or
-  WI-, or contains LINKBUDS or ULT WEAR, and the automatic output choice prefers devices named
-  WH-1000X or WF-1000X.
-- Controls the model does not report are hidden or greyed out; values come from the
-  headphones, not from assumptions.
+- Soundstage lists paired devices whose name starts with WH-, WF- or WI-, or contains
+  LINKBUDS or ULT WEAR. With several paired, the Devices page chooses which one to control
+  (default: the first connected). The automatic output choice prefers devices named WH-1000X
+  or WF-1000X.
+- Controls the model does not report, or that are not verified on it, are shown as
+  unavailable with the reason; values come from the headphones, not from assumptions.
+- The calibration listening test ([calibration.md](calibration.md)) works with any headphones;
+  it compares installed ear profiles and does not depend on the control channel.
 
 ## Windows and devices
 

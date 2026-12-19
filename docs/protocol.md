@@ -195,9 +195,15 @@ each with `unknown_command`; check `capabilities` in `engineInfo` before using t
 | `tracking.` | `tracking.diagnostics`, `tracking.config` | `tracking.snapshot`, `tracking.recenter`, `tracking.setConfig` | `tracking` | [head-tracking.md](head-tracking.md) |
 | `spatial.`, `hrtf.` | `spatial.layouts`, `spatial.liveSwitch`, `hrtf.library` | `spatial.getLayout`, `spatial.setLayout`, `spatial.testSpeaker`, `hrtf.list`, `hrtf.validate`, `hrtf.import`, `hrtf.export`, `hrtf.remove`, `hrtf.preview` | `spatial.layout`, `spatial.error`, `hrtf.*` | [spatial-audio.md](spatial-audio.md), [hrtf-library.md](hrtf-library.md) |
 | `fx.`, `room.` | `fx.chain`, `fx.spectrum`, `room.acoustics`, `room.impulseResponse` | `fx.get`, `fx.set`, `fx.reset`, `fx.presets`, `fx.savePreset`, `fx.deletePreset`, `fx.import`, `fx.export`, `fx.spectrum`, `room.get`, `room.set`, `room.compare`, `room.importIr`, `room.clearIr` | `fx`, `fxPresets`, `spectrum` | [dsp-and-room.md](dsp-and-room.md) |
+| `mixer.` | `mixer.sessions`, `mixer.groups`, `mixer.processLoopback` (Windows build 20348 or later) | `mixer.list`, `mixer.subscribe`, `mixer.setVolume`, `mixer.setMute`, `mixer.setSolo`, `mixer.setApp`, `mixer.setGroup`, `mixer.removeGroup`, `mixer.setRule` | `mixer` | [app-mixer.md](app-mixer.md) |
+| `devices.` | `devices.management`, `devices.capabilities`, `devices.batteryAlerts`, `devices.presets` | `devices.list`, `devices.select` {deviceId}, `devices.capabilities`, `devices.setBatteryAlerts`, `devices.setAllowUnverified`, `devices.savePreset`, `devices.applyPreset`, `devices.deletePreset` | `devices`, `devices.batteryAlert` | [hardware-abstraction.md](hardware-abstraction.md) |
+| `calib.` | `calibration.listeningTest`, `calibration.history` | `calib.status`, `calib.start`, `calib.answer`, `calib.next`, `calib.replay`, `calib.stop`, `calib.result` {runId?}, `calib.history`, `calib.apply` | `calibration` | [calibration.md](calibration.md) |
 
 With an `id`, a refused feature command replies `invalid_argument` with the reason, and an
-unknown name under one of these prefixes replies `unknown_command`.
+unknown name under one of these prefixes replies `unknown_command`. Because `id` is the request
+id, commands that name a thing use another key: `hrtf.export`, `hrtf.remove` and `hrtf.preview`
+take `profileId` (a protocol-1 `id` is still read when `profileId` is absent),
+`devices.select` takes `deviceId` and the calibration commands take `runId`.
 
 ## Events
 
@@ -288,8 +294,11 @@ The same data as the `profile.list` result, after each change.
 The Tauri shell (`app/src-tauri/src/engine.rs`) says `hello` with `"protocol": 2` and an id beginning `shell-` when
 it starts an engine, keeps the latest `state`, `headphones`, `engineInfo` and `health`, and forwards events to the
 window as `engine://state`, `engine://headphones`, `engine://status`, `engine://error`, `engine://info`,
-`engine://health`, `engine://profiles`, `engine://protocol-error` and `engine://reply`. Replies to `shell-` ids are
-the shell's own and are not forwarded. `engine_snapshot` returns `state`, `headphones`, `forcedClassic`,
+`engine://health`, `engine://profiles`, `engine://protocol-error` and `engine://reply`. Every other engine event
+(and these too) also goes to the window as `engine://event` with `{type, data}`, so `Bridge.on(type)` works for any
+event type, such as `diagnostics`, `tracking`, `fx`, `spectrum` or `mixer` (`forward.rs`; replies and `bye` are not
+sent generically, and lines over 1 MiB are dropped). Replies to `shell-` ids are the shell's own and are not
+forwarded. `engine_snapshot` returns `state`, `headphones`, `forcedClassic`,
 `engineInfo`, `capabilities` (an empty list for an engine without protocol 2) and `health`.
 
 The window sends commands with the `engine_send` command, which accepts only a JSON object with a `cmd` of letters,

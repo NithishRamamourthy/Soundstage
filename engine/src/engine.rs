@@ -29,6 +29,10 @@ pub struct EngineOptions {
     /// Ignore the source device and play test noise.
     pub demo: bool,
     pub demo_azimuth: f64,
+    /// With `demo` and no `demo_mask`: the test source's elevation (degrees, up positive).
+    pub demo_elevation: f64,
+    /// With `demo`: which test signal plays (the calibration test uses its own bursts).
+    pub demo_signal: DemoSignal,
     /// With `demo`: a channel mask whose speakers the test noise visits in turn.
     pub demo_mask: u32,
     /// Use the mathematical head model instead of measured ear responses.
@@ -48,6 +52,8 @@ impl Default for EngineOptions {
             use_tracker: true,
             demo: false,
             demo_azimuth: 0.0,
+            demo_elevation: 0.0,
+            demo_signal: DemoSignal::Noise,
             demo_mask: 0,
             simple_model: false,
             ear_profile: crate::dsp::hrtf_set::BUILT_IN.to_string(),
@@ -55,6 +61,23 @@ impl Default for EngineOptions {
             buffering: BufferConfig::default(),
         }
     }
+}
+
+/// The test sound's signal.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum DemoSignal {
+    /// Soft noise bursts (the test sound).
+    #[default]
+    Noise,
+    /// Band-limited pink-noise bursts for the calibration test (calibration/signals.rs).
+    Calibration(crate::calibration::signals::CalibSignal),
+}
+
+/// The single test source of a demo session without a channel mask.
+fn demo_source(opt: &EngineOptions) -> SpeakerLayout {
+    let mut layout = SpeakerLayout::single(opt.demo_azimuth);
+    layout.elevation[0] = opt.demo_elevation.clamp(-90.0, 90.0);
+    layout
 }
 
 #[derive(Clone, Debug, Default)]
@@ -396,8 +419,8 @@ fn describe_plan(mode: LatencyMode, plan: &LatencyPlan) -> String {
 }
 
 /// Stands in for the capture device: bursts of soft noise, from one direction or visiting
-/// each speaker of the layout in turn.
-fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: Box<dyn Renderer>) {
+/// each speaker of the layout in turn, or the calibration bursts on the first channel.
+fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: Box<dyn Renderer>, signal: DemoSignal) {
     const BLOCK: usize = 4096;
     let sr = session.source_rate as i64;
     let layout = &session.layout;
@@ -410,6 +433,10 @@ fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: Box<dyn Render
     let fold = StereoFold::new(layout);
     let mut lp = 0.0f64;
     let (period, on, fade) = (sr * 30 / 100, sr * 18 / 100, (sr / 200).max(1));
+    let mut calib = match signal {
+        DemoSignal::Calibration(s) => Some(crate::calibration::signals::BurstGenerator::new(s, session.source_rate)),
+        DemoSignal::Noise => None,
+    };
     let start = Instant::now();
     let mut produced: i64 = 0;
     let c = &session.counters;
@@ -420,6 +447,10 @@ fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: Box<dyn Render
             let n = due.min(BLOCK as i64) as usize;
             in_buf[..n * ch].fill(0.0);
             for i in 0..n {
+                if let Some(g) = calib.as_mut() {
+                    in_buf[i * ch] = g.next();
+                    continue;
+                }
                 let t = produced + i as i64;
                 let ph = t % period;
                 let env = if ph >= on { 0.0 } else { (ph.min(on - ph) as f64 / fade as f64).min(1.0) };
@@ -498,8 +529,8 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                 SpeakerLayout::from_mask(bits, opt.demo_mask)
             } else {
                 f.channels = 1;
-                say(format!("Source : built-in test noise at azimuth {:.0} deg", opt.demo_azimuth));
-                SpeakerLayout::single(opt.demo_azimuth)
+                say(format!("Source : built-in test noise at azimuth {:.0} deg, elevation {:.0} deg", opt.demo_azimuth, opt.demo_elevation));
+                demo_source(&opt)
             };
             f.block_align = (f.channels * 4) as u16;
             (f, layout, None)
@@ -586,8 +617,8 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
         // ---- threads ----
         match capture {
             None => {
-                let (sh, se) = (shared.clone(), session.clone());
-                threads.push(std::thread::Builder::new().name("dsp".into()).spawn(move || demo_loop(sh, se, dsp)).map_err(|e| Fault::new(FaultReason::Other, Side::Engine, e.to_string()))?);
+                let (sh, se, signal) = (shared.clone(), session.clone(), opt.demo_signal);
+                threads.push(std::thread::Builder::new().name("dsp".into()).spawn(move || demo_loop(sh, se, dsp, signal)).map_err(|e| Fault::new(FaultReason::Other, Side::Engine, e.to_string()))?);
             }
             Some((client, cap, max_frames)) => {
                 let (sh, se, by) = (shared.clone(), session.clone(), bypass.clone());
@@ -812,7 +843,7 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
         events(EngineEvent::Faulted { session: session_id, fault: Fault::of(FaultReason::PlatformUnsupported, Side::Engine) });
         return;
     }
-    let layout = if opt.demo_mask != 0 { SpeakerLayout::from_mask(opt.demo_mask.count_ones() as usize, opt.demo_mask) } else { SpeakerLayout::single(opt.demo_azimuth) };
+    let layout = if opt.demo_mask != 0 { SpeakerLayout::from_mask(opt.demo_mask.count_ones() as usize, opt.demo_mask) } else { demo_source(&opt) };
     let say = |m: String| events(EngineEvent::Log(m));
     let (dsp, renderer) = make_renderer(48000, &layout, pose, render, opt.simple_model, &opt.ear_profile, &say);
     let dsp = with_fx(dsp, fx.as_ref(), 48000);
@@ -847,7 +878,8 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
     shared.running.store(true, Ordering::SeqCst);
     events(EngineEvent::StateChanged);
     let (sh, se) = (shared.clone(), session.clone());
-    let t = std::thread::spawn(move || demo_loop(sh, se, dsp));
+    let signal = opt.demo_signal;
+    let t = std::thread::spawn(move || demo_loop(sh, se, dsp, signal));
     // Drain the queue as an output device would.
     let mut tmp = vec![0f32; 480 * 2];
     while !shared.quit.load(Ordering::Relaxed) {

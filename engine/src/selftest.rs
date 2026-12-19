@@ -49,6 +49,7 @@ pub fn run() -> i32 {
     ear_profiles(&mut t);
     processing(&mut t);
     profile_library(&mut t);
+    devices_and_calibration(&mut t);
     if t.failures == 0 {
         println!("PASS");
         0
@@ -775,4 +776,39 @@ fn bench_partitioned(taps: usize, block: usize) -> f64 {
     });
     std::hint::black_box(&y);
     1000.0 * secs
+}
+
+/// The calibration bursts through the measured renderer (right of the head and raised:
+/// louder in the right ear), and the capability table's evidence rule.
+fn devices_and_calibration(t: &mut Tally) {
+    use crate::calibration::signals::{BurstGenerator, CalibSignal};
+    use crate::hal::capabilities::resolve;
+    use crate::hal::models::{CapStatus, Feature, Model};
+    let sr = 48000u32;
+    let mut layout = SpeakerLayout::single(60.0);
+    layout.elevation[0] = 40.0;
+    let mut r = renderer(t, sr, layout, 0.0, 0.0, false);
+    let mut g = BurstGenerator::new(CalibSignal { seed: 5, ..Default::default() }, sr);
+    let n = sr as usize; // one second: the first two bursts
+    let input: Vec<f32> = (0..n).map(|_| g.next()).collect();
+    let mut out = vec![0f32; n * 2];
+    for (i, o) in input.chunks(512).zip(out.chunks_mut(1024)) {
+        r.process(i, i.len(), o);
+    }
+    let (mut l, mut rr) = (0.0f64, 0.0f64);
+    for f in out.chunks(2) {
+        l += (f[0] as f64).powi(2);
+        rr += (f[1] as f64).powi(2);
+    }
+    let ild = 10.0 * (rr.max(1e-20) / l.max(1e-20)).log10();
+    let finite = out.iter().all(|v| v.is_finite());
+    println!("calibration bursts at 60 deg right, 40 deg up: right ear {:+.1} dB   {}", ild, t.check(finite && ild > 3.0));
+    let xm6 = resolve(&Model::Wh1000Xm6, None, None, false);
+    let xm5 = resolve(&Model::Wh1000Xm5, None, None, false);
+    let status = |caps: &[crate::hal::capabilities::Capability], f: Feature| caps.iter().find(|c| c.feature == f).map(|c| c.status);
+    let ok = status(&xm6, Feature::NoiseControl) == Some(CapStatus::Supported)
+        && status(&xm5, Feature::NoiseControl) == Some(CapStatus::Unverified)
+        && status(&xm6, Feature::FirmwareUpdate) == Some(CapStatus::Unsupported)
+        && xm6.iter().chain(&xm5).all(|c| !c.enabled);
+    println!("headphone capabilities: XM6 supported, XM5 not verified, firmware update not offered   {}", t.check(ok));
 }

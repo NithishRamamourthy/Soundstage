@@ -401,11 +401,6 @@ pub fn profile_bytes(info: &ProfileInfo) -> Result<std::borrow::Cow<'static, [u8
 }
 
 impl HrtfSet {
-    /// The built-in set at one sample rate, loaded once and shared.
-    pub fn for_rate(sample_rate: u32) -> Result<Arc<HrtfSet>, String> {
-        Self::for_profile(BUILT_IN, sample_rate)
-    }
-
     /// A profile's set at one sample rate, loaded once and shared.
     /// The pack is validated (structure, content and checksum) the first time.
     pub fn for_profile(id: &str, sample_rate: u32) -> Result<Arc<HrtfSet>, String> {
