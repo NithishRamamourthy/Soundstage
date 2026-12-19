@@ -6,13 +6,20 @@
 // with a request id and returns a Promise for the engine's reply: it resolves with the
 // reply's result, or rejects with an Error whose .code is the engine's error code (see
 // docs/protocol.md), "timeout", "engine_down" or "send_failed".
+//
+// on(type, fn) listens to any engine event by its protocol name ("state", "status",
+// "diagnostics", "tracking", "spatial.layout", ...) and to the shell's own events ("down",
+// "notice", "hotkeys"); it returns a function that stops listening.
 "use strict";
 
 window.Bridge = (() => {
   const T = window.__TAURI__;
   const handlers = {};
-  const on = (type, fn) => { (handlers[type] = handlers[type] || []).push(fn); };
-  const fire = (type, data) => (handlers[type] || []).forEach((fn) => { try { fn(data); } catch (e) { console.error(e); } });
+  const on = (type, fn) => {
+    (handlers[type] = handlers[type] || []).push(fn);
+    return () => { const list = handlers[type]; const i = list ? list.indexOf(fn) : -1; if (i >= 0) list.splice(i, 1); };
+  };
+  const fire = (type, data) => (handlers[type] || []).slice().forEach((fn) => { try { fn(data); } catch (e) { console.error(e); } });
   const fail = (code, message) => Object.assign(new Error(message), { code });
 
   // Requests waiting for their reply, by id.
@@ -54,14 +61,22 @@ window.Bridge = (() => {
   if (T && T.core) {
     const invoke = T.core.invoke;
     const win = T.window.getCurrentWindow();
-    for (const [event, type] of [
-      ["engine://state", "state"], ["engine://headphones", "headphones"], ["engine://status", "status"],
-      ["engine://error", "error"], ["engine://down", "down"], ["engine://notice", "notice"], ["app://hotkeys", "hotkeys"],
-      ["engine://info", "info"], ["engine://health", "health"], ["engine://profiles", "profiles"],
-      ["engine://protocol-error", "protocolError"],
+    // The event types the shell has always sent under their own names...
+    for (const [event, types] of [
+      ["engine://state", ["state"]], ["engine://headphones", ["headphones"]], ["engine://status", ["status"]],
+      ["engine://error", ["error"]], ["engine://down", ["down"]], ["engine://notice", ["notice"]], ["app://hotkeys", ["hotkeys"]],
+      ["engine://info", ["info", "engineInfo"]], ["engine://health", ["health"]], ["engine://profiles", ["profiles"]],
+      ["engine://protocol-error", ["protocolError"]],
     ]) {
-      T.event.listen(event, (e) => fire(type, e.payload));
+      T.event.listen(event, (e) => types.forEach((type) => fire(type, e.payload)));
     }
+    // ...and every other engine event, generically. The shell also sends the types above
+    // this way; they are skipped here so nothing fires twice.
+    const SPECIFIC = new Set(["state", "headphones", "status", "error", "fatal", "engineInfo", "health", "profiles", "protocolError"]);
+    T.event.listen("engine://event", (e) => {
+      const p = e.payload;
+      if (p && typeof p.type === "string" && !SPECIFIC.has(p.type)) fire(p.type, p.data);
+    });
     T.event.listen("engine://reply", (e) => settle(e.payload));
     // A stopped engine will never answer what it was asked.
     T.event.listen("engine://down", () => failAll("engine_down", "The audio engine stopped before answering."));
@@ -76,6 +91,11 @@ window.Bridge = (() => {
       openSoundSettings: (which) => invoke("open_sound_settings", { which }),
       getAutostart: () => invoke("get_autostart"),
       setAutostart: (enabled) => invoke("set_autostart", { enabled }),
+      getShortcuts: () => invoke("get_shortcuts"),
+      setShortcuts: (bindings) => invoke("set_shortcuts", { bindings }),
+      userFolder: () => invoke("user_folder"),
+      openUserFolder: () => invoke("open_user_folder"),
+      saveReport: (text) => invoke("save_report", { text }),
       minimize: () => win.minimize(),
       toggleMaximize: () => win.toggleMaximize(),
       close: () => win.close(),
@@ -85,6 +105,8 @@ window.Bridge = (() => {
   }
 
   // ------------------------------------------------------------- browser preview
+  // Everything below is made up, for working on the design in a plain browser. Pages show
+  // a "Preview" badge when Bridge.preview is true; none of this reaches the real app.
   const devices = [
     { id: "hp", name: "Headphones (WH-1000XM6 Stereo)", channels: 2, maxChannels: 2, sampleRate: 48000 },
     { id: "steam", name: "Speakers (Steam Streaming Speakers)", channels: 8, maxChannels: 8, sampleRate: 48000 },
@@ -96,15 +118,21 @@ window.Bridge = (() => {
     isLfe: [false, false, false, true, false, false, false, false],
   };
   const state = {
-    version: "0.4.0", engine: "rust", isOn: false, isRunning: false, testing: false, directCompare: false, isFixing: false,
+    version: "0.6.0", engine: "rust", engineState: "Idle", recovering: false,
+    isOn: false, isRunning: false, testing: false, directCompare: false, isFixing: false,
     trackerMissing: false, statusText: "Off", statusKind: "idle", error: null, devices,
     outputId: "hp", sourceId: "steam", sourceLayoutText: "Set to 7.1 surround.", canSetUpSurround: false,
     noVirtualDevice: false,
     sourceHint: "While spatial audio is on, Soundstage makes “Speakers (Steam Streaming Speakers)” the Windows output and switches back when you turn it off.",
     earProfiles: [{ id: "mit-kemar", name: "KEMAR dummy head (MIT)" }, { id: "sadie-d1", name: "KEMAR dummy head (SADIE)" }, { id: "sadie-d2", name: "Neumann KU 100 dummy head" }]
       .concat([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map((n) => ({ id: "sadie-h" + n, name: "Listener " + n }))),
-    layout: layout71, update: { version: "0.2.1", url: "https://github.com/NithishRamamourthy/soundstage/releases/latest" },
-    settings: { tracking: true, autoCenter: true, predictionMs: 100, measuredModel: true, earProfile: "mit-kemar", roomPercent: 15, matchDirect: true, autoSwitchOutput: true, closeToTray: true, hotkeys: true, checkForUpdates: true, latency: 0, engine: 0 },
+    layout: layout71, update: { version: "0.6.1", url: "https://github.com/NithishRamamourthy/soundstage/releases/latest" },
+    settings: {
+      tracking: true, autoCenter: true, predictionMs: 100, measuredModel: true, earProfile: "mit-kemar", roomPercent: 15, matchDirect: true,
+      autoSwitchOutput: true, closeToTray: true, hotkeys: true, checkForUpdates: true, latency: 0, engine: 0,
+      buffering: { queueMs: 0, maxQueueMs: 0, outputMs: 0, adaptive: true },
+      trackingConfig: { mode: "Default", sensitivity: 1, smoothing: 0.5, predictionStrength: 1, invertYaw: false, invertPitch: false, invertRoll: false, pitchEnabled: true, rollEnabled: true },
+    },
   };
   const hp = {
     connected: true, connecting: false, status: "Connected", model: "WH-1000XM6", firmware: "3.1.5", battery: 82, charging: false, codec: "LDAC",
@@ -114,40 +142,103 @@ window.Bridge = (() => {
     speakToChat: false, dsee: true, pauseWhenRemoved: true, priority: 0, autoPowerOff: 16, autoPowerOffOptions: [16, 17], volume: 14,
     switches: [{ slot: 209, name: "Touch sensor control panel", on: true }, { slot: 210, name: "Connect to 2 devices at once", on: false }],
   };
-  const emitState = () => setTimeout(() => fire("state", JSON.parse(JSON.stringify(state))), 30);
-  const emitHp = () => setTimeout(() => fire("headphones", JSON.parse(JSON.stringify(hp))), 30);
-  let t0 = performance.now();
+  const capabilities = ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "headphones",
+    "audio.diagnostics", "audio.recovery", "audio.buffering", "audio.formats", "tracking.diagnostics", "tracking.config",
+    "spatial.layouts", "spatial.liveSwitch", "hrtf.library", "fx.chain", "fx.spectrum", "room.acoustics", "room.impulseResponse"];
+  const engineInfo = { protocol: 2, minProtocol: 1, engine: "rust", version: state.version, schemaVersion: 2, capabilities, client: "preview", clientProtocol: 2 };
+  const copy = (v) => JSON.parse(JSON.stringify(v));
+  const emitState = () => setTimeout(() => fire("state", copy(state)), 30);
+  const emitHp = () => setTimeout(() => fire("headphones", copy(hp)), 30);
+  const quat = (yaw, pitch, roll) => {
+    const r = Math.PI / 360, cy = Math.cos(yaw * r), sy = Math.sin(yaw * r), cp = Math.cos(pitch * r), sp = Math.sin(pitch * r), cr = Math.cos(roll * r), sr = Math.sin(roll * r);
+    return { w: cr * cp * cy + sr * sp * sy, x: sr * cp * cy - cr * sp * sy, y: cr * sp * cy + sr * cp * sy, z: cr * cp * sy - sr * sp * cy };
+  };
+  const t0 = performance.now();
+  const started = Date.now();
+  let pose = { yaw: 0, pitch: 0, roll: 0 };
   setInterval(() => {
     const t = (performance.now() - t0) / 1000;
     const running = state.isRunning;
     const peaks = running ? layout71.names.map((_, i) => Math.max(0, 0.15 + 0.5 * Math.abs(Math.sin(t * (1.3 + i * 0.37) + i)))) : null;
+    pose = running ? { yaw: 38 * Math.sin(t * 0.5), pitch: 6 * Math.sin(t * 0.8), roll: 3 * Math.sin(t * 0.6) } : { yaw: 0, pitch: 0, roll: 0 };
     fire("status", {
-      running, yaw: running ? 38 * Math.sin(t * 0.5) : 0, pitch: running ? 6 * Math.sin(t * 0.8) : 0, roll: running ? 3 * Math.sin(t * 0.6) : 0,
+      running, yaw: pose.yaw, pitch: pose.pitch, roll: pose.roll,
       trackerRate: running ? 25 : 0, tracked: running, inputDb: running ? -14 + 6 * Math.sin(t * 3) : -120,
       outputDb: running ? -12 + 5 * Math.sin(t * 2.7) : -120, peaks, bufferMs: running ? 9 : 0, underruns: 0,
       latencyMs: running ? 29 + Math.sin(t) : 0, targetMs: running ? 8 : 0,
     });
   }, 33);
+  const trackingSnapshot = () => {
+    const running = state.isRunning && state.settings.tracking;
+    const angles = (k) => running ? { quaternion: quat(pose.yaw * k, pose.pitch * k, pose.roll * k), yaw: pose.yaw * k, pitch: pose.pitch * k, roll: pose.roll * k } : null;
+    return {
+      state: running ? "Streaming" : "Off", device: running ? hp.model : null, enabled: state.settings.tracking,
+      sensor: angles(1.02), filtered: angles(1), predicted: angles(1.05), output: { yaw: pose.yaw, pitch: pose.pitch, roll: pose.roll },
+      measured: { rateHz: running ? 50 : null, jitterMs: running ? 1.2 : null, sampleAgeMs: running ? 9 : null, angularSpeedDps: running ? 18 : 0,
+        accepted: running ? Math.round((performance.now() - t0) / 20) : 0, duplicates: 0, invalid: 0, nonFinite: 0, outOfRange: 0, jumps: 0, discontinuities: 0, stalls: 0, reconnects: 0, reanchoredAgoMs: null },
+      estimated: { missedSamples: 0, filterDelayMs: 40, outputSmoothingMs: 15, predictionMs: state.settings.predictionMs, trackingDelayMs: running ? -45 : null,
+        basis: "sensor period/2 + filter delay + output smoothing - prediction; excludes the headphones' own sensor and Bluetooth delay, which are unavailable" },
+    };
+  };
+  const hist = (p50) => ({ count: 1200, meanUs: p50 * 1.1, p50Us: p50, p95Us: p50 * 1.8, p99Us: p50 * 2.6, maxUs: p50 * 4 });
+  const diagnosticsSnapshot = () => {
+    const running = state.isRunning;
+    return {
+      state: state.engineState, atUnixMs: Date.now(), errors: [], deviceEvents: [],
+      recovery: { phase: "idle", nextRetryInS: null, attempts: null, reason: null, episodeS: null, history: [] },
+      devices: { output: { id: "{0.0.0.00000000}.{preview-hp}", name: devices[0].name, state: "active" },
+        source: { id: "{0.0.0.00000000}.{preview-steam}", name: devices[1].name, state: "active" }, windowsDefaultId: "{0.0.0.00000000}.{preview-steam}", notifications: true },
+      session: !running ? null : {
+        id: 1, running: true, uptimeS: (performance.now() - t0) / 1000, demo: state.testing,
+        source: { id: "{0.0.0.00000000}.{preview-steam}", name: devices[1].name, sampleRate: 48000, channels: 8, channelMask: "0x63F", bits: 32, validBits: 32, sampleFormat: "f32", describe: "48000 Hz, 8 ch, 32-bit float" },
+        output: { id: "{0.0.0.00000000}.{preview-hp}", name: devices[0].name, sampleRate: 48000, channels: 2, channelMask: "0x3", bits: 32, validBits: 32, sampleFormat: "f32", describe: "48000 Hz, 2 ch, 32-bit float" },
+        sourceRate: 48000, outputRate: 48000, sourceChannels: 8, layout: layout71.names, outputMap: [0, 1], renderer: "measured", captureMode: "events",
+        buffering: { mode: "Lowest", queueMs: 8, maxQueueMs: 35, outputMs: 10, adaptive: true, targetMs: 8, baseTargetMs: 8, maxTargetMs: 35, shrinks: 0, clockCorrectionPpm: 12 },
+        counters: { captureFrames: 4800000, capturePackets: 10000, outputFrames: 4799000, underruns: 0, overruns: 0, droppedFrames: 0, skippedFrames: 0, discontinuities: 0, silentPackets: 0, clippedSamples: 0, clipEvents: 0, queueMisuse: 0 },
+        levels: { peakInDb5s: -6, peakOutDb5s: -4 },
+        queue: { nowMs: 8.2, last5s: { minMs: 6.1, avgMs: 8.3, maxMs: 10.2, samples: 500 }, sinceStart: { minMs: 5.2, avgMs: 8.4, maxMs: 12.4, samples: 10000 } },
+        timing: { packetProcess: { sinceStart: hist(180), last5s: hist(175) }, outputWork: { sinceStart: hist(40), last5s: hist(38) }, outputWake: { sinceStart: hist(1000), last5s: hist(1000) },
+          dspCpuPercent: { last5s: 1.9, sinceStart: 2.0 }, note: "Preview values." },
+        latency: { engineMs: { value: 29, kind: "estimated" }, capturePacketMs: { value: 10, kind: "estimated" }, queueMs: { value: 8.3, kind: "measured" },
+          resamplerMs: { value: 0.2, kind: "estimated" }, outputBufferMs: { value: 10.5, kind: "measured" }, bluetoothMs: { value: null, kind: "unavailable" }, note: "Preview values." },
+      },
+    };
+  };
+  setInterval(() => { if (state.isRunning) { fire("tracking", trackingSnapshot()); } }, 100);
+  setInterval(() => { if (state.isRunning) fire("diagnostics", diagnosticsSnapshot()); }, 1000);
+  setInterval(() => fire("health", { engine: "rust", protocol: 2, uptimeSec: Math.round((Date.now() - started) / 1000), pendingCommands: 0, commandsHandled: 12, protocolErrors: 0, lastError: null }), 5000);
 
   const send = (m) => {
     switch (m.cmd) {
-      case "hello": emitState(); emitHp(); break;
+      case "hello": emitState(); emitHp(); setTimeout(() => fire("engineInfo", copy(engineInfo)), 30); setTimeout(() => fire("info", copy(engineInfo)), 30); break;
       case "toggleSpatial": case "setSpatial": {
         const on = m.cmd === "setSpatial" ? m.on : !state.isOn;
         state.isOn = on; state.testing = false;
-        state.statusText = on ? "Starting…" : "Off"; state.statusKind = "idle"; emitState();
-        if (on) setTimeout(() => { state.isRunning = true; state.statusText = "On · head tracking active"; state.statusKind = "ok"; emitState(); }, 700);
+        state.statusText = on ? "Starting…" : "Off"; state.statusKind = "idle"; state.engineState = on ? "Starting" : "Idle"; emitState();
+        if (on) setTimeout(() => { state.isRunning = true; state.engineState = "Running"; state.statusText = "On · head tracking active"; state.statusKind = "ok"; emitState(); }, 700);
         else { state.isRunning = false; emitState(); }
         break;
       }
       case "testSound":
-        state.testing = !state.testing; state.isOn = false; state.isRunning = state.testing;
+        state.testing = !state.testing; state.isOn = false; state.isRunning = state.testing; state.engineState = state.testing ? "Running" : "Idle";
         state.statusText = state.testing ? "Playing test sound" : "Off"; state.statusKind = state.testing ? "ok" : "idle"; emitState(); break;
       case "setSetting":
         state.settings[m.key] = m.value;
         if (m.key === "engine") state.engine = m.value === 1 ? "classic" : "rust";
         emitState();
         break;
+      case "tracking.setConfig": {
+        const c = state.settings.trackingConfig;
+        const presets = { Relaxed: [0.75, 0.6], Default: [0.5, 1], Fast: [0.2, 1] };
+        if (m.mode && presets[m.mode]) { c.smoothing = presets[m.mode][0]; c.predictionStrength = presets[m.mode][1]; c.mode = m.mode; }
+        for (const k of ["sensitivity", "smoothing", "predictionStrength", "invertYaw", "invertPitch", "invertRoll", "pitchEnabled", "rollEnabled"]) if (k in m) c[k] = m[k];
+        const match = Object.keys(presets).find((p) => presets[p][0] === c.smoothing && presets[p][1] === c.predictionStrength);
+        c.mode = match || "Custom";
+        emitState();
+        break;
+      }
+      case "tracking.snapshot": setTimeout(() => fire("tracking", trackingSnapshot()), 30); break;
+      case "audio.diagnostics": setTimeout(() => fire("diagnostics", diagnosticsSnapshot()), 30); break;
       case "directCompare": state.directCompare = m.on; emitState(); break;
       case "selectOutput": state.outputId = m.id; emitState(); break;
       case "selectSource": state.sourceId = m.id; emitState(); break;
@@ -168,29 +259,75 @@ window.Bridge = (() => {
     }
     return Promise.resolve();
   };
-  // The preview answers requests for the commands it imitates; profiles and other engine
-  // features are not imitated, so their requests fail with "unsupported".
-  const previewTransport = (m) => {
-    if (m.cmd.startsWith("profile.")) {
-      setTimeout(() => settle({ id: m.id, ok: false, error: { code: "unsupported", message: "Not available in the browser preview." } }), 30);
-      return Promise.resolve();
+
+  // Profiles, kept in memory for the preview only.
+  const profiles = ["Communication", "Gaming", "General", "Movies", "Music"].map((name) => ({ name }));
+  let activeProfile = null;
+  const findProfile = (name) => profiles.find((p) => p.name.toLowerCase() === String(name || "").toLowerCase());
+  const profileList = () => ({ profiles: profiles.slice().sort((a, b) => a.name.localeCompare(b.name)).map((p) => ({ name: p.name, active: p.name === activeProfile })), active: activeProfile });
+  const refuse = (code, message) => { throw fail(code, message); };
+  const profileCmd = (cmd, a) => {
+    const need = (n) => findProfile(n) || refuse("not_found", "There is no profile called \u201c" + n + "\u201d.");
+    const free = (n) => { if (!n || !String(n).trim()) refuse("invalid_argument", "Give the profile a name."); if (findProfile(n)) refuse("already_exists", "A profile called \u201c" + n + "\u201d already exists."); return String(n).trim(); };
+    let result;
+    switch (cmd) {
+      case "profile.list": return profileList();
+      case "profile.create": profiles.push({ name: free(a.name) }); result = { name: a.name }; break;
+      case "profile.saveCurrent": { const created = !findProfile(a.name); if (created) profiles.push({ name: free(a.name) }); result = { name: a.name, created }; break; }
+      case "profile.apply": activeProfile = need(a.name).name; result = { name: activeProfile, changed: ["RoomPercent"], restarted: false, notes: [] }; break;
+      case "profile.delete": { const p = need(a.name); profiles.splice(profiles.indexOf(p), 1); if (activeProfile === p.name) activeProfile = null; result = { name: p.name }; break; }
+      case "profile.duplicate": need(a.name); profiles.push({ name: free(a.newName) }); result = { name: a.newName }; break;
+      case "profile.rename": { const p = need(a.name); if (p.name.toLowerCase() !== String(a.newName).toLowerCase()) free(a.newName); const from = p.name; p.name = a.newName; if (activeProfile === from) activeProfile = p.name; result = { name: p.name, from }; break; }
+      case "profile.import": case "profile.export": refuse("unsupported", "Files cannot be read or written in the browser preview."); break;
+      default: refuse("unknown_command", "Unknown command " + cmd);
     }
-    const { id, deviceId, ...rest } = m;
-    if (deviceId !== undefined) rest.id = deviceId;
-    return send(rest).then(() => setTimeout(() => settle({ id, ok: true, result: {} }), 30));
+    setTimeout(() => fire("profiles", profileList()), 20);
+    return result;
+  };
+
+  // Hooks for page modules (pages/preview-data.js): previewResponders[cmd](args) answers a
+  // request (return a result or a Promise, or throw an Error with .code), previewEmit
+  // fires an event to on() listeners.
+  const previewResponders = {};
+  const previewTransport = (m) => {
+    const { id, deviceId, cmd, ...rest } = m;
+    const args = Object.assign({}, rest);
+    if (deviceId !== undefined) args.id = deviceId;
+    const answer = (fn) => setTimeout(() => {
+      Promise.resolve().then(fn)
+        .then((result) => settle({ id, ok: true, result: result === undefined ? {} : result }))
+        .catch((e) => settle({ id, ok: false, error: { code: (e && e.code) || "internal", message: (e && e.message) || String(e) } }));
+    }, 30);
+    if (typeof previewResponders[cmd] === "function") { answer(() => previewResponders[cmd](args)); return Promise.resolve(); }
+    if (cmd.startsWith("profile.")) { answer(() => profileCmd(cmd, args)); return Promise.resolve(); }
+    if (cmd === "audio.diagnostics") { answer(() => diagnosticsSnapshot()); return Promise.resolve(); }
+    if (cmd === "tracking.snapshot") { answer(() => trackingSnapshot()); return Promise.resolve(); }
+    if (cmd === "hello") { answer(() => copy(engineInfo)); return send({ cmd }); }
+    return send(Object.assign({ cmd }, args)).then(() => answer(() => ({})));
   };
   let autostart = false;
+  let shortcuts = { toggleSpatial: "Ctrl+Alt+S", recenter: "Ctrl+Alt+R", toggleNoise: "Ctrl+Alt+N" };
+  const defaults = Object.assign({}, shortcuts);
+  const shortcutInfo = () => ({ enabled: state.settings.hotkeys, bindings: Object.assign({}, shortcuts), defaults: Object.assign({}, defaults), conflict: false, conflicts: [], loadProblem: null });
+  const notHere = () => Promise.reject(new Error("Not available in the browser preview."));
   return {
     preview: true,
     on,
     send,
     request: makeRequest(previewTransport),
+    previewResponders,
+    previewEmit: (type, data) => fire(type, data),
     snapshot: () => Promise.resolve({ state: null, headphones: null, forcedClassic: false, engineInfo: null, capabilities: [], health: null }),
     ready: () => Promise.resolve(),
     openRelease: (url) => { window.open(url, "_blank"); return Promise.resolve(); },
     openSoundSettings: () => Promise.resolve(),
     getAutostart: () => Promise.resolve(autostart),
     setAutostart: (v) => { autostart = v; return Promise.resolve(v); },
+    getShortcuts: () => Promise.resolve(shortcutInfo()),
+    setShortcuts: (b) => { shortcuts = Object.assign({}, shortcuts, b); const info = shortcutInfo(); setTimeout(() => fire("hotkeys", info), 10); return Promise.resolve(info); },
+    userFolder: notHere,
+    openUserFolder: notHere,
+    saveReport: notHere,
     minimize: () => Promise.resolve(),
     toggleMaximize: () => Promise.resolve(),
     close: () => Promise.resolve(),

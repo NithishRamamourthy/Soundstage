@@ -39,7 +39,10 @@ window (WebView2, app/ui) --Tauri IPC--> shell (app/src-tauri) --stdin/stdout pi
   through Tauri commands defined in `lib.rs`. Each checks its input: `engine_send` accepts a JSON object with a
   valid command name, an optional short request id, at most 64 KiB, and refuses `shutdown` and the shell's own
   request ids (`ipc.rs`); `open_release` opens only this repository's release pages; `open_sound_settings` opens
-  only two fixed Windows pages.
+  only two fixed Windows pages; `set_shortcuts` accepts only the three known actions and key combinations that pass
+  the rules in `shortcuts.rs`; `user_folder`, `open_user_folder` and `save_report` work only inside
+  `Documents\Soundstage` (`files.rs`), and `save_report` writes a report the user reviewed first, with device ids
+  hashed and user folder names removed.
 - **Window permissions** (`app/src-tauri/capabilities/default.json`), least privilege: the window may listen to the
   shell's events and minimise, maximise, drag, hide, close and query its own window. That is all the page uses.
   It has no file system, shell, HTTP, opener, notification, autostart or global-shortcut permission; those plugins

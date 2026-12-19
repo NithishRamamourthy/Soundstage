@@ -130,7 +130,7 @@ device namespace (`\\.\`, `\\?\`) and end in `.hrir` (any case).
 ## Switching profiles while audio plays
 
 `setSetting {"key":"earProfile"}` (the existing command, unchanged for the app) and
-`hrtf.preview {id}` now switch the running measured renderer without stopping audio:
+`hrtf.preview {profileId}` now switch the running measured renderer without stopping audio:
 the command thread loads the set at the session's rate, builds the tone match for the
 session's layout, and posts both through `RenderSettings::spatial`
 (`ProfileBundle`, `SpatialLive::publish_profile`). Between blocks the audio thread swaps
@@ -152,9 +152,12 @@ applied and rejected live switches.
 | `hrtf.list` | none | `hrtf.list` |
 | `hrtf.validate` | `path` | `hrtf.validated` |
 | `hrtf.import` | `path`, optional `name`, `dataset`, `subject`, `licence`, `sourceUrl`, `attribution`, `select` (bool) | `hrtf.imported`, then `hrtf.list` and `state` on success |
-| `hrtf.export` | `id`, `path`, optional `overwrite` (bool) | `hrtf.exported` |
-| `hrtf.remove` | `id` | `hrtf.removed`, then `hrtf.list` and `state` on success |
-| `hrtf.preview` | optional `id` (switch to it first), optional `stop` (bool) | `hrtf.preview`; plays the existing test sound through the selected profile |
+| `hrtf.export` | `profileId`, `path`, optional `overwrite` (bool) | `hrtf.exported` |
+| `hrtf.remove` | `profileId` | `hrtf.removed`, then `hrtf.list` and `state` on success |
+| `hrtf.preview` | optional `profileId` (switch to it first), optional `stop` (bool) | `hrtf.preview`; plays the existing test sound through the selected profile |
+
+(`profileId` is used because protocol 2 uses `id` for the request id; a protocol-1 `id` is still read when
+`profileId` is absent. With a request id, the reply also carries the event's data.)
 
 Profile objects in `hrtf.list`, `hrtf.imported` and `hrtf.exported` (the `state` event's
 `earProfiles` keeps its old `id`, `name`, `source` fields and adds only `dataset`,

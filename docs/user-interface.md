@@ -1,0 +1,281 @@
+# User interface
+
+The Soundstage window is a Tauri 2 app: a Rust shell (`app/src-tauri`) around a plain
+HTML/CSS/JavaScript page (`app/ui`). The shell starts the audio engine, relays its events
+to the page and owns the tray, the system-wide shortcuts and the few files the window may
+write. This page describes the window as the user sees it and how it is put together.
+
+Status: implemented and checked with the static checks and a scripted run of the browser
+preview. **Not yet tested in the real app on Windows**, with real devices or headphones.
+
+## Sections
+
+The sidebar groups the sections. A section whose page module is missing from the build is
+left out of the sidebar, never shown empty.
+
+| Group | Section | Page | Notes |
+|---|---|---|---|
+| Listen | Dashboard | `pages/dashboard.js` | The opening section when present |
+| | Spatial audio | built in (`index.html`, `app.js`) | Links to the sections that refine it |
+| | 3D speakers | `pages/speakers.js` | |
+| | Head tracking | `pages/tracking.js` | |
+| Sound | Soundstage EQ | `pages/eq.js` | Soundstage's own processing, separate from the headphones' EQ |
+| | App mixer | `pages/mixer.js` | |
+| | Room acoustics | `pages/room.js` | |
+| Hardware | Headphones | built in | The headphones' own controls |
+| | Devices | `pages/devices.js` | |
+| | HRTF library | `pages/hrtf.js` | |
+| | Calibration | `pages/calibration.js` | |
+| System | Diagnostics | `pages/diagnostics.js` | Includes the troubleshooting assistant |
+| | Profiles | `pages/profiles.js` | |
+| | Settings | built in | Includes the shortcut editor |
+
+The sidebar scrolls when it does not fit, and collapses to icons on windows narrower than
+1040 px (the minimum window is 860 x 560; at 125% or 150% display scaling the window is
+narrower in page pixels, so it collapses sooner). The button at its foot collapses or
+expands it by hand; that choice is remembered on this PC, and choosing the size the window
+would pick anyway goes back to automatic. Collapsed items show their name as a tooltip.
+
+## Keyboard
+
+| Keys | Where | Does |
+|---|---|---|
+| Ctrl+K (or Ctrl+F) | anywhere in the window | Search settings and sections |
+| Ctrl+1 to Ctrl+9 | anywhere in the window | Open the first nine sections, in sidebar order |
+| Up, Down, Home, End | sidebar | Move between sections; Enter or Space opens one |
+| Up, Down, Enter, Esc | search box | Pick a result, open it, close the list |
+| Esc | dialogs, setup guide, shortcut editor | Cancel |
+| Ctrl+Alt+S / R / N | any app (system-wide) | Spatial audio on/off, recentre, noise cancelling or ambient; changeable, see below |
+
+Sections that are not showing are hidden from the keyboard (they keep their state but Tab
+never lands in them). Every control has a visible focus ring, and the interface follows
+Windows' "reduce animations" setting (`prefers-reduced-motion`).
+
+## Search
+
+The search box in the title bar finds sections and settings. It indexes the built-in pages
+(every card heading, setting name and field label, with the setting's description as
+keywords) and the `search` list each page module exports. Choosing a result opens its
+section, scrolls to the setting, highlights it briefly and moves the keyboard focus to its
+first control. Settings that are hidden (for example a headphone feature the connected
+model lacks) are left out of the results.
+
+## Engine connection
+
+The engine is a separate process. A pill in the title bar shows when the window is
+**connecting** to it (before its first state), when it is **restarting** (the shell's
+`down` event with `final: false`) and when it has **stopped** for good (`final: true`,
+after five restarts in ten minutes). The status chip at the foot of the sidebar says the
+same. Errors from the engine and the shell appear as toasts; error toasts stay longer and
+have a close button, and the same message is not stacked twice.
+
+Actions that cannot be undone ask first, in one dialog: powering off the headphones,
+deleting a profile, saving the current settings over a profile, resetting the shortcuts or
+the head-tracking options, replacing an existing file on export or import.
+
+## First-run setup guide
+
+Shown once, when the engine reports no headphones or no capture device chosen
+(`state.outputId` or `state.sourceId` empty). Four short steps:
+
+1. What Soundstage does, in three lines.
+2. The virtual playback device: why it is needed (Windows cannot hand all its sound to an
+   app), which ones work (VB-CABLE's CABLE Input, Steam Streaming Speakers, other virtual
+   devices with a shared-mode format), surround set-up, and whether the engine found one
+   (`state.noVirtualDevice`), with a button to look again.
+3. Choose the headphones and the device to capture, from the engine's device list; the
+   choices are sent at once (`selectOutput`, `selectSource`), with the engine's hint and
+   whether the headphone controls are connected.
+4. Ready: the user's own shortcuts, what "Switch the Windows output for me" does, and a
+   button to turn spatial audio on.
+
+Skip or Finish is remembered on this PC (`localStorage`); Settings > Setup guide opens it
+again. The text follows [installation.md](installation.md) in plain words.
+
+## Shortcuts
+
+Settings > Keyboard shortcuts lists the three system-wide shortcuts. **Change** opens a
+field: hold the modifiers and press the key, or type the combination (`Ctrl+Alt+S`);
+Enter saves, Esc cancels. **Reset** (asked first) puts back Ctrl+Alt+S, R and N.
+
+Rules, checked as you type and again by the shell (`app/src-tauri/src/shortcuts.rs`):
+
+- two modifiers, at least one of them Ctrl, Alt or Win: a system-wide shortcut works in
+  every app, so `Ctrl+C` or `Alt+F` alone would take copy or a menu away from them;
+- a letter, a digit, F1 to F24 or a named key (Space, Insert, Delete, Home, End, PageUp,
+  PageDown, arrows, and the punctuation keys);
+- not a combination Windows keeps (Ctrl+Alt+Delete, Alt+F4, Alt+Space, Win+L,
+  Shift+Win+S, Ctrl+Win+D and a few more);
+- no two actions share a shortcut.
+
+The shell registers a changed shortcut at once. If Windows refuses it because another app
+holds it, nothing changes and the error names the shortcut; one that was already taken
+before (shown as **In use**) does not block the others. The shortcuts are kept in the
+shell's own file, `shortcuts.json` in the app's config folder
+(`%AppData%\io.github.nithishramamourthy.soundstage\shortcuts.json`), not in the engine's
+settings: they belong to the window shell, work the same with either engine and need no
+engine protocol. A missing file means the defaults; a damaged one also gives the defaults,
+and Settings says why. The engine's `Hotkeys` setting still switches them all on or off.
+
+A shortcut that is registered also fires while the Soundstage window has the focus, so to
+move a shortcut from one action to another, type it rather than press it.
+
+## Troubleshooting assistant (Diagnostics)
+
+The Diagnostics section opens with a troubleshooting card built only from what the engine
+reports. Each topic shows its worst finding first, with buttons for the fix where one
+exists:
+
+| Topic | Looks at |
+|---|---|
+| Engine start | the shell's `down` events, `state.engine` against the Engine setting (classic engine took over), `health.pendingCommands` and `health.lastError`, `state.engineState` |
+| No audio | headphones and capture device chosen, `state.noVirtualDevice`, the devices' Windows state (`diagnostics.devices`), spatial audio on but not running, reconnecting (`diagnostics.recovery`), silence on the input while running (`status.inputDb`) and whether Windows' default output is the capture device (`diagnostics.devices.windowsDefaultId`) |
+| Dropouts | `session.counters` (underruns, overruns, dropped frames, discontinuities), underruns in the last 10 s (from `status.underruns`), renderer CPU share |
+| Latency | `session.latency.engineMs` (estimated), queue growth after dropouts (`session.buffering`); Bluetooth latency is unavailable |
+| Head tracking | the Tracking setting, `state.trackerMissing` (Fix tracker), the tracker state machine, jitter and rejected samples from `tracking.measured` |
+| Headphones and Bluetooth | the `headphones` event: connected, battery, codec as reported |
+| Channels | `state.layout`, `state.canSetUpSurround` (Set up surround), the output device's channel count, clipped samples |
+
+Nothing in it is invented: a topic without data says what it waits for ("Checked while
+spatial audio or the test sound runs", "This engine does not report it").
+
+The rest of the section shows the engine's diagnostics snapshot (session formats,
+buffering, the latency parts with the engine's own **measured / estimated / unavailable**
+label, timing percentiles for the last 5 s or since start, renderer CPU, queue fill,
+counters, devices, and the error, recovery and device-change histories), the tracker's
+statistics, the engine's `health`, version, protocol and capabilities, and **Retry now**
+(`audio.retry`). The classic engine reports none of the snapshot; the section says so.
+
+## Diagnostic report
+
+**Export report…** builds a JSON report from the latest snapshots (`engineInfo` without
+the client string, `health`, `state` without its free-text hint, `status`, `headphones`,
+`diagnostics`, `tracking`, the troubleshooting findings) and shows it in a dialog before
+anything else happens. Before it is shown:
+
+- device ids (`id`, `outputId`, `sourceId`, `windowsDefaultId`) are replaced by a short
+  hash (FNV-1a, `dev-1a2b3c4d`), the same id always giving the same hash so the report still
+  shows which device is which;
+- user folder names in any text (`C:\Users\<name>`, `/home/<name>`) become `<user>`;
+- profile names are left out (only how many there are);
+- with **Include device names** unticked, device names become "device 1", "device 2", also
+  where they appear inside messages.
+
+From the dialog the user copies it (`navigator.clipboard`, with a fallback) or saves it.
+Saving goes through the shell (`save_report`), which writes
+`Documents\Soundstage\soundstage-report-<date>-<time>.json` (UTC time) and returns the path;
+the window chooses only the contents, never the name or folder, and the shell refuses
+anything that is not a JSON object or is over 2 MB. **Open folder** opens that folder in
+File Explorer. The app has no file dialog plugin; a `blob:` download link would depend on
+WebView2's download handling, so it is used only in the browser preview. Nothing is sent
+anywhere.
+
+## Profiles
+
+Profiles need the Rust engine (`profiles` capability). The section lists them with the
+active one marked, and offers Apply (the engine's notes, for example a device that is not
+connected, appear as toasts), Save current (asked first), Duplicate, Rename, Export and
+Delete (asked first), and a New profile form (from the current settings or the defaults).
+Names are checked against the engine's rules before they are sent.
+
+There is no file dialog: export writes to `Documents\Soundstage\<name>.json` by default
+(the shell creates the folder and reports its path; the path can be edited), and import
+takes a pasted absolute path (in File Explorer, Shift + right-click > Copy as path). The
+engine checks every path itself (absolute, `.json`, no `..`, no network paths, 256 KB
+import limit). An existing file is replaced only after a confirmation.
+
+## Page modules
+
+Each feature section is a script `app/ui/pages/<name>.js` (and optional
+`pages/<name>.css`) that registers itself:
+
+```js
+window.SoundstagePages = window.SoundstagePages || {};
+window.SoundstagePages["<name>"] = {
+  title: "…", subtitle: "…",                       // the section heading (drawn by the shell)
+  search: [{ label: "…", keywords: ["…"], anchor: "…" }],   // optional, for search
+  mount(el, api) { … }, unmount() { … },
+};
+```
+
+- The shell (`app/ui/shell.js`) loads the reserved names after the page has loaded, by
+  adding script elements with an error handler: a missing file is skipped. (Static
+  `<script>` tags would need inline `onerror` handlers, which the Content Security Policy
+  forbids, and `tools/check-ui.py` checks that every static reference exists.) A page's
+  stylesheet is loaded only when its script registered.
+- `mount(el, api)` runs when the section is opened, `unmount()` when the user leaves it.
+  `el` is an empty `<div class="page-body pg-<name>">` under the shell's heading; a page
+  builds its own DOM inside it, without ids that could clash. A `search` entry's `anchor`
+  matches an element's `data-search` attribute.
+- `api`: `send(msg)`, `request(cmd, args, timeoutMs)` (Promise, rejects with `.code`),
+  `on(type, fn)` for any engine event type (returns an unsubscribe function; the shell also
+  removes a page's listeners on unmount), `state()` (latest `state`), `last(type)` (latest
+  `state`, `headphones`, `engineInfo`, `health`, `diagnostics`, `tracking`, `profiles` or
+  `hotkeys`), `capabilities()`, `has(cap)`, `toast(message, kind)`, `confirm({title, body,
+  ok, icon})`, `navigate(name)`, `preview`, `userFolder()`, `openUserFolder()`,
+  `saveReport(text)`, `t.debounce(fn, ms)`.
+- Pages pause animation while the window is hidden and stop it on unmount, show "not
+  available" or "waiting for the engine" when there is no data, and never fake values.
+- Page CSS is scoped under `.pg-<name>`; `tools/check-ui.py` enforces it (a page that adds
+  elements outside its container, such as a dialog, declares their class with a
+  `/* check-ui: also .class */` comment).
+
+Shared classes for pages in `styles.css`: `.card`, `.card-head`, `.btn` (`.small`,
+`.primary`, `.ghost`, `.danger`), `.segmented`, `.slider` (with `--p`), `.switch`,
+`.row`, `.field`, `.tag` (`.measured`, `.estimated`, `.unavailable`, `.ok`, `.warn`,
+`.bad`), `.kv`, `.data-table`, `.tiles`/`.tile`, `.note`, `.waiting`, `details.more`,
+`.text-input`, `.btn-row`, and the spacing scale `--s1` to `--s6`.
+
+## Events from the engine
+
+The shell forwards every engine event to the window as `engine://event` with
+`{type, data}` (`app/src-tauri/src/forward.rs` decides): replies go only to
+`engine://reply`, `bye` stays in the shell, lines over 1 MiB are dropped. The event types
+the window always used are still sent under their own names too (`engine://state`,
+`engine://status`, `engine://headphones`, `engine://error`, `engine://info`,
+`engine://health`, `engine://profiles`, `engine://protocol-error`). `bridge.js` listens to
+both and fires each event once, under its protocol name; `engineInfo` also fires as
+`info` and `fatal` arrives as `error`, as before. The engine throttles its own events
+(status about 30 per second, tracking about 10, diagnostics about 1).
+
+## Browser preview
+
+Opening `app/ui/index.html` in a browser (or serving `app/ui`) runs the page without the
+shell, with made-up values from `bridge.js`: devices, headphones, a moving head, status,
+tracking, diagnostics, health and in-memory profiles. Page modules show a **Preview**
+badge. Page workers can add their own preview data in `pages/preview-data.js`, which is
+loaded only in the preview, through two hooks:
+
+- `Bridge.previewResponders[cmd] = (args) => result` answers `request(cmd)` (return a value
+  or a Promise, or throw an Error with `.code`); it is consulted before the built-in preview;
+- `Bridge.previewEmit(type, data)` fires an event to `on()` listeners.
+
+Neither exists in the real app. Files cannot be saved or opened in the preview; the report
+is downloaded by the browser instead.
+
+## Checks
+
+```sh
+for f in app/ui/*.js app/ui/pages/*.js; do node --check "$f"; done
+python3 tools/check-ui.py        # ids, references, page modules, page CSS scoping
+node tools/test-ui-pages.js      # troubleshooting rules, report privacy, profile name/path checks
+cd app/src-tauri
+rustc --edition 2021 --test src/shortcuts.rs -o /tmp/shortcuts && /tmp/shortcuts
+rustc --edition 2021 --test src/forward.rs -o /tmp/forward && /tmp/forward
+rustc --edition 2021 --test src/files.rs -o /tmp/files && /tmp/files
+```
+
+The three shell modules use only the standard library so their tests run without the
+Tauri toolchain (which needs WebView2 or WebKitGTK); `cargo test` in `app/src-tauri` on
+Windows should run them as well (not run here, and CI does not run it yet).
+
+## Known limitations
+
+- Not run in the real app yet: layout at 125% and 150% scaling, WebView2's clipboard,
+  focus handling of global shortcuts while the window has focus, and Explorer opening the
+  folder are reasoned, not observed.
+- The window cannot tell which app holds a shortcut Windows refuses; it only reports that
+  one does.
+- Import paths are typed or pasted; there is no file picker.
+- Sign conventions of the head pose drawing (pitch up, roll right) follow the engine's
+  angles as documented; they have not been checked against real head movement.

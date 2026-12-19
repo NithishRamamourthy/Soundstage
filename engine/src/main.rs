@@ -20,6 +20,7 @@ mod dsp;
 mod engine;
 mod fault;
 mod hal;
+mod mixer;
 mod pcm;
 mod pose;
 mod recovery;

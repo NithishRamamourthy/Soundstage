@@ -49,6 +49,8 @@ const CAPABILITIES: &[&str] = &[
     "spatial.layouts",
     "spatial.liveSwitch",
     "hrtf.library",
+    "spatial.layoutReply",
+    "hrtf.libraryReply",
     "fx.chain",
     "fx.spectrum",
     "room.acoustics",
@@ -59,10 +61,17 @@ const CAPABILITIES: &[&str] = &[
     "devices.presets",
     "calibration.listeningTest",
     "calibration.history",
+    "mixer.sessions",
+    "mixer.groups",
 ];
 
 pub fn capabilities() -> Vec<&'static str> {
-    CAPABILITIES.to_vec()
+    let mut c = CAPABILITIES.to_vec();
+    // Depends on the Windows build, so it is decided at run time.
+    if crate::mixer::process_loopback_supported() {
+        c.push("mixer.processLoopback");
+    }
+    c
 }
 
 static OUT: Mutex<()> = Mutex::new(());
@@ -509,9 +518,10 @@ fn spec(cmd: &str) -> Option<Spec> {
         "spatial.testSpeaker" => &[("channel", Str, true)],
         "hrtf.validate" => &[("path", Str, true)],
         "hrtf.import" => &[("path", Str, true), ("name", Str, false), ("dataset", Str, false), ("subject", Str, false), ("licence", Str, false), ("sourceUrl", Str, false), ("attribution", Str, false), ("select", Bool, false)],
-        "hrtf.export" => &[("id", Str, true), ("path", Str, true), ("overwrite", Bool, false)],
-        "hrtf.remove" => &[("id", Str, true)],
-        "hrtf.preview" => &[("id", Str, false), ("stop", Bool, false)],
+        // The profile is "profileId", or "id" without a request id (protocol 1); the handler reports a missing one.
+        "hrtf.export" => &[("profileId", Str, false), ("path", Str, true), ("overwrite", Bool, false)],
+        "hrtf.remove" => &[("profileId", Str, false)],
+        "hrtf.preview" => &[("profileId", Str, false), ("stop", Bool, false)],
         "fx.get" | "fx.reset" | "fx.presets" | "room.get" | "room.clearIr" => &[],
         "fx.savePreset" | "fx.deletePreset" => &[("name", Str, true)],
         "fx.import" | "fx.export" | "room.importIr" => &[("path", Str, true)],
@@ -533,6 +543,15 @@ fn spec(cmd: &str) -> Option<Spec> {
         "calib.status" | "calib.next" | "calib.replay" | "calib.stop" | "calib.history" => &[],
         "calib.result" => &[("runId", Str, false)],
         "calib.apply" => &[("profile", Str, true), ("runId", Str, false)],
+        "mixer.list" => &[],
+        "mixer.subscribe" => &[("on", Bool, true)],
+        "mixer.setVolume" => &[("pid", Num, false), ("sessionKey", Str, false), ("volume", Num, true)],
+        "mixer.setMute" => &[("pid", Num, false), ("sessionKey", Str, false), ("mute", Bool, true)],
+        "mixer.setSolo" => &[("pid", Num, true), ("on", Bool, true)],
+        "mixer.setApp" => &[("exe", Str, true), ("reset", Bool, false), ("mute", Bool, false)],
+        "mixer.setGroup" => &[("name", Str, true), ("newName", Str, false), ("azimuth", Num, false), ("elevation", Num, false), ("distance", Num, false), ("gainDb", Num, false), ("width", Num, false), ("spatialise", Bool, false)],
+        "mixer.removeGroup" => &[("name", Str, true)],
+        "mixer.setRule" => &[("exe", Str, true), ("group", Str, true)],
         _ => return None,
     })
 }
@@ -697,6 +716,10 @@ mod tests {
         assert!(check_args("hp.noise", &args(json!({"mode": "ambient", "ambientLevel": 5}))).is_ok());
         assert!(check_args("hp.noise", &args(json!({"mode": "loud"}))).is_err());
         assert!(check_args("hp.switch", &args(json!({"slot": 209}))).is_err());
+        // hrtf commands name the profile "profileId" so a numeric request id does not clash
+        assert!(check_args("hrtf.export", &args(json!({"id": 5, "profileId": "mit-kemar", "path": "C:\\k.hrir"}))).is_ok());
+        assert!(check_args("hrtf.remove", &args(json!({"id": 6, "profileId": "user-x"}))).is_ok());
+        assert!(check_args("hrtf.export", &args(json!({"profileId": 3, "path": "C:\\k.hrir"}))).is_err());
         assert!(check_args("selectOutput", &args(json!({"id": "dev"}))).is_ok());
         assert!(check_args("selectOutput", &args(json!({"id": 3}))).is_err());
         assert!(check_args("profile.create", &args(json!({"name": "A", "from": "default"}))).is_ok());
