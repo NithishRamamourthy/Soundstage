@@ -21,9 +21,17 @@ window.Shell = (() => {
   const MODULES = ["dashboard", "speakers", "tracking", "eq", "mixer", "room", "devices", "hrtf", "calibration", "diagnostics", "profiles"];
   const BUILTIN = ["spatial", "headphones", "settings"];
 
+  // Small preferences kept on this PC. If storage is unavailable they last until the window closes.
+  const memory = new Map();
   const store = {
-    get(key, fallback = null) { try { const v = localStorage.getItem("soundstage." + key); return v === null ? fallback : v; } catch (e) { return fallback; } },
-    set(key, value) { try { if (value === null) localStorage.removeItem("soundstage." + key); else localStorage.setItem("soundstage." + key, String(value)); } catch (e) { /* storage off: not remembered */ } },
+    get(key, fallback = null) {
+      try { const v = localStorage.getItem("soundstage." + key); if (v !== null) return v; } catch (e) { /* use memory */ }
+      return memory.has(key) ? memory.get(key) : fallback;
+    },
+    set(key, value) {
+      if (value === null) memory.delete(key); else memory.set(key, String(value));
+      try { if (value === null) localStorage.removeItem("soundstage." + key); else localStorage.setItem("soundstage." + key, String(value)); } catch (e) { /* memory only */ }
+    },
   };
 
   function debounce(fn, ms) {
@@ -659,8 +667,9 @@ window.Shell = (() => {
       }
       const conflict = shortcuts.enabled && (shortcuts.conflicts || []).includes(action);
       const change = h("button", { class: "btn small ghost key-change", type: "button", "aria-label": "Change the shortcut for " + title.toLowerCase(), onclick: () => { capturing = action; renderShortcuts(); } }, "Change");
-      row.append(h("span", { class: "key-chips" }, keyChips(label)), h("span", { class: "key-label", text: title }),
-        conflict ? h("span", { class: "tag warn", "data-tip": "Another app (or Windows) holds this combination" }, "In use") : null, change);
+      row.append(h("span", { class: "key-chips" }, keyChips(label)), h("span", { class: "key-label", text: title }));
+      if (conflict) row.append(h("span", { class: "tag warn", "data-tip": "Another app (or Windows) holds this combination" }, "In use"));
+      row.append(change);
       box.append(row);
     }
     $("hotkeyConflict").hidden = !(shortcuts.enabled && shortcuts.conflict);
