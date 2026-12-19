@@ -75,6 +75,9 @@ pub struct AppSettings {
     pub check_for_updates: bool,
     /// Which engine the app starts: 0 this Rust engine, 1 the classic C# engine.
     pub engine: i32,
+    /// Speaker layout and distance model (see dsp/layouts.rs). Only this engine reads it.
+    #[serde(default)]
+    pub spatial: crate::dsp::layouts::SpatialConfig,
     /// Head tracking preferences beyond the keys above (see tracker/config.rs).
     #[serde(default)]
     pub tracking_config: crate::tracker::config::TrackingConfig,
@@ -106,6 +109,7 @@ impl Default for AppSettings {
             latency: 0,
             check_for_updates: true,
             engine: 0,
+            spatial: Default::default(),
             tracking_config: Default::default(),
             buffering: crate::ring::BufferConfig::default(),
         }

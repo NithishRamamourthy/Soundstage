@@ -340,7 +340,7 @@ fn make_renderer(sample_rate: u32, layout: &SpeakerLayout, pose: Arc<HeadPose>, 
             }
             Err(e) if profile != crate::dsp::hrtf_set::BUILT_IN => {
                 say(format!("Sound  : ear profile unavailable ({}); using the built-in one", e));
-                if let Ok(r) = HrtfBinaural::new(sample_rate, layout.clone(), head.clone(), render) {
+                if let Ok(r) = HrtfBinaural::new(sample_rate, layout.clone(), head.clone(), render.clone()) {
                     return (Box::new(r), format!("measured ear responses ({})", crate::dsp::hrtf_set::profile_name(crate::dsp::hrtf_set::BUILT_IN)));
                 }
             }
@@ -349,7 +349,7 @@ fn make_renderer(sample_rate: u32, layout: &SpeakerLayout, pose: Arc<HeadPose>, 
     } else {
         say("Sound  : simple head model".into());
     }
-    (Box::new(SimpleBinaural::new(sample_rate, layout.clone(), head)), "simple head model".into())
+    (Box::new(SimpleBinaural::with_settings(sample_rate, layout.clone(), head, render)), "simple head model".into())
 }
 
 /// Builds the queue for a session from the resolved plan.
