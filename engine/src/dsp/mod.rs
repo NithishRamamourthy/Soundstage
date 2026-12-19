@@ -4,7 +4,9 @@
 pub mod convolve;
 pub mod fft;
 pub mod hrtf;
+pub mod hrtf_library;
 pub mod hrtf_set;
+pub mod sha256;
 pub mod simple;
 pub mod timbre;
 
