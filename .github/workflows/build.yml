@@ -1,7 +1,8 @@
 name: build
 
 # Builds the engine, runs its self-test, builds the Tauri app and its installer, and
-# uploads them. A pushed tag such as v0.2.0 also publishes them as a GitHub release.
+# uploads them. When main (or a v* tag) has a version in app/package.json that has no
+# GitHub release yet, it also publishes one. To release, raise the version and merge.
 on:
   push:
     branches: [ main ]
@@ -19,6 +20,8 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -39,6 +42,7 @@ jobs:
           workspaces: app/src-tauri
 
       - name: Check the version is the same everywhere
+        id: version
         shell: pwsh
         run: |
           $pkg = (Get-Content app/package.json -Raw | ConvertFrom-Json).version
@@ -48,6 +52,7 @@ jobs:
             throw "Tag ${{ github.ref_name }} does not match version $pkg in app/package.json"
           }
           "VERSION=$pkg" >> $env:GITHUB_ENV
+          "version=$pkg" >> $env:GITHUB_OUTPUT
 
       - name: Build the engine
         run: dotnet build Soundstage.slnx -c Release --nologo
@@ -95,19 +100,26 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main')
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: out
           merge-multiple: true
-      - name: Publish the release
+      - name: Publish a release for a new version
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "${{ github.ref_name }}" out/*
-          --repo "${{ github.repository }}" --title "Soundstage ${{ github.ref_name }}" --generate-notes
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release $tag already exists, so there is nothing new to publish."
+            exit 0
+          fi
+          gh release create "$tag" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Soundstage $VERSION" --notes-file .github/release-notes.md
