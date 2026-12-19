@@ -364,7 +364,7 @@
     mount(el, pageApi) {
       root = el;
       api = pageApi;
-      root.classList.add("pg-calib");
+      root.classList.add("pg-calibration");
       onVisibility = () => root && root.classList.toggle("paused", document.hidden);
       document.addEventListener("visibilitychange", onVisibility);
       unsubs = [

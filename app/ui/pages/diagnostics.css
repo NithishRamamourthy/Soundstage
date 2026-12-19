@@ -1,0 +1,55 @@
+/* Diagnostics page (pages/diagnostics.js). Scoped under .pg-diagnostics; the report dialog
+   check-ui: also .diag-modal
+   is added to <body>, so its rules are scoped under .diag-modal. */
+.pg-diagnostics .card-head { gap: 10px; flex-wrap: wrap; }
+.pg-diagnostics .card-head h2 { margin-right: auto; display: flex; align-items: center; gap: 8px; }
+.pg-diagnostics .card-head h2 + .tag { margin-right: auto; margin-left: -2px; }
+.pg-diagnostics .diag-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); align-items: start; }
+.pg-diagnostics .diag-caps { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 2px; }
+.pg-diagnostics .diag-caps .chip { font-size: 11.5px; }
+.pg-diagnostics .diag-updated { text-align: right; }
+.pg-diagnostics .diag-window { width: 190px; }
+.pg-diagnostics .diag-cpu, .pg-diagnostics .diag-counters { margin-top: 12px; }
+.pg-diagnostics .tile.warn .v { color: var(--warn); }
+.pg-diagnostics .diag-h3 { font: 600 13px var(--font-display); color: var(--text-2); margin: 16px 0 8px; }
+.pg-diagnostics .diag-h3:first-child { margin-top: 0; }
+.pg-diagnostics .link-btn { margin-top: 10px; }
+
+/* troubleshooting assistant */
+.pg-diagnostics .diag-topics { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+.pg-diagnostics .diag-topic { padding: 12px 14px; border-radius: 13px; background: rgba(0, 0, 0, .2); border: 1px solid var(--line); }
+.pg-diagnostics .diag-topic[data-level="bad"] { border-color: rgba(248, 113, 113, .35); background: rgba(248, 113, 113, .05); }
+.pg-diagnostics .diag-topic[data-level="warn"] { border-color: rgba(251, 191, 36, .3); background: rgba(251, 191, 36, .04); }
+.pg-diagnostics .diag-topic-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.pg-diagnostics .diag-topic-name { font: 600 13.5px var(--font-display); }
+.pg-diagnostics .diag-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
+.pg-diagnostics .diag-topic[data-level="ok"] .diag-dot { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.pg-diagnostics .diag-topic[data-level="warn"] .diag-dot { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+.pg-diagnostics .diag-topic[data-level="bad"] .diag-dot { background: var(--bad); box-shadow: 0 0 8px var(--bad); }
+.pg-diagnostics .diag-topic[data-level="info"] .diag-dot { background: var(--accent-2); }
+.pg-diagnostics .diag-finding + .diag-finding { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.pg-diagnostics .diag-finding-title { display: flex; align-items: baseline; gap: 8px; font-weight: 500; }
+.pg-diagnostics .diag-finding-title .tag { position: relative; top: -1px; }
+.pg-diagnostics .diag-finding .hint { margin: 4px 0 0; }
+.pg-diagnostics .diag-finding .btn-row { margin-top: 8px; }
+
+/* report dialog */
+.diag-modal { width: 760px; max-width: calc(100vw - 40px); max-height: calc(100vh - 40px); display: flex; flex-direction: column; text-align: left; }
+.diag-modal .hint { margin: 0 0 12px; }
+.diag-modal .diag-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); margin-bottom: 10px; cursor: pointer; }
+.diag-modal .diag-check input { accent-color: var(--accent-2); width: 16px; height: 16px; }
+.diag-modal .diag-report {
+  flex: 1; min-height: 160px; max-height: 46vh; overflow: auto; margin: 0; padding: 12px; border-radius: 12px;
+  background: rgba(0, 0, 0, .4); border: 1px solid var(--line); font: 11.5px/1.5 Consolas, "Cascadia Mono", ui-monospace, monospace;
+  color: var(--text-2); white-space: pre; user-select: text; outline: none;
+}
+.diag-modal .diag-report:focus-visible { border-color: var(--accent-2); }
+.diag-modal .diag-modal-foot { display: flex; align-items: center; gap: 12px; min-height: 34px; margin: 8px 0 14px; }
+.diag-modal .diag-modal-foot .note { margin: 0; }
+.diag-modal .diag-modal-foot [role="status"] { flex: 1; overflow-wrap: anywhere; }
+.diag-modal .modal-actions { justify-content: flex-end; }
+.diag-modal .modal-actions .btn { min-width: 100px; }
+
+@media (max-width: 1100px) {
+  .pg-diagnostics .diag-grid { grid-template-columns: minmax(0, 1fr); }
+}

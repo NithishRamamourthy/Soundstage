@@ -35,7 +35,7 @@ pub const EXCLUDED: &[&str] = &["SchemaVersion", "ActiveProfile", "CloseToTray",
 
 /// The settings keys that take effect without restarting audio. Anything else a profile
 /// changes restarts a running session so the engine picks it up.
-pub const LIVE_KEYS: &[&str] = &["RoomPercent", "MatchDirect", "Tracking", "AutoCenter", "PredictionMs", "AutoSwitchOutput", "Engine", "ActiveProfile", "TrackingConfig", "Processing", "Room", "Spatial"];
+pub const LIVE_KEYS: &[&str] = &["RoomPercent", "MatchDirect", "Tracking", "AutoCenter", "PredictionMs", "AutoSwitchOutput", "Engine", "ActiveProfile", "TrackingConfig", "Processing", "Room", "Spatial", "Mixer"];
 
 /// The starting profiles written the first time the profiles folder is created. They are
 /// starting points for the user's own tuning, not measured optimums: each sets only the

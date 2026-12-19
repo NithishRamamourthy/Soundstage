@@ -93,6 +93,9 @@ pub struct AppSettings {
     /// Headphone device selection, battery alerts and per-device presets (see hal/presets.rs).
     #[serde(default)]
     pub devices: crate::hal::presets::DevicesConfig,
+    /// Per-app mixer: groups, rules, per-app choices (see mixer/config.rs).
+    #[serde(default)]
+    pub mixer: crate::mixer::config::MixerConfig,
 }
 
 impl Default for AppSettings {
@@ -124,6 +127,7 @@ impl Default for AppSettings {
             tracking_config: Default::default(),
             buffering: crate::ring::BufferConfig::default(),
             devices: Default::default(),
+            mixer: Default::default(),
         }
     }
 }

@@ -118,10 +118,21 @@ jobs:
 
       # ---- interface ----
       - name: Interface scripts parse
-        run: for f in app/ui/*.js; do echo "node --check $f"; node --check "$f"; done
+        run: for f in app/ui/*.js app/ui/pages/*.js; do echo "node --check $f"; node --check "$f"; done
 
       - name: Interface element ids and references
         run: python3 tools/check-ui.py
+
+      - name: Interface page modules mount and unmount
+        run: node tools/test-ui-pages.js
+
+      # The shell's pure modules (event forwarding, shortcut rules, user folder) have unit
+      # tests that build without the Tauri crates.
+      - name: Shell unit tests
+        run: |
+          for m in forward shortcuts files; do
+            rustc --edition 2021 --test "app/src-tauri/src/$m.rs" -o "/tmp/shell-$m" && "/tmp/shell-$m"
+          done
 
   audit:
     uses: ./.github/workflows/audit.yml
