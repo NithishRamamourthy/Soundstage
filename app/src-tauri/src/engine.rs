@@ -9,7 +9,9 @@
 //! On start it says `hello` with protocol 2 and records the engine's `engineInfo`
 //! (protocol version and capabilities), which the window reads from the snapshot. Replies
 //! to the window's own requests are forwarded as engine://reply; requests whose id starts
-//! with "shell-" are this module's and are not forwarded. See docs/protocol.md.
+//! with "shell-" are this module's and are not forwarded. Every other event is forwarded
+//! as engine://event with {type, data} (forward.rs), and the event types the window has
+//! always used also under their own names. See docs/protocol.md.
 
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
@@ -180,7 +182,7 @@ impl Engine {
                 for line in BufReader::new(stdout).lines() {
                     let Ok(line) = line else { break };
                     let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
-                    engine.dispatch(&app, &msg, hook);
+                    engine.dispatch(&app, &msg, line.len(), hook);
                 }
                 engine.on_exit(&app, hook);
             });
@@ -196,53 +198,51 @@ impl Engine {
         }));
     }
 
-    fn dispatch(&self, app: &AppHandle, msg: &Value, hook: StateHook) {
+    fn dispatch(&self, app: &AppHandle, msg: &Value, line_len: usize, hook: StateHook) {
         let kind = msg.get("type").and_then(Value::as_str).unwrap_or("");
+        if line_len > crate::forward::MAX_FORWARD_BYTES {
+            // No engine event is anywhere near this size; do not copy it into the window.
+            eprintln!("Soundstage: dropped a {} byte \"{}\" message from the engine", line_len, kind);
+            return;
+        }
         let data = msg.get("data").cloned().unwrap_or(Value::Null);
+        // What the shell itself keeps or does, before the window hears of it.
         match kind {
-            "status" => {
-                let _ = app.emit("engine://status", data);
-            }
             "state" => {
                 self.lock().state = Some(data.clone());
                 hook(app, "state", &data);
-                let _ = app.emit("engine://state", data.clone());
-                self.follow_engine_setting(app, &data, hook);
             }
             "headphones" => {
                 self.lock().headphones = Some(data.clone());
                 hook(app, "headphones", &data);
-                let _ = app.emit("engine://headphones", data);
             }
-            "error" | "fatal" => {
-                let _ = app.emit("engine://error", data);
-            }
-            "engineInfo" => {
-                self.lock().info = Some(data.clone());
-                let _ = app.emit("engine://info", data);
-            }
-            "health" => {
-                self.lock().health = Some(data.clone());
-                let _ = app.emit("engine://health", data);
-            }
+            "engineInfo" => self.lock().info = Some(data.clone()),
+            "health" => self.lock().health = Some(data.clone()),
             "reply" => {
                 let own = data.get("id").and_then(Value::as_str).map(|id| id.starts_with(crate::ipc::SHELL_ID_PREFIX)).unwrap_or(false);
-                if !own {
-                    let _ = app.emit("engine://reply", data);
-                } else if data.get("ok") == Some(&Value::Bool(false)) {
-                    // The shell's own request failed; say so rather than drop it.
-                    let message = data.pointer("/error/message").and_then(Value::as_str).unwrap_or("The engine refused a request.");
-                    let _ = app.emit("engine://error", serde_json::json!({ "message": message }));
+                if own {
+                    if data.get("ok") == Some(&Value::Bool(false)) {
+                        // The shell's own request failed; say so rather than drop it.
+                        let message = data.pointer("/error/message").and_then(Value::as_str).unwrap_or("The engine refused a request.");
+                        let _ = app.emit("engine://error", serde_json::json!({ "message": message }));
+                    }
+                    return;
                 }
-            }
-            "profiles" => {
-                let _ = app.emit("engine://profiles", data);
-            }
-            "protocolError" => {
-                let _ = app.emit("engine://protocol-error", data);
             }
             "bye" => self.said_bye.store(true, Ordering::SeqCst),
             _ => {}
+        }
+        // To the window: under the name it has always had, and generically as
+        // engine://event {type, data} so pages can listen to any event type (forward.rs).
+        let route = crate::forward::route(kind, line_len);
+        if let Some(name) = route.specific {
+            let _ = app.emit(name, data.clone());
+        }
+        if route.generic {
+            let _ = app.emit("engine://event", serde_json::json!({ "type": kind, "data": &data }));
+        }
+        if kind == "state" {
+            self.follow_engine_setting(app, &data, hook);
         }
     }
 
