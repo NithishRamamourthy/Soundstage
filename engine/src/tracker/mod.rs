@@ -36,6 +36,7 @@ pub struct Tracker {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     pose: Arc<HeadPose>,
+    finished: bool,
 }
 
 impl Tracker {
@@ -50,7 +51,7 @@ impl Tracker {
             .name("tracker".into())
             .spawn(move || run(pose2, stop2, log))
             .ok();
-        Tracker { stop, thread, pose }
+        Tracker { stop, thread, pose, finished: false }
     }
 
     pub fn stop(mut self) {
@@ -58,11 +59,15 @@ impl Tracker {
     }
 
     fn finish(&mut self) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
         self.stop.store(true, Ordering::SeqCst);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
-            self.pose.set_link(LinkState::Off, None);
         }
+        self.pose.set_link(LinkState::Off, None);
     }
 }
 
