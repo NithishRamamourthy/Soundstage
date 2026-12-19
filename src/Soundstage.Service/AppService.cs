@@ -150,6 +150,10 @@ sealed class AppService
                 _settings.AutoSwitchOutput = flag;
                 if (_settings.AutoSwitchOutput && _isOn) RouteOutputToSource();
                 break;
+            case "latency":
+                _settings.Latency = (int)Math.Clamp(Math.Round(double.IsNaN(number) ? 0 : number), 0, 2);
+                RestartIfRunning();
+                break;
             case "closeToTray": _settings.CloseToTray = flag; break;
             case "hotkeys": _settings.Hotkeys = flag; break;
             case "checkForUpdates": _settings.CheckForUpdates = flag; break;
@@ -310,6 +314,7 @@ sealed class AppService
             SourceName = null,
             Demo = _testing,
             SimpleModel = !_settings.MeasuredModel,
+            Latency = (LatencyMode)Math.Clamp(_settings.Latency, 0, 2),
             // With a surround source the test sound visits every speaker; otherwise it
             // stays straight ahead, which is the clearest check of head tracking.
             DemoMask = _testing && _source is { Channels: > 2 } src
@@ -477,6 +482,8 @@ sealed class AppService
             peaks = s.ChannelPeaks,
             bufferMs = s.BufferMs,
             underruns = s.Underruns,
+            latencyMs = s.LatencyMs,
+            targetMs = s.TargetMs,
         });
     }
 
@@ -522,6 +529,7 @@ sealed class AppService
                 closeToTray = _settings.CloseToTray,
                 hotkeys = _settings.Hotkeys,
                 checkForUpdates = _settings.CheckForUpdates,
+                latency = Math.Clamp(_settings.Latency, 0, 2),
             },
         });
     }

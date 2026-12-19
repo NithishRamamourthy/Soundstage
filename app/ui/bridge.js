@@ -54,7 +54,7 @@ window.Bridge = (() => {
     noVirtualDevice: false,
     sourceHint: "While spatial audio is on, Soundstage makes “Speakers (Steam Streaming Speakers)” the Windows output and switches back when you turn it off.",
     layout: layout71, update: { version: "0.2.1", url: "https://github.com/NithishRamamourthy/soundstage/releases/latest" },
-    settings: { tracking: true, autoCenter: true, predictionMs: 100, measuredModel: true, roomPercent: 15, matchDirect: true, autoSwitchOutput: true, closeToTray: true, hotkeys: true, checkForUpdates: true },
+    settings: { tracking: true, autoCenter: true, predictionMs: 100, measuredModel: true, roomPercent: 15, matchDirect: true, autoSwitchOutput: true, closeToTray: true, hotkeys: true, checkForUpdates: true, latency: 0 },
   };
   const hp = {
     connected: true, connecting: false, status: "Connected", model: "WH-1000XM6", firmware: "3.1.5", battery: 82, charging: false, codec: "LDAC",
@@ -74,7 +74,8 @@ window.Bridge = (() => {
     fire("status", {
       running, yaw: running ? 38 * Math.sin(t * 0.5) : 0, pitch: running ? 6 * Math.sin(t * 0.8) : 0, roll: running ? 3 * Math.sin(t * 0.6) : 0,
       trackerRate: running ? 25 : 0, tracked: running, inputDb: running ? -14 + 6 * Math.sin(t * 3) : -120,
-      outputDb: running ? -12 + 5 * Math.sin(t * 2.7) : -120, peaks, bufferMs: running ? 34 : 0, underruns: 0,
+      outputDb: running ? -12 + 5 * Math.sin(t * 2.7) : -120, peaks, bufferMs: running ? 9 : 0, underruns: 0,
+      latencyMs: running ? 29 + Math.sin(t) : 0, targetMs: running ? 8 : 0,
     });
   }, 33);
 
