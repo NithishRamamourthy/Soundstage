@@ -1,0 +1,38 @@
+/* Head tracking page (pages/tracking.js). Scoped under .pg-tracking. */
+.pg-tracking .card-head { gap: 10px; }
+.pg-tracking .card-head h2 { margin-right: 2px; }
+.pg-tracking .trk-device { margin: 0 auto 0 0; }
+.pg-tracking .trk-live .card-head .btn { margin-left: auto; }
+.pg-tracking .trk-live-body { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(300px, 1.2fr); gap: var(--s4); align-items: center; }
+.pg-tracking .trk-canvas-wrap { position: relative; height: 260px; border-radius: 14px; background: radial-gradient(ellipse at center, rgba(96, 165, 250, .08), transparent 68%); }
+.pg-tracking .trk-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pg-tracking .trk-gauges { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 10px; align-items: end; }
+.pg-tracking .trk-gauge { display: flex; flex-direction: column; align-items: center; padding: 10px 8px; border-radius: 14px; background: rgba(0, 0, 0, .2); border: 1px solid var(--line); transition: opacity .3s; }
+.pg-tracking .trk-gauge.idle { opacity: .55; }
+.pg-tracking .trk-gauge-svg { width: 100%; max-width: 140px; }
+.pg-tracking .trk-gauge-track { fill: none; stroke: rgba(255, 255, 255, .08); stroke-width: 7; stroke-linecap: round; }
+.pg-tracking .trk-gauge-tick { stroke: rgba(255, 255, 255, .18); stroke-width: 1.2; }
+.pg-tracking .trk-gauge-arc { fill: none; stroke: var(--accent-2); stroke-width: 7; stroke-linecap: round; filter: drop-shadow(0 0 5px rgba(96, 165, 250, .5)); }
+.pg-tracking .trk-gauge-needle { stroke: var(--text); stroke-width: 2.2; stroke-linecap: round; transition: transform .12s linear; }
+.pg-tracking .trk-gauge-hub { fill: var(--text); }
+.pg-tracking .trk-gauge-label { font-size: 11.5px; color: var(--text-3); margin-top: 4px; }
+.pg-tracking .trk-gauge-value { font: 600 17px var(--font-display); font-variant-numeric: tabular-nums; }
+.pg-tracking .trk-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: var(--s4); align-items: start; }
+.pg-tracking .trk-col { display: flex; flex-direction: column; gap: var(--s4); min-width: 0; }
+.pg-tracking .trk-counters { margin-top: 14px; }
+.pg-tracking .trk-cfg.disabled { opacity: .45; }
+.pg-tracking .trk-cfg .row:first-child { border-top: 1px solid var(--line); }
+.pg-tracking .segmented.trk-modes { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pg-tracking .segmented.trk-modes .seg-thumb { width: calc((100% - 8px) / 4); }
+.pg-tracking .disabled-card { opacity: .6; }
+.pg-tracking .callout { margin: 4px 0 8px; }
+@media (max-width: 1100px) {
+  .pg-tracking .trk-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 960px) {
+  .pg-tracking .trk-live-body { grid-template-columns: minmax(0, 1fr); }
+  .pg-tracking .trk-canvas-wrap { height: 220px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pg-tracking .trk-gauge-needle { transition: none; }
+}

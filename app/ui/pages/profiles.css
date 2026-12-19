@@ -1,0 +1,25 @@
+/* Profiles page (pages/profiles.js). Scoped under .pg-profiles. */
+.pg-profiles .prof-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 1fr); gap: var(--s4); align-items: start; }
+.pg-profiles .prof-side { display: flex; flex-direction: column; gap: var(--s4); min-width: 0; }
+.pg-profiles .card-head { gap: 10px; flex-wrap: wrap; }
+.pg-profiles .prof-list { display: flex; flex-direction: column; }
+.pg-profiles .prof-row { display: flex; flex-direction: column; gap: 8px; padding: 12px 10px; margin: 0 -10px; border-radius: 12px; border-top: 1px solid var(--line); transition: background .2s; }
+.pg-profiles .prof-row:first-child { border-top: 0; }
+.pg-profiles .prof-row:hover { background: rgba(255, 255, 255, .025); }
+.pg-profiles .prof-row.active { background: rgba(94, 234, 212, .05); }
+.pg-profiles .prof-name { display: flex; align-items: center; gap: 10px; font-weight: 600; min-width: 0; }
+.pg-profiles .prof-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-profiles .prof-actions { gap: 4px; }
+.pg-profiles .prof-actions .btn { height: 28px; padding: 0 10px; font-size: 12.5px; }
+.pg-profiles .prof-actions .btn:not(.ghost) { border-color: rgba(94, 234, 212, .4); color: var(--accent-1); }
+.pg-profiles .prof-delete { color: #fecaca; }
+.pg-profiles .prof-edit { display: flex; flex-direction: column; gap: 8px; }
+.pg-profiles .prof-edit .field { margin: 0; }
+.pg-profiles .prof-err { margin: 6px 0 0; color: #fecaca; font-size: 12.5px; }
+.pg-profiles .prof-err:empty { display: none; }
+.pg-profiles .prof-off { opacity: .55; }
+.pg-profiles .field .text-input { display: block; }
+.pg-profiles .note { margin-top: 12px; }
+@media (max-width: 1100px) {
+  .pg-profiles .prof-grid { grid-template-columns: minmax(0, 1fr); }
+}
