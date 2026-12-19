@@ -156,7 +156,9 @@ app around it, the page runs a preview with sample values.
 
 The version lives in one place, `"version"` in `app/package.json`; the engine and
 the installer take it from there. CI checks that `app/src-tauri/Cargo.toml` agrees.
-Pushing a tag such as `v0.2.0` builds and publishes a release.
+When main has a version that has no GitHub release yet, CI builds and publishes
+one (with `Soundstage-Setup.exe` and `Soundstage-portable.zip`), so releasing is:
+raise the version, merge. Its notes start from `.github/release-notes.md`.
 
 ## Limitations
 
