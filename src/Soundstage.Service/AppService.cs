@@ -154,6 +154,11 @@ sealed class AppService
                 _settings.Latency = (int)Math.Clamp(Math.Round(double.IsNaN(number) ? 0 : number), 0, 2);
                 RestartIfRunning();
                 break;
+            case "engine":
+                // The app sees the new value in the next state and restarts with the other
+                // engine; only the value is stored here.
+                _settings.Engine = (int)Math.Clamp(Math.Round(double.IsNaN(number) ? 0 : number), 0, 1);
+                break;
             case "closeToTray": _settings.CloseToTray = flag; break;
             case "hotkeys": _settings.Hotkeys = flag; break;
             case "checkForUpdates": _settings.CheckForUpdates = flag; break;
@@ -494,6 +499,7 @@ sealed class AppService
         Protocol.Emit("state", new
         {
             version = UpdateCheck.Current.ToString(3),
+            engine = "classic",
             isOn = _isOn,
             isRunning = _engine.IsRunning,
             testing = _testing,
@@ -530,6 +536,7 @@ sealed class AppService
                 hotkeys = _settings.Hotkeys,
                 checkForUpdates = _settings.CheckForUpdates,
                 latency = Math.Clamp(_settings.Latency, 0, 2),
+                engine = Math.Clamp(_settings.Engine, 0, 1),
             },
         });
     }

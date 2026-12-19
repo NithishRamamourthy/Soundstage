@@ -1,5 +1,5 @@
-// soundstage-engine: the windowless half of Soundstage. The Tauri app starts this
-// process, sends commands on stdin and receives state on stdout (see Protocol.cs).
+// soundstage-engine-classic: the C# engine, kept as a fallback for the Rust engine in
+// engine/. The Tauri app starts it, sends commands on stdin and reads state on stdout.
 using System.Text.Json;
 using Soundstage.Engine;
 

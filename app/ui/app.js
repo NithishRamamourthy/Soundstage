@@ -147,6 +147,27 @@
   }
   $$("#latencySeg button").forEach((b) => (b.onclick = () => { moveLatency(+b.dataset.latency); sendSetting("latency", +b.dataset.latency); }));
 
+  // Audio engine: the new Rust engine or the classic C# one. The app restarts the engine
+  // when this changes; the classic one also takes over by itself if the new one fails.
+  let forcedClassic = false;
+  function moveEngine(v) {
+    $$("#engineSeg button").forEach((b) => b.classList.toggle("active", +b.dataset.engine === v));
+    document.querySelector("#engineSeg .seg-thumb").style.transform = `translateX(${v * 100}%)`;
+  }
+  function renderEngine(s) {
+    const wanted = (s.settings && s.settings.engine) || 0;
+    const running = s.engine === "classic" ? 1 : 0;
+    moveEngine(wanted);
+    const pill = $("engineRunning");
+    pill.textContent = running ? "Classic running" : "New running";
+    pill.classList.toggle("accent", !running);
+    let hint = "The new engine reads head tracking itself, with no separate tracker program. The classic engine is the earlier one, kept in case the new one gives you trouble.";
+    if (forcedClassic && running && !wanted) hint = "The new engine stopped, so the classic engine is running. Restart Soundstage to try the new engine again.";
+    else if (running !== wanted) hint = "Switching engines…";
+    text("engineHint", hint);
+  }
+  $$("#engineSeg button").forEach((b) => (b.onclick = () => { moveEngine(+b.dataset.engine); sendSetting("engine", +b.dataset.engine); }));
+
   function renderState(s) {
     state = s;
     const on = s.isOn, running = s.isRunning;
@@ -200,6 +221,7 @@
     if (!isBusy(document.querySelector('[data-setting="predictionMs"]'))) text("predictionText", Math.round(st.predictionMs) + " ms");
 
     moveLatency(st.latency || 0);
+    renderEngine(s);
 
     $("updatePill").hidden = !s.update;
     if (s.update) text("updateText", "Update available · v" + s.update.version);
@@ -544,6 +566,7 @@
   B.on("status", renderStatus);
   B.on("error", (e) => toast(e.message || "Something went wrong.", "error"));
   B.on("down", (e) => toast(e.message, "error"));
+  B.on("notice", (e) => { forcedClassic = true; toast(e.message); });
   B.on("hotkeys", (e) => ($("hotkeyConflict").hidden = !e.conflict));
   window.addEventListener("error", (e) => toast("Something went wrong in the window: " + e.message, "error"));
   window.addEventListener("unhandledrejection", (e) => toast(String(e.reason), "error"));
@@ -551,6 +574,7 @@
   $$(".slider").forEach(paintSlider);
   showPage("spatial");
   B.snapshot().then((snap) => {
+    if (snap && snap.forcedClassic) forcedClassic = true;
     if (snap && snap.state) renderState(snap.state);
     if (snap && snap.headphones) renderHeadphones(snap.headphones);
   }).catch(() => {});

@@ -18,25 +18,34 @@ of 368 WAV files). `soundstage-cli --pack-hrtf diffuse.zip <out>` regenerates it
 
 ## sony-head-tracker
 
-Soundstage runs [sony-head-tracker](https://github.com/NicholasSlattery/sony-head-tracker)
-by Nicholas Slattery (MIT License) as a separate program to read the headphone's
-motion sensor.
+[sony-head-tracker](https://github.com/NicholasSlattery/sony-head-tracker) is
+Copyright (c) 2026 Nicholas Slattery and the Sony Head Tracker contributors, MIT
+License. Soundstage uses it in two ways.
 
-Version 2.2.0 (`sony-head-tracker-v2.2.0-windows-x64.zip`) is redistributed here
-unmodified, under its MIT License, as
-`src/Soundstage.Engine/Assets/sony-head-tracker.exe`. It is embedded in
-`soundstage-engine.exe`, so the installer and the portable zip carry it, and it is
-unpacked to `%LocalAppData%\Soundstage\tools` on first use (and checked against the
-embedded copy byte for byte before every use).
+**Ported into the new engine.** `engine/src/tracker/` is a Rust port of its
+Android Head Tracker HID reading (`hid_backend.cpp`, `hid_descriptor.cpp`), its
+orientation filter and maths (`orientation.cpp`, `math.cpp`) and its repair step
+(`bluetooth.cpp`, `main.cpp`), made from commit
+`602bde785541b80d6e4bbafa48b01adab95ca967`. One change: the repair picks the
+headset by its Sony name instead of by reading its Bluetooth service record. Each
+ported file says so at the top, and the license text ships with Soundstage as
+`sony-head-tracker.LICENSE.txt`.
 
-Its license text ships alongside it as `sony-head-tracker.LICENSE.txt`. The
-upstream project is the place to report tracker bugs, and a newer or custom
-build dropped next to `soundstage-engine.exe` takes priority over the bundled copy.
+**Bundled with the classic engine.** Version 2.2.0
+(`sony-head-tracker-v2.2.0-windows-x64.zip`) is redistributed unmodified, under its
+MIT License, as `src/Soundstage.Engine/Assets/sony-head-tracker.exe`. It is embedded
+in `soundstage-engine-classic.exe`, so the installer and the portable zip carry it,
+and it is unpacked to `%LocalAppData%\Soundstage\tools` on first use (and checked
+against the embedded copy byte for byte before every use). A newer or custom build
+dropped next to `soundstage-engine-classic.exe` takes priority over the bundled copy.
+
+The upstream project is the place to report tracker bugs.
 
 ## Sony headphone control protocol
 
 Soundstage talks to the headphones' control channel with its own code
-(`src/Soundstage.Engine/SonyLink.cs`, `SonyHeadphones.cs`). The message framing
+(`engine/src/sony/` in the new engine, `src/Soundstage.Engine/SonyLink.cs` and
+`SonyHeadphones.cs` in the classic one). The message framing
 and layouts were learned from these MIT-licensed projects, which documented the
 protocol:
 
