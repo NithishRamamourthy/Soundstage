@@ -55,6 +55,12 @@ const CAPABILITIES: &[&str] = &[
     "fx.spectrum",
     "room.acoustics",
     "room.impulseResponse",
+    "devices.management",
+    "devices.capabilities",
+    "devices.batteryAlerts",
+    "devices.presets",
+    "calibration.listeningTest",
+    "calibration.history",
     "mixer.sessions",
     "mixer.groups",
 ];
@@ -526,6 +532,17 @@ fn spec(cmd: &str) -> Option<Spec> {
         "profile.duplicate" | "profile.rename" => &[("name", Str, true), ("newName", Str, true)],
         "profile.import" => &[("path", Str, true), ("name", Str, false), ("overwrite", Bool, false)],
         "profile.export" => &[("name", Str, true), ("path", Str, true), ("overwrite", Bool, false)],
+        "devices.list" | "devices.capabilities" => &[],
+        "devices.select" => &[("deviceId", Str, true)],
+        "devices.setBatteryAlerts" => &[("enabled", Bool, false), ("thresholds", Ints, false)],
+        "devices.setAllowUnverified" => &[("on", Bool, true)],
+        "devices.savePreset" | "devices.applyPreset" | "devices.deletePreset" => &[("name", Str, true)],
+        // "profiles" and "tests" are lists of strings, checked by the handler.
+        "calib.start" => &[("trials", Num, false)],
+        "calib.answer" => &[("trial", Num, true), ("azimuth", Num, true), ("elevation", Num, true), ("distanceBin", Str, false)],
+        "calib.status" | "calib.next" | "calib.replay" | "calib.stop" | "calib.history" => &[],
+        "calib.result" => &[("runId", Str, false)],
+        "calib.apply" => &[("profile", Str, true), ("runId", Str, false)],
         "mixer.list" => &[],
         "mixer.subscribe" => &[("on", Bool, true)],
         "mixer.setVolume" => &[("pid", Num, false), ("sessionKey", Str, false), ("volume", Num, true)],
@@ -592,6 +609,13 @@ pub fn check_args(cmd: &str, args: &Map<String, Value>) -> Result<(), CmdError> 
             if let Some(m) = s("mode") {
                 if !matches!(m, "nc" | "ambient" | "off") {
                     return Err(CmdError::invalid("\"mode\" must be \"nc\", \"ambient\" or \"off\"."));
+                }
+            }
+        }
+        "calib.answer" => {
+            if let Some(d) = s("distanceBin") {
+                if !matches!(d, "near" | "far") {
+                    return Err(CmdError::invalid("\"distanceBin\" must be \"near\" or \"far\"."));
                 }
             }
         }
@@ -706,6 +730,20 @@ mod tests {
     }
 
     #[test]
+    fn device_and_calibration_arguments_are_checked() {
+        assert!(check_args("devices.select", &args(json!({"deviceId": "auto"}))).is_ok());
+        assert!(check_args("devices.select", &args(json!({}))).is_err());
+        assert!(check_args("devices.setBatteryAlerts", &args(json!({"thresholds": [20, 10]}))).is_ok());
+        assert!(check_args("devices.setBatteryAlerts", &args(json!({"enabled": "yes"}))).is_err());
+        assert!(check_args("devices.savePreset", &args(json!({}))).is_err());
+        assert!(check_args("calib.answer", &args(json!({"trial": 0, "azimuth": 30, "elevation": 0}))).is_ok());
+        assert!(check_args("calib.answer", &args(json!({"trial": 0, "azimuth": 30}))).is_err());
+        assert!(check_args("calib.answer", &args(json!({"trial": 0, "azimuth": 30, "elevation": 0, "distanceBin": "middle"}))).is_err());
+        assert!(check_args("calib.apply", &args(json!({"profile": "mit-kemar", "runId": "x"}))).is_ok());
+        assert!(capabilities().contains(&"calibration.listeningTest"));
+    }
+
+    #[test]
     fn setting_values_are_checked_for_known_keys_only() {
         assert!(check_args("setSetting", &args(json!({"key": "tracking", "value": false}))).is_ok());
         assert!(check_args("setSetting", &args(json!({"key": "tracking", "value": 3}))).is_err());
@@ -721,6 +759,8 @@ mod tests {
         assert!(!is_known("launchMissiles"));
         assert!(is_known("hp.volume"));
         assert!(is_known("profile.list"));
+        assert!(is_known("devices.select"));
+        assert!(is_known("calib.answer"));
         assert!(check_args("launchMissiles", &Map::new()).is_ok());
     }
 

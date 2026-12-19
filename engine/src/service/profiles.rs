@@ -31,7 +31,7 @@ const MAX_KEYS: usize = 256;
 
 /// settings.json keys that are never part of a profile: the file's own bookkeeping, window
 /// and app behaviour, and what Soundstage is doing right now.
-pub const EXCLUDED: &[&str] = &["SchemaVersion", "ActiveProfile", "CloseToTray", "Hotkeys", "CheckForUpdates", "PreviousOutputId", "SpatialOn"];
+pub const EXCLUDED: &[&str] = &["SchemaVersion", "ActiveProfile", "CloseToTray", "Hotkeys", "CheckForUpdates", "PreviousOutputId", "SpatialOn", "Devices"];
 
 /// The settings keys that take effect without restarting audio. Anything else a profile
 /// changes restarts a running session so the engine picks it up.

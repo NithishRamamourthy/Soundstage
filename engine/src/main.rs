@@ -13,11 +13,13 @@
 #![recursion_limit = "256"]
 
 mod bt;
+mod calibration;
 mod devices;
 mod diag;
 mod dsp;
 mod engine;
 mod fault;
+mod hal;
 mod mixer;
 mod pcm;
 mod pose;

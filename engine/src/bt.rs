@@ -16,11 +16,6 @@ impl PairedDevice {
     }
 }
 
-/// The first connected paired device that looks like Sony headphones.
-pub fn find_headphones() -> Option<PairedDevice> {
-    paired_devices().into_iter().find(|d| d.connected && d.looks_like_sony())
-}
-
 #[cfg(windows)]
 pub use imp::*;
 
