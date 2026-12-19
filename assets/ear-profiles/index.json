@@ -1,0 +1,145 @@
+{
+  "source": "SADIE II Database, University of York, Apache License 2.0, https://zenodo.org/records/12092466",
+  "profiles": [
+    {
+      "id": "sadie-d1",
+      "name": "KEMAR dummy head (SADIE)",
+      "file": "sadie-d1.hrir",
+      "source": "SADIE II subject D1",
+      "sha256": "560fa992517c9e4ff47f292f814fd71e4c92cb5faca3d4c95c05ff1b2e95c303"
+    },
+    {
+      "id": "sadie-d2",
+      "name": "Neumann KU 100 dummy head",
+      "file": "sadie-d2.hrir",
+      "source": "SADIE II subject D2",
+      "sha256": "05b642d8f3e90e068ba7586d2e3a1fb57758f00c50115fb1037c7b29f2a64e44"
+    },
+    {
+      "id": "sadie-h3",
+      "name": "Listener 3",
+      "file": "sadie-h3.hrir",
+      "source": "SADIE II subject H3",
+      "sha256": "f6d3f7feaa5b99b6b7ce6198c32f9fc67a67beb58797bf4d27c91ff26800fae1"
+    },
+    {
+      "id": "sadie-h4",
+      "name": "Listener 4",
+      "file": "sadie-h4.hrir",
+      "source": "SADIE II subject H4",
+      "sha256": "f539cbed25853a5a5e7665eed437b9590d54fae592982b54ffec292e4dfcb31e"
+    },
+    {
+      "id": "sadie-h5",
+      "name": "Listener 5",
+      "file": "sadie-h5.hrir",
+      "source": "SADIE II subject H5",
+      "sha256": "18a422c910900a22ef11cfe3ffe48aed7d0708656a89efa5134989a5c15c7076"
+    },
+    {
+      "id": "sadie-h6",
+      "name": "Listener 6",
+      "file": "sadie-h6.hrir",
+      "source": "SADIE II subject H6",
+      "sha256": "8c208bbd6d163d5f4490e42d5b71d565042713659d6d857128e63b73c65f31eb"
+    },
+    {
+      "id": "sadie-h7",
+      "name": "Listener 7",
+      "file": "sadie-h7.hrir",
+      "source": "SADIE II subject H7",
+      "sha256": "64b69edf99a2f30cd79006f23470a81e408bf4c263d812f1fd84379f2afbd47f"
+    },
+    {
+      "id": "sadie-h8",
+      "name": "Listener 8",
+      "file": "sadie-h8.hrir",
+      "source": "SADIE II subject H8",
+      "sha256": "8f58d8c28782fafd65e92db0145b18e70632b2a77bf3fde1257873205d1b33b8"
+    },
+    {
+      "id": "sadie-h9",
+      "name": "Listener 9",
+      "file": "sadie-h9.hrir",
+      "source": "SADIE II subject H9",
+      "sha256": "0c9c9dad5724e29a3546a5f6da6cacb6a14f5b995fa97dd393203a477f87b89f"
+    },
+    {
+      "id": "sadie-h10",
+      "name": "Listener 10",
+      "file": "sadie-h10.hrir",
+      "source": "SADIE II subject H10",
+      "sha256": "fcaf065e86fcf542f33b0a55e353b1ad807762e84fb98d5e00a4c3301c807d92"
+    },
+    {
+      "id": "sadie-h11",
+      "name": "Listener 11",
+      "file": "sadie-h11.hrir",
+      "source": "SADIE II subject H11",
+      "sha256": "1da0c66cadf7dd2d0d25c9e15a75fa64a7de358d6c7e28af80e5402544e02ace"
+    },
+    {
+      "id": "sadie-h12",
+      "name": "Listener 12",
+      "file": "sadie-h12.hrir",
+      "source": "SADIE II subject H12",
+      "sha256": "ec5027774eda00adcf33e9f43139f112f66e1db66bf94b17fdb56df95db583d3"
+    },
+    {
+      "id": "sadie-h13",
+      "name": "Listener 13",
+      "file": "sadie-h13.hrir",
+      "source": "SADIE II subject H13",
+      "sha256": "064d46d21c3ed4b911289715804ac0e429f7c29ea6a660ca4b9079df4dd960ce"
+    },
+    {
+      "id": "sadie-h14",
+      "name": "Listener 14",
+      "file": "sadie-h14.hrir",
+      "source": "SADIE II subject H14",
+      "sha256": "a2de9e81cd4f1bb9f9273ac984a2a909b039464e715b40d0a96cda9e187e69ed"
+    },
+    {
+      "id": "sadie-h15",
+      "name": "Listener 15",
+      "file": "sadie-h15.hrir",
+      "source": "SADIE II subject H15",
+      "sha256": "841f6683c9aeb21385178a8a8cecfbaf69655081ea997ba83c93c84af1a58acc"
+    },
+    {
+      "id": "sadie-h16",
+      "name": "Listener 16",
+      "file": "sadie-h16.hrir",
+      "source": "SADIE II subject H16",
+      "sha256": "7dc4a07709cf8c2a338809c87031b96dc9f4bdc5c1d0eff0ac1070539ea5f415"
+    },
+    {
+      "id": "sadie-h17",
+      "name": "Listener 17",
+      "file": "sadie-h17.hrir",
+      "source": "SADIE II subject H17",
+      "sha256": "3e8b9c1b1147e1eb003a9581254801c58c543582d4682eef7ae9b972a9e850de"
+    },
+    {
+      "id": "sadie-h18",
+      "name": "Listener 18",
+      "file": "sadie-h18.hrir",
+      "source": "SADIE II subject H18",
+      "sha256": "94fb9991a63314c4b257bcc0898c401e4b4904541917179f8b0c0a913baf4e89"
+    },
+    {
+      "id": "sadie-h19",
+      "name": "Listener 19",
+      "file": "sadie-h19.hrir",
+      "source": "SADIE II subject H19",
+      "sha256": "008162ae99703130e1940340ea702f8467af41dc550d7860da3a52d1d20b66ed"
+    },
+    {
+      "id": "sadie-h20",
+      "name": "Listener 20",
+      "file": "sadie-h20.hrir",
+      "source": "SADIE II subject H20",
+      "sha256": "46b7b8daa85cb2cdefc69d6147a31147b71d86947f5aa503858655c9ea9f5060"
+    }
+  ]
+}
