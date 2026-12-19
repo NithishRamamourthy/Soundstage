@@ -136,10 +136,6 @@ impl FftPlan {
         FftPlan { n, twiddles, bitrev }
     }
 
-    pub fn len(&self) -> usize {
-        self.n
-    }
-
     /// In-place transform of `a` (length `n`). The inverse is not scaled.
     pub fn process(&self, a: &mut [C32], inverse: bool) {
         let n = self.n;
@@ -194,10 +190,6 @@ impl RealFft {
             })
             .collect();
         RealFft { n, half: FftPlan::new(n / 2), post, scratch: vec![C32::default(); n / 2] }
-    }
-
-    pub fn len(&self) -> usize {
-        self.n
     }
 
     /// `input` has `n` samples; `out` receives `n/2 + 1` bins.

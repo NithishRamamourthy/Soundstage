@@ -25,7 +25,6 @@ use std::sync::Mutex;
 
 /// Windows speaker positions, in channel-mask bit order.
 pub const CHANNEL_NAMES: [&str; 18] = ["FL", "FR", "FC", "LFE", "BL", "BR", "FLC", "FRC", "BC", "SL", "SR", "TC", "TFL", "TFC", "TFR", "TBL", "TBC", "TBR"];
-const LFE_BIT: usize = 3;
 
 /// Distance at which a speaker plays at its unmodified level (metres). Every preset puts
 /// its speakers here, so the default layout sounds exactly as before.

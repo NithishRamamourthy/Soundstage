@@ -43,7 +43,10 @@ pub fn run() -> i32 {
     front_back(&mut t);
     timbre(&mut t);
     speed(&mut t);
+    layouts(&mut t);
+    convolution(&mut t);
     ear_profiles(&mut t);
+    profile_library(&mut t);
     if t.failures == 0 {
         println!("PASS");
         0
@@ -430,6 +433,147 @@ fn check(t: &mut Tally, name: &str, layout: SpeakerLayout, channel: usize, yaw: 
         _ => (ild.abs() < 0.5 && best_lag == 0, "centred"),
     };
     println!("{:<38}{:>8.1}{:>16}        {}  {}", name, ild, best_lag, expect, t.check(ok));
+}
+
+/// Speaker layouts: 7.1.4 height speakers land on the right side and above, a preset
+/// silences the channels it has no speaker for, and a live layout change and ear
+/// profile swap reach a running renderer.
+fn layouts(t: &mut Tally) {
+    use crate::dsp::hrtf::ProfileBundle;
+    use crate::dsp::layouts::SpatialConfig;
+    println!("== speaker layouts ==");
+    const SR: usize = 48000;
+    const N: usize = 9600;
+    let mask714 = 0x63F | 0x1000 | 0x4000 | 0x8000 | 0x20000;
+    let src = SpeakerLayout::from_mask(12, mask714);
+    let settings = Arc::new(RenderSettings::with_room(0.0));
+    settings.set_match_direct(false);
+    settings.spatial.publish_layout(SpatialConfig::for_preset("7.1.4").unwrap().resolve());
+    let head: Arc<dyn HeadProvider> = Arc::new(FixedHead::default());
+    let mut dsp = HrtfBinaural::new(SR as u32, src.clone(), head.clone(), settings.clone()).expect("measured ear responses must load");
+    let tfr = src.names.iter().position(|n| n == "TFR").unwrap_or(0);
+    let mut rng = Rng::new(3);
+    let mut input = vec![0f32; N * 12];
+    for i in 0..N {
+        input[i * 12 + tfr] = (rng.signed() * 0.3) as f32;
+    }
+    let mut out = vec![0f32; N * 2];
+    dsp.process(&input, N, &mut out);
+    let level = |o: &[f32], ear: usize| 10.0 * o.chunks(2).skip(1000).map(|s| (s[ear] as f64).powi(2)).sum::<f64>().max(1e-30).log10();
+    let ild = level(&out, 1) - level(&out, 0);
+    println!("7.1.4 top front right (45, up 45): right ear {:+.1} dB   {}", ild, t.check(ild > 3.0));
+
+    // Stereo preset with a 7.1 source: the surrounds are silent.
+    let src71 = SpeakerLayout::from_mask(8, 0x63F);
+    let settings2 = Arc::new(RenderSettings::with_room(0.0));
+    settings2.set_match_direct(false);
+    settings2.spatial.publish_layout(SpatialConfig::for_preset("Stereo").unwrap().resolve());
+    let mut dsp2 = HrtfBinaural::new(SR as u32, src71, head.clone(), settings2.clone()).expect("measured ear responses must load");
+    let mut input = vec![0f32; N * 8];
+    for i in 0..N {
+        input[i * 8 + 6] = (rng.signed() * 0.3) as f32; // SL only
+    }
+    dsp2.process(&input, N, &mut out);
+    let silent = level(&out, 0) < -200.0 && level(&out, 1) < -200.0;
+    println!("Stereo preset, 7.1 source: side-left channel silent   {}", t.check(silent));
+
+    // Live: switch to 7.1 (SL comes back) and swap the ear profile, without restarting.
+    settings2.spatial.publish_layout(SpatialConfig::for_preset("7.1").unwrap().resolve());
+    let resolved = settings2.spatial.current_layout();
+    match ProfileBundle::prepare(crate::dsp::hrtf_set::BUILT_IN, SR as u32, &SpeakerLayout::from_mask(8, 0x63F), &resolved) {
+        Ok(b) => settings2.spatial.publish_profile(b),
+        Err(e) => println!("profile prepare failed: {}", e),
+    }
+    dsp2.process(&input, N, &mut out);
+    let (applied, rejected) = settings2.spatial.profile_counts();
+    let back = level(&out, 0) - level(&out, 1);
+    settings2.spatial.collect();
+    let ok = back > 3.0 && applied == 1 && rejected == 0;
+    println!("live change to 7.1: side-left plays on the left ({:+.1} dB), profile swaps applied {} rejected {}   {}", back, applied, rejected, t.check(ok));
+}
+
+/// Partitioned convolution against direct convolution.
+fn convolution(t: &mut Tally) {
+    use crate::dsp::convolve::PartitionedConvolver;
+    let mut rng = Rng::new(9);
+    let h: Vec<f32> = (0..3000).map(|_| (rng.signed() * 0.2) as f32).collect();
+    let x: Vec<f32> = (0..8000).map(|_| (rng.signed() * 0.5) as f32).collect();
+    let mut worst = 0f64;
+    let mut peak = 0f64;
+    let (mut parts, mut blocks_ok) = (0, true);
+    for zero in [false, true] {
+        let mut c = if zero { PartitionedConvolver::zero_latency(&h, 128) } else { PartitionedConvolver::new(&h, 100) };
+        parts = c.partitions();
+        let lat = c.latency();
+        blocks_ok &= c.block() == 128 && lat == if zero { 0 } else { 128 };
+        let mut y = vec![0f32; x.len()];
+        c.process(&x, &mut y);
+        for n in 0..x.len() {
+            let mut want = 0f64;
+            if n >= lat {
+                let m = n - lat;
+                for (k, &hk) in h.iter().enumerate().take(m + 1) {
+                    want += hk as f64 * x[m - k] as f64;
+                }
+            }
+            peak = peak.max(want.abs());
+            worst = worst.max((y[n] as f64 - want).abs());
+        }
+    }
+    let rel = worst / peak.max(1e-12);
+    println!("partitioned convolution, 3000 taps in {} partitions: worst error {:.1e} of peak   {}", parts, rel, t.check(rel < 1e-4 && blocks_ok));
+}
+
+/// The ear profile library: the built-in pack validates, and a pack imports into a
+/// temporary user folder, exports byte for byte and is removed again. On Windows this
+/// also exercises the path rules with real drive-letter paths.
+fn profile_library(t: &mut Tally) {
+    use crate::dsp::hrtf_library::{self, ImportMeta};
+    use crate::dsp::hrtf_set;
+    let built_in = hrtf_library::validate_bytes(hrtf_set::built_in_pack());
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let root = std::env::temp_dir().join(format!("soundstage-selftest-{}-{}", std::process::id(), nonce));
+    let (user, work) = (root.join("user"), root.join("work"));
+    let result = (|| -> Result<(), String> {
+        std::fs::create_dir_all(&user).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+        hrtf_set::set_user_profile_dir(Some(user.clone()));
+        // A copy of the built-in pack, under a new name, is a valid import (but would be
+        // refused as a duplicate of the built-in one); export it first to get a file.
+        let exported = work.join("kemar.hrir");
+        hrtf_library::export(hrtf_set::BUILT_IN, exported.to_str().ok_or("path")?, false)?;
+        let dup = hrtf_library::import(exported.to_str().ok_or("path")?, &ImportMeta::default());
+        if dup.is_ok() {
+            return Err("a duplicate of the built-in profile was imported".into());
+        }
+        // Change one sample so it is a different profile, then import it.
+        let mut bytes = std::fs::read(&exported).map_err(|e| e.to_string())?;
+        let n = bytes.len();
+        bytes[n - 2] ^= 1;
+        let changed = work.join("changed.hrir");
+        std::fs::write(&changed, &bytes).map_err(|e| e.to_string())?;
+        let p = hrtf_library::import(changed.to_str().ok_or("path")?, &ImportMeta { name: Some("Self-test".into()), ..Default::default() })?;
+        crate::dsp::hrtf_set::HrtfSet::for_profile(&p.id, 48000)?;
+        let back = work.join("back.hrir");
+        hrtf_library::export(&p.id, back.to_str().ok_or("path")?, false)?;
+        if std::fs::read(&back).map_err(|e| e.to_string())? != bytes {
+            return Err("exported bytes differ".into());
+        }
+        let traversal = format!("{}{}..{}x.hrir", work.display(), std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR);
+        if hrtf_library::import(&traversal, &ImportMeta::default()).is_ok() {
+            return Err("a path with .. was accepted".into());
+        }
+        hrtf_library::remove(&p.id)?;
+        Ok(())
+    })();
+    hrtf_set::set_user_profile_dir(None);
+    let _ = std::fs::remove_dir_all(&root);
+    let ok = built_in.is_ok() && result.is_ok();
+    let detail = match (&built_in, &result) {
+        (Err(e), _) | (_, Err(e)) => format!(" ({})", e),
+        _ => String::new(),
+    };
+    println!("ear profile library: validate, import, export, remove{}   {}", detail, t.check(ok));
 }
 
 // ------------------------------------------------------------------ benchmark

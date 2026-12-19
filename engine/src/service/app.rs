@@ -17,6 +17,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod spatial_cmds;
+
 pub type Job = Box<dyn FnOnce(&mut AppService) + Send>;
 
 #[derive(Clone)]
@@ -53,6 +55,10 @@ pub struct AppService {
     tracking: Arc<AtomicBool>,
     timers_stop: Arc<AtomicBool>,
     done: bool,
+    /// The speaker the test sound is playing from (a channel-mask bit), if any.
+    speaker_test: Option<u32>,
+    /// The speaker the next test session should use.
+    speaker_test_next: Option<u32>,
 }
 
 fn contains_ci(hay: &str, needle: &str) -> bool {
@@ -98,9 +104,12 @@ impl AppService {
             tracking: Arc::new(AtomicBool::new(true)),
             timers_stop: Arc::new(AtomicBool::new(false)),
             done: false,
+            speaker_test: None,
+            speaker_test_next: None,
         };
         app.engine.render.set_room((app.settings.room_percent.clamp(0.0, 100.0) / 100.0) as f32);
         app.engine.render.set_match_direct(app.settings.match_direct);
+        app.engine.render.spatial.publish_layout(app.settings.spatial.clone().validated().unwrap_or_default().resolve());
         app.apply_pose_settings();
         (app, rx)
     }
@@ -147,6 +156,8 @@ impl AppService {
         self.every(Duration::from_millis(200), move || p.post(|a| a.update_running_status()));
         let p = self.poster.clone();
         self.every(Duration::from_millis(4000), move || p.post(|a| a.try_resume()));
+        let render = self.engine.render.clone();
+        self.every(Duration::from_millis(500), move || render.spatial.collect()); // frees what the renderer handed back
         if self.settings.spatial_on && self.output.is_some() && self.source.is_some() {
             self.set_spatial(true);
         }
@@ -233,6 +244,10 @@ impl AppService {
                 }
             }
             "shutdown" => poster.post(|s| s.shutdown()),
+            c if c.starts_with("spatial.") || c.starts_with("hrtf.") => {
+                let c = c.to_string();
+                poster.post(move |s| s.handle_spatial(&c, &a));
+            }
             other => log(&format!("unknown command: {}", other)),
         }
     }
@@ -248,7 +263,9 @@ impl AppService {
         if self.settings.ear_profile != id {
             self.settings.ear_profile = id.to_string();
             self.settings.save();
-            self.restart_if_running();
+            if !self.switch_profile_live() {
+                self.restart_if_running();
+            }
         }
         self.emit_state();
     }
@@ -475,6 +492,8 @@ impl AppService {
             }
             _ => 0,
         };
+        self.speaker_test = self.speaker_test_next.take();
+        let demo_mask = if self.testing { self.speaker_test.unwrap_or(demo_mask) } else { demo_mask };
         let options = EngineOptions {
             output_id: self.output.as_ref().map(|d| d.id.clone()),
             source_id: self.source.as_ref().map(|d| d.id.clone()),
@@ -701,7 +720,8 @@ impl AppService {
                 "sourceHint": self.source_hint(src),
                 "layout": layout.map(|l| json!({ "names": l.names, "azimuth": l.azimuth, "isLfe": l.is_lfe })),
                 "update": self.update.as_ref().map(|(v, u)| json!({ "version": v, "url": u })),
-                "earProfiles": crate::dsp::hrtf_set::profiles().iter().map(|p| json!({ "id": p.id, "name": p.name, "source": p.source })).collect::<Vec<_>>(),
+                "earProfiles": crate::dsp::hrtf_set::profiles().iter().map(|p| p.to_json()).collect::<Vec<_>>(),
+                "spatial": self.spatial_state(),
                 "settings": {
                     "tracking": self.settings.tracking,
                     "autoCenter": self.settings.auto_center,
