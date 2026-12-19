@@ -9,7 +9,7 @@
 //! or differ in excess phase.
 
 use std::f64::consts::PI;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 static PACK: &[u8] = include_bytes!("../../../src/Soundstage.Engine/Assets/mit_kemar_diffuse.hrir");
@@ -60,19 +60,191 @@ impl<'a> Reader<'a> {
 /// The ear profile built into the engine.
 pub const BUILT_IN: &str = "mit-kemar";
 
-/// One ear profile the user can pick.
+/// The built-in profile's pack.
+pub fn built_in_pack() -> &'static [u8] {
+    PACK
+}
+
+/// The only pack format version this engine reads ("SSHR" version 1).
+pub const FORMAT_VERSION: u16 = 1;
+/// Largest pack accepted. The bundled packs are about 200 KB; a full-sphere set at
+/// 96 kHz with 512 taps still fits.
+pub const MAX_PACK_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Where a profile comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// Compiled into the engine.
+    BuiltIn,
+    /// Shipped in the `ear-profiles` folder next to the engine.
+    Bundled,
+    /// Imported by the user into %AppData%\Soundstage\ear-profiles.
+    User,
+}
+
+impl Origin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Origin::BuiltIn => "builtIn",
+            Origin::Bundled => "bundled",
+            Origin::User => "user",
+        }
+    }
+}
+
+/// One ear profile the user can pick, with what is known about where it came from.
+/// Grid fields are 0 when the index does not record them.
 #[derive(Clone, Debug)]
 pub struct ProfileInfo {
     pub id: String,
     pub name: String,
+    /// Short credit line (kept for older app versions).
     pub source: String,
-    file: Option<String>,
+    pub dataset: String,
+    pub subject: String,
+    pub licence: String,
+    pub source_url: String,
+    pub attribution: String,
+    /// The measurements' own sample rate.
+    pub sample_rate: u32,
+    pub rings: u32,
+    pub directions: u32,
+    /// Response length stored in the pack, in samples at `sample_rate`.
+    pub taps: u32,
+    /// Version of this profile's data (bumped when a pack is rebuilt differently).
+    pub version: u32,
+    pub format_version: u16,
+    /// SHA-256 of the pack file, lower-case hex; checked on load when present.
+    pub sha256: Option<String>,
+    pub origin: Origin,
+    file: Option<PathBuf>,
+}
+
+impl ProfileInfo {
+    /// The pack file, for profiles that are not built in.
+    pub fn path(&self) -> Option<&Path> {
+        self.file.as_deref()
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id,
+            "name": self.name,
+            "source": self.source,
+            "dataset": self.dataset,
+            "subject": self.subject,
+            "licence": self.licence,
+            "sourceUrl": self.source_url,
+            "attribution": self.attribution,
+            "sampleRate": self.sample_rate,
+            "rings": self.rings,
+            "directions": self.directions,
+            "taps": self.taps,
+            "version": self.version,
+            "formatVersion": self.format_version,
+            "sha256": self.sha256,
+            "origin": self.origin.as_str(),
+        })
+    }
+}
+
+/// The layout of a pack, read without processing its responses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PackInfo {
+    pub format_version: u16,
+    pub sample_rate: u32,
+    pub taps: u32,
+    pub rings: u32,
+    pub directions: u32,
+    pub min_elevation: i32,
+    pub max_elevation: i32,
+}
+
+/// Checks a pack's structure: magic, version, plausible sample rate and length, ring
+/// elevations in range and distinct, azimuths in 0..=180 and ascending, a horizontal
+/// ring that starts straight ahead, and nothing after the last response. Each
+/// response's content is checked by `HrtfSet::load`.
+pub fn inspect(bytes: &[u8]) -> Result<PackInfo, String> {
+    if bytes.len() as u64 > MAX_PACK_BYTES {
+        return Err(format!("The file is too large for an ear profile ({} bytes; the limit is {}).", bytes.len(), MAX_PACK_BYTES));
+    }
+    let mut br = Reader { b: bytes, p: 0 };
+    if br.take(4)? != b"SSHR" {
+        return Err("Not an ear profile pack (no SSHR header).".into());
+    }
+    let version = br.u16()?;
+    if version != FORMAT_VERSION {
+        return Err(format!("Unsupported pack format version {} (this engine reads version {}).", version, FORMAT_VERSION));
+    }
+    let rate = br.u32()?;
+    if !(22050..=192000).contains(&rate) {
+        return Err(format!("Unsupported measurement sample rate {} Hz (22050 to 192000 accepted).", rate));
+    }
+    let taps = br.u16()? as usize;
+    if !(16..=2048).contains(&taps) {
+        return Err(format!("Unsupported response length {} samples (16 to 2048 accepted).", taps));
+    }
+    let ring_count = br.u16()? as usize;
+    if ring_count == 0 || ring_count > 181 {
+        return Err(format!("Unsupported number of elevation rings: {}.", ring_count));
+    }
+    let mut elevations: Vec<i32> = Vec::with_capacity(ring_count);
+    let mut directions = 0u32;
+    let mut horizontal: Option<(i32, u16, usize)> = None; // (elevation, first azimuth, count)
+    for _ in 0..ring_count {
+        let el = br.i16()? as i32;
+        if !(-90..=90).contains(&el) {
+            return Err(format!("Ring elevation {} is outside -90 to 90 degrees.", el));
+        }
+        if elevations.contains(&el) {
+            return Err(format!("Elevation {} appears twice.", el));
+        }
+        elevations.push(el);
+        let n = br.u16()? as usize;
+        if n == 0 || n > 361 {
+            return Err(format!("Ring {} has {} directions.", el, n));
+        }
+        let mut last: i32 = -1;
+        let mut first = 0u16;
+        for i in 0..n {
+            let az = br.u16()?;
+            if az > 180 || az as i32 <= last {
+                return Err(format!("Ring {}: azimuths must rise from 0 to 180 degrees (found {} after {}).", el, az, last));
+            }
+            if i == 0 {
+                first = az;
+            }
+            last = az as i32;
+            br.take(taps * 4)?;
+        }
+        directions += n as u32;
+        if horizontal.map(|(e, _, _)| el.abs() < e.abs()).unwrap_or(true) {
+            horizontal = Some((el, first, n));
+        }
+    }
+    if br.p != bytes.len() {
+        return Err(format!("{} unexpected bytes after the last response.", bytes.len() - br.p));
+    }
+    let (el, first, n) = horizontal.unwrap_or((0, 0, 0));
+    if first != 0 || n < 3 {
+        return Err(format!("The ring nearest ear level ({} degrees) must start straight ahead and have at least 3 directions.", el));
+    }
+    Ok(PackInfo {
+        format_version: version,
+        sample_rate: rate,
+        taps: taps as u32,
+        rings: ring_count as u32,
+        directions,
+        min_elevation: *elevations.iter().min().unwrap_or(&0),
+        max_elevation: *elevations.iter().max().unwrap_or(&0),
+    })
 }
 
 static PROFILE_DIR: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+static USER_DIR: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 
-/// Where the extra ear profiles live: the `ear-profiles` folder next to the engine. The
-/// self-test points this at the repository's copy instead.
+/// Where the bundled ear profiles live: the `ear-profiles` folder next to the engine.
+/// The self-test points this at the repository's copy instead.
 pub fn set_profile_dir(dir: Option<PathBuf>) {
     *PROFILE_DIR.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()) = dir;
 }
@@ -82,44 +254,138 @@ fn profile_dir() -> Option<PathBuf> {
     set.or_else(|| std::env::current_exe().ok()?.parent().map(|p| p.join("ear-profiles")))
 }
 
-/// The built-in profile, then every profile listed in the folder's `index.json`.
-pub fn profiles() -> Vec<ProfileInfo> {
-    let mut list = vec![ProfileInfo {
+/// Overrides where imported profiles are kept (tests use a temporary folder).
+pub fn set_user_profile_dir(dir: Option<PathBuf>) {
+    *USER_DIR.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()) = dir;
+}
+
+/// Where imported profiles are kept: %AppData%\Soundstage\ear-profiles (next to
+/// settings.json; ~/.config/Soundstage/ear-profiles where APPDATA is not set).
+pub fn user_profile_dir() -> Option<PathBuf> {
+    let set = USER_DIR.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()).clone();
+    set.or_else(|| {
+        let base = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        Some(base.join("Soundstage").join("ear-profiles"))
+    })
+}
+
+/// A plain pack file name inside a folder, never a path out of it.
+pub fn is_plain_pack_name(file: &str) -> bool {
+    !file.is_empty() && file.ends_with(".hrir") && !file.contains(['/', '\\', ':']) && !file.starts_with('.') && file.len() <= 96
+}
+
+fn built_in_info() -> ProfileInfo {
+    static INFO: OnceLock<(PackInfo, String)> = OnceLock::new();
+    let (pack, sha) = INFO.get_or_init(|| {
+        let pack = inspect(PACK).unwrap_or(PackInfo { format_version: FORMAT_VERSION, sample_rate: 44100, taps: 0, rings: 0, directions: 0, min_elevation: 0, max_elevation: 0 });
+        (pack, super::sha256::hex(PACK))
+    });
+    ProfileInfo {
         id: BUILT_IN.into(),
         name: "KEMAR dummy head (MIT)".into(),
         source: "MIT Media Lab, Gardner & Martin, 1994".into(),
+        dataset: "MIT KEMAR (diffuse-field equalized)".into(),
+        subject: "KEMAR dummy head".into(),
+        licence: "Free use with citation (MIT Media Lab, 1994)".into(),
+        source_url: "https://sound.media.mit.edu/resources/KEMAR.html".into(),
+        attribution: "Bill Gardner and Keith Martin, \"HRTF Measurements of a KEMAR Dummy-Head Microphone\", MIT Media Lab Perceptual Computing Technical Report #280, 1994. Copyright 1994 MIT Media Laboratory; provided free with no restrictions on use, provided the authors are cited.".into(),
+        sample_rate: pack.sample_rate,
+        rings: pack.rings,
+        directions: pack.directions,
+        taps: pack.taps,
+        version: 1,
+        format_version: pack.format_version,
+        sha256: Some(sha.clone()),
+        origin: Origin::BuiltIn,
         file: None,
-    }];
-    let Some(dir) = profile_dir() else { return list };
-    let Ok(text) = std::fs::read_to_string(dir.join("index.json")) else { return list };
-    let Ok(index) = serde_json::from_str::<serde_json::Value>(&text) else { return list };
+    }
+}
+
+/// Reads one folder's `index.json`. Older indexes without the metadata fields still
+/// work; entries without an id, a name or a plain `.hrir` file name are skipped.
+fn read_index(dir: &Path, origin: Origin) -> Vec<ProfileInfo> {
+    let mut out = Vec::new();
+    let Ok(text) = std::fs::read_to_string(dir.join("index.json")) else { return out };
+    let Ok(index) = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) else { return out };
+    let folder_source = index.get("source").and_then(|v| v.as_str()).unwrap_or("");
     for p in index.get("profiles").and_then(|v| v.as_array()).into_iter().flatten() {
-        let (Some(id), Some(name), Some(file)) = (
-            p.get("id").and_then(|v| v.as_str()),
-            p.get("name").and_then(|v| v.as_str()),
-            p.get("file").and_then(|v| v.as_str()),
-        ) else {
-            continue;
-        };
-        // Only a plain file name inside the folder, never a path out of it.
-        let plain = !file.is_empty() && file.ends_with(".hrir") && !file.contains(['/', '\\', ':']) && !file.starts_with('.');
-        if !plain || id == BUILT_IN || list.iter().any(|q| q.id == id) {
+        let text = |k: &str| p.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let num = |k: &str| p.get(k).and_then(|v| v.as_u64()).unwrap_or(0).min(u32::MAX as u64) as u32;
+        let (id, name, file) = (text("id"), text("name"), text("file"));
+        if id.is_empty() || name.is_empty() || !is_plain_pack_name(&file) {
             continue;
         }
-        list.push(ProfileInfo {
-            id: id.into(),
-            name: name.into(),
-            source: p.get("source").and_then(|v| v.as_str()).unwrap_or("").into(),
-            file: Some(file.into()),
+        let sha = p.get("sha256").and_then(|v| v.as_str()).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).map(|h| h.to_ascii_lowercase());
+        let attribution = text("attribution");
+        out.push(ProfileInfo {
+            source: text("source"),
+            dataset: text("dataset"),
+            subject: text("subject"),
+            licence: text("licence"),
+            source_url: text("sourceUrl"),
+            attribution: if attribution.is_empty() { folder_source.to_string() } else { attribution },
+            sample_rate: num("sampleRate"),
+            rings: num("rings"),
+            directions: num("directions"),
+            taps: num("taps"),
+            version: num("version").max(1),
+            format_version: p.get("formatVersion").and_then(|v| v.as_u64()).unwrap_or(FORMAT_VERSION as u64).min(u16::MAX as u64) as u16,
+            sha256: sha,
+            origin,
+            file: Some(dir.join(&file)),
+            id,
+            name,
         });
     }
+    out
+}
+
+/// The built-in profile, then every profile in the bundled folder's `index.json`, then
+/// the user's imported profiles. Ids are unique: a later duplicate is skipped.
+pub fn profiles() -> Vec<ProfileInfo> {
+    let mut list = vec![built_in_info()];
+    let mut add = |found: Vec<ProfileInfo>| {
+        for p in found {
+            if !list.iter().any(|q| q.id == p.id) {
+                list.push(p);
+            }
+        }
+    };
+    if let Some(dir) = profile_dir() {
+        add(read_index(&dir, Origin::Bundled));
+    }
+    if let Some(dir) = user_profile_dir() {
+        add(read_index(&dir, Origin::User));
+    }
     list
+}
+
+/// The user's imported profiles only.
+pub fn user_profiles() -> Vec<ProfileInfo> {
+    user_profile_dir().map(|d| read_index(&d, Origin::User)).unwrap_or_default()
 }
 
 /// The display name of a profile, or of the built-in one if `id` is unknown.
 pub fn profile_name(id: &str) -> String {
     let list = profiles();
     list.iter().find(|p| p.id == id).unwrap_or(&list[0]).name.clone()
+}
+
+/// The pack bytes of an installed profile, checked against its recorded checksum.
+pub fn profile_bytes(info: &ProfileInfo) -> Result<std::borrow::Cow<'static, [u8]>, String> {
+    let Some(path) = info.path() else { return Ok(std::borrow::Cow::Borrowed(PACK)) };
+    let meta = std::fs::metadata(path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
+    if meta.len() > MAX_PACK_BYTES {
+        return Err(format!("{} is too large for an ear profile", path.display()));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
+    if let Some(want) = &info.sha256 {
+        let got = super::sha256::hex(&bytes);
+        if &got != want {
+            return Err(format!("ear profile \"{}\" failed its checksum (the file is damaged or was changed)", info.id));
+        }
+    }
+    Ok(std::borrow::Cow::Owned(bytes))
 }
 
 impl HrtfSet {
@@ -129,34 +395,39 @@ impl HrtfSet {
     }
 
     /// A profile's set at one sample rate, loaded once and shared.
+    /// The pack is validated (structure, content and checksum) the first time.
     pub fn for_profile(id: &str, sample_rate: u32) -> Result<Arc<HrtfSet>, String> {
-        static CACHE: OnceLock<Mutex<Vec<(String, Arc<HrtfSet>)>>> = OnceLock::new();
+        // Keyed by checksum too, so a re-imported profile with the same id is reloaded.
+        type Key = (String, String, u32);
+        static CACHE: OnceLock<Mutex<Vec<(Key, Arc<HrtfSet>)>>> = OnceLock::new();
+        let info = if id == BUILT_IN {
+            built_in_info()
+        } else {
+            profiles().into_iter().find(|p| p.id == id).ok_or_else(|| format!("ear profile \"{}\" is not installed", id))?
+        };
+        let key: Key = (id.to_string(), info.sha256.clone().unwrap_or_default(), sample_rate);
         let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
-        let mut list = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, set)) = list.iter().find(|(k, s)| k == id && s.sample_rate == sample_rate) {
+        if let Some((_, set)) = cache.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key) {
             return Ok(set.clone());
         }
-        let set = if id == BUILT_IN {
-            Self::load(PACK, sample_rate)?
-        } else {
-            let info = profiles().into_iter().find(|p| p.id == id).ok_or_else(|| format!("ear profile \"{}\" is not installed", id))?;
-            let path = profile_dir().ok_or("no ear profile folder")?.join(info.file.unwrap_or_default());
-            let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
-            Self::load(&bytes, sample_rate)?
-        };
-        let set = Arc::new(set);
-        list.push((id.to_string(), set.clone()));
+        // Load outside the lock: the audio thread never takes it, but other loads may.
+        let bytes = profile_bytes(&info)?;
+        let set = Arc::new(Self::load(&bytes, sample_rate)?);
+        let mut list = cache.lock().unwrap_or_else(|e| e.into_inner());
+        list.retain(|(k, _)| !(k.0 == key.0 && k.2 == key.2)); // drop a stale copy of this id
+        list.push((key, set.clone()));
         Ok(set)
     }
 
-    fn load(bytes: &[u8], sample_rate: u32) -> Result<HrtfSet, String> {
+    /// Parses and processes a pack for one engine rate, after `inspect` has checked its
+    /// structure. Fails on an all-zero response or any non-finite result.
+    pub fn load(bytes: &[u8], sample_rate: u32) -> Result<HrtfSet, String> {
+        if !(8000..=384000).contains(&sample_rate) {
+            return Err(format!("unsupported engine sample rate {}", sample_rate));
+        }
+        inspect(bytes)?;
         let mut br = Reader { b: bytes, p: 0 };
-        if br.take(4)? != b"SSHR" {
-            return Err("Not an HRIR pack.".into());
-        }
-        if br.u16()? != 1 {
-            return Err("Unsupported HRIR pack version.".into());
-        }
+        br.take(6)?; // magic and version, checked by inspect
         let data_rate = br.u32()?;
         let data_taps = br.u16()? as usize;
         let ring_count = br.u16()? as usize;
@@ -224,6 +495,18 @@ impl HrtfSet {
                 }
                 ring.delay_l[i] -= min_delay;
                 ring.delay_r[i] -= min_delay;
+            }
+        }
+        // Onsets spread over more than 5 ms cannot be a head's time differences (about
+        // 0.7 ms at most); such a pack would also overrun the renderer's delay lines.
+        let max_delay = MAX_ONSET_SPREAD_S * sample_rate as f64;
+        for ring in &rings {
+            let finite = ring.l.iter().chain(ring.r.iter()).all(|h| h.iter().all(|v| v.is_finite()));
+            if !finite || !norm.is_finite() {
+                return Err("The HRTF data produced non-finite values.".into());
+            }
+            if ring.delay_l.iter().chain(ring.delay_r.iter()).any(|&d| !d.is_finite() || d as f64 > max_delay) {
+                return Err(format!("Ring {}: response onsets are spread over more than {} ms.", ring.elevation, MAX_ONSET_SPREAD_S * 1000.0));
             }
         }
         Ok(HrtfSet { rings, taps, sample_rate })
@@ -305,6 +588,8 @@ impl HrtfSet {
 /// Kept length of every aligned response: about 2.3 ms after the onset, the same at a
 /// given engine rate for every profile (so profiles can be swapped while audio runs).
 pub const KEEP_S: f64 = 100.0 / 44100.0;
+/// Largest accepted spread of response onsets within a pack.
+pub const MAX_ONSET_SPREAD_S: f64 = 0.005;
 /// Time kept before each response's onset.
 const PRE_ROLL_S: f64 = 6.0 / 44100.0;
 
