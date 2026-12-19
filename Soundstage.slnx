@@ -3,5 +3,6 @@
     <Project Path="src/Soundstage.Cli/Soundstage.Cli.csproj" />
     <Project Path="src/Soundstage.Engine/Soundstage.Engine.csproj" />
     <Project Path="src/Soundstage.Service/Soundstage.Service.csproj" />
+    <Project Path="src/Soundstage.Tests/Soundstage.Tests.csproj" />
   </Folder>
 </Solution>

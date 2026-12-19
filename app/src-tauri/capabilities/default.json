@@ -1,12 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the Soundstage window may do: its own commands, window controls and events.",
+  "description": "What the Soundstage window may do, and nothing more: listen to the shell's events and control its own window. Soundstage's own commands (engine_send and the rest, see lib.rs) check their input themselves. No plugin (opener, notification, autostart, global shortcut) is granted to the window; the shell uses them from Rust. SECURITY.md explains each entry.",
   "windows": ["main"],
   "permissions": [
-    "core:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
     "core:window:allow-is-maximized",
     "core:window:allow-start-dragging",
     "core:window:allow-hide",

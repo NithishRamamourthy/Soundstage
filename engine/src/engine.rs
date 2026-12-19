@@ -12,6 +12,7 @@ use crate::dsp::hrtf::HrtfBinaural;
 use crate::dsp::simple::SimpleBinaural;
 use crate::dsp::{HeadProvider, RenderSettings, Renderer, Rng, SpeakerLayout};
 use crate::fault::{Fault, FaultReason, Side};
+use crate::dsp::fx::{FxHandle, ProcessedRenderer};
 use crate::pose::HeadPose;
 use crate::remap::StereoFold;
 use crate::ring::{BufferConfig, LatencyMode, LatencyPlan, StereoRing};
@@ -117,6 +118,9 @@ pub struct EngineHost {
     shared: Arc<Shared>,
     thread: Mutex<Option<JoinHandle<()>>>,
     events: Arc<dyn Fn(EngineEvent) + Send + Sync>,
+    /// The processing chain (Soundstage EQ, dynamics, room stage) each session's renderer
+    /// feeds; set once by the app.
+    fx: Mutex<Option<FxHandle>>,
 }
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(6);
@@ -211,7 +215,13 @@ impl EngineHost {
             }),
             thread: Mutex::new(None),
             events,
+            fx: Mutex::new(None),
         }
+    }
+
+    /// The processing chain every session from now on runs after its renderer.
+    pub fn set_fx(&self, fx: FxHandle) {
+        *self.fx.lock().unwrap_or_else(|e| e.into_inner()) = Some(fx);
     }
 
     pub fn is_running(&self) -> bool {
@@ -259,11 +269,12 @@ impl EngineHost {
         let shared = self.shared.clone();
         let pose = self.pose.clone();
         let render = self.render.clone();
+        let fx = self.fx.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let bypass = self.bypass.clone();
         let events = self.events.clone();
         let t = std::thread::Builder::new()
             .name("engine".into())
-            .spawn(move || run(options, shared, pose, render, bypass, events))
+            .spawn(move || run(options, shared, pose, render, bypass, events, fx))
             .ok();
         *guard = t;
     }
@@ -328,6 +339,14 @@ fn join_with_timeout(t: JoinHandle<()>, timeout: Duration) -> bool {
     true
 }
 
+/// Puts the processing chain after the renderer, when the app has set one up.
+fn with_fx(dsp: Box<dyn Renderer>, fx: Option<&FxHandle>, sample_rate: u32) -> Box<dyn Renderer> {
+    match fx {
+        Some(fx) => Box::new(ProcessedRenderer::new(dsp, fx, sample_rate)),
+        None => dsp,
+    }
+}
+
 /// The renderer for a session and a short description of it.
 fn make_renderer(sample_rate: u32, layout: &SpeakerLayout, pose: Arc<HeadPose>, render: Arc<RenderSettings>, simple: bool, profile: &str, say: &dyn Fn(String)) -> (Box<dyn Renderer>, String) {
     let head: Arc<dyn HeadProvider> = pose;
@@ -340,7 +359,7 @@ fn make_renderer(sample_rate: u32, layout: &SpeakerLayout, pose: Arc<HeadPose>, 
             }
             Err(e) if profile != crate::dsp::hrtf_set::BUILT_IN => {
                 say(format!("Sound  : ear profile unavailable ({}); using the built-in one", e));
-                if let Ok(r) = HrtfBinaural::new(sample_rate, layout.clone(), head.clone(), render) {
+                if let Ok(r) = HrtfBinaural::new(sample_rate, layout.clone(), head.clone(), render.clone()) {
                     return (Box::new(r), format!("measured ear responses ({})", crate::dsp::hrtf_set::profile_name(crate::dsp::hrtf_set::BUILT_IN)));
                 }
             }
@@ -349,7 +368,7 @@ fn make_renderer(sample_rate: u32, layout: &SpeakerLayout, pose: Arc<HeadPose>, 
     } else {
         say("Sound  : simple head model".into());
     }
-    (Box::new(SimpleBinaural::new(sample_rate, layout.clone(), head)), "simple head model".into())
+    (Box::new(SimpleBinaural::with_settings(sample_rate, layout.clone(), head, render)), "simple head model".into())
 }
 
 /// Builds the queue for a session from the resolved plan.
@@ -419,7 +438,7 @@ fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: Box<dyn Render
 }
 
 #[cfg(windows)]
-fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc<RenderSettings>, bypass: Arc<AtomicBool>, events: Arc<dyn Fn(EngineEvent) + Send + Sync>) {
+fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc<RenderSettings>, bypass: Arc<AtomicBool>, events: Arc<dyn Fn(EngineEvent) + Send + Sync>, fx: Option<FxHandle>) {
     use crate::diag::StreamInfo;
     use crate::pcm;
     use crate::remap::OutputMap;
@@ -520,6 +539,7 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
         }
 
         let (dsp, renderer) = make_renderer(src_fmt.sample_rate, &layout, pose.clone(), render.clone(), opt.simple_model, &opt.ear_profile, &say);
+        let dsp = with_fx(dsp, fx.as_ref(), src_fmt.sample_rate);
         let plan = LatencyPlan::resolve(opt.latency, &opt.buffering);
         let sr = src_fmt.sample_rate;
         let ring = make_ring(sr, out_fmt.sample_rate, &plan);
@@ -751,7 +771,7 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
 /// Without Windows audio only the test sound can run, into nowhere; it keeps the rest of
 /// the engine testable on other systems.
 #[cfg(not(windows))]
-fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc<RenderSettings>, _bypass: Arc<AtomicBool>, events: Arc<dyn Fn(EngineEvent) + Send + Sync>) {
+fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc<RenderSettings>, _bypass: Arc<AtomicBool>, events: Arc<dyn Fn(EngineEvent) + Send + Sync>, fx: Option<FxHandle>) {
     let session_id = shared.session_id.load(Ordering::SeqCst);
     if !opt.demo {
         shared.running.store(false, Ordering::SeqCst);
@@ -761,6 +781,7 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
     let layout = if opt.demo_mask != 0 { SpeakerLayout::from_mask(opt.demo_mask.count_ones() as usize, opt.demo_mask) } else { SpeakerLayout::single(opt.demo_azimuth) };
     let say = |m: String| events(EngineEvent::Log(m));
     let (dsp, renderer) = make_renderer(48000, &layout, pose, render, opt.simple_model, &opt.ear_profile, &say);
+    let dsp = with_fx(dsp, fx.as_ref(), 48000);
     let plan = LatencyPlan::resolve(opt.latency, &opt.buffering);
     let ring = make_ring(48000, 48000, &plan);
     let info = SessionInfo {

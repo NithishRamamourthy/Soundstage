@@ -3,7 +3,8 @@
 //! command thread, in order, so two clicks (or a click and a shortcut) never race.
 
 use super::headphones::HeadphonesService;
-use super::protocol::{emit, log, Args};
+use super::profiles;
+use super::protocol::{self, emit, log, Args, CmdError, Code, Responder};
 use super::settings::AppSettings;
 use super::update;
 use crate::devices::{DeviceEvent, DeviceWatcher};
@@ -20,6 +21,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+mod spatial_cmds;
+
+/// The spatial.* and hrtf.* commands (see app/spatial_cmds.rs).
+const SPATIAL_COMMANDS: &[&str] = &["spatial.getLayout", "spatial.setLayout", "spatial.testSpeaker", "hrtf.list", "hrtf.validate", "hrtf.import", "hrtf.export", "hrtf.remove", "hrtf.preview"];
+
+/// The fx.* and room.* commands (see dsp/fx/control.rs).
+const FX_COMMANDS: &[&str] = &["fx.get", "fx.set", "fx.reset", "fx.presets", "fx.savePreset", "fx.deletePreset", "fx.import", "fx.export", "fx.spectrum", "room.get", "room.set", "room.compare", "room.importIr", "room.clearIr"];
 
 pub type Job = Box<dyn FnOnce(&mut AppService) + Send>;
 
@@ -64,6 +73,12 @@ pub struct AppService {
     tracking: Arc<AtomicBool>,
     timers_stop: Arc<AtomicBool>,
     done: bool,
+    /// Control side of the processing chain and room stage (dsp/fx, dsp/room).
+    fx: crate::dsp::fx::FxHandle,
+    /// The speaker the test sound is playing from (a channel-mask bit), if any.
+    speaker_test: Option<u32>,
+    /// The speaker the next test session should use.
+    speaker_test_next: Option<u32>,
 }
 
 fn contains_ci(hay: &str, needle: &str) -> bool {
@@ -84,6 +99,7 @@ impl AppService {
         });
         let engine = Arc::new(EngineHost::new(events));
         let settings = AppSettings::load();
+        let fx = crate::dsp::fx::FxHandle::new(&settings.processing, &settings.room);
         let app = AppService {
             engine,
             settings,
@@ -99,7 +115,8 @@ impl AppService {
             is_fixing: false,
             refreshing: false,
             tracker_missing: false,
-            error: None,
+            // A settings file that could not be read is shown, not silently replaced.
+            error: super::settings::take_load_issue(),
             status_text: "Off".into(),
             status_kind: "idle",
             faults_this_session: 0,
@@ -112,9 +129,15 @@ impl AppService {
             tracking: Arc::new(AtomicBool::new(true)),
             timers_stop: Arc::new(AtomicBool::new(false)),
             done: false,
+            fx,
+            speaker_test: None,
+            speaker_test_next: None,
         };
         app.engine.render.set_room((app.settings.room_percent.clamp(0.0, 100.0) / 100.0) as f32);
         app.engine.render.set_match_direct(app.settings.match_direct);
+        app.engine.set_fx(app.fx.clone());
+        app.apply_builtin_room();
+        app.engine.render.spatial.publish_layout(app.settings.spatial.clone().validated().unwrap_or_default().resolve());
         app.apply_pose_settings();
         (app, rx)
     }
@@ -133,6 +156,8 @@ impl AppService {
             if let Err(e) = result {
                 let msg = e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned()).unwrap_or_else(|| "unknown error".into());
                 log(&format!("command failed: {}", msg));
+                protocol::record_error("internal", &msg);
+                protocol::mark_failed(msg.clone());
                 emit("error", json!({ "message": format!("Something went wrong: {}", msg) }));
             }
         }
@@ -157,6 +182,15 @@ impl AppService {
             let (engine, tracking) = (self.engine.clone(), self.tracking.clone());
             self.every(Duration::from_millis(33), move || emit_status(&engine, &tracking));
         }
+        {
+            // Tracking diagnostics, ten times a second while head tracking runs.
+            let (engine, tracking) = (self.engine.clone(), self.tracking.clone());
+            self.every(Duration::from_millis(100), move || {
+                if engine.is_running() && tracking.load(Ordering::Relaxed) {
+                    emit("tracking", engine.pose.diagnostics().to_json());
+                }
+            });
+        }
         let p = self.poster.clone();
         self.every(Duration::from_millis(200), move || p.post(|a| a.update_running_status()));
         // Restarts after a fault are timed here (and triggered at once by device
@@ -170,6 +204,8 @@ impl AppService {
             Ok(w) => self.watcher = Some(w),
             Err(e) => log(&format!("device notifications unavailable: {}", e)),
         }
+        let render = self.engine.render.clone();
+        self.every(Duration::from_millis(500), move || render.spatial.collect()); // frees what the renderer handed back
         if self.settings.spatial_on && self.output.is_some() && self.source.is_some() {
             self.set_spatial(true);
         } else if self.settings.spatial_on {
@@ -199,6 +235,24 @@ impl AppService {
         let cmd = a.cmd();
         if cmd.starts_with("hp.") {
             headphones.handle(&a);
+            return;
+        }
+        if cmd.starts_with("fx.") || cmd.starts_with("room.") {
+            if !FX_COMMANDS.contains(&cmd.as_str()) {
+                protocol::mark_unknown_command();
+                log(&format!("unknown command: {}", cmd));
+                return;
+            }
+            poster.post(move |s| s.handle_fx(&a));
+            return;
+        }
+        if cmd.starts_with("tracking.") {
+            if !matches!(cmd.as_str(), "tracking.recenter" | "tracking.snapshot" | "tracking.setConfig") {
+                protocol::mark_unknown_command();
+                log(&format!("unknown command: {}", cmd));
+                return;
+            }
+            poster.post(move |s| s.tracking_command(&a));
             return;
         }
         match cmd.as_str() {
@@ -269,14 +323,235 @@ impl AppService {
                 poster.post(move |s| s.set_buffering(queue, max_queue, output, adaptive));
             }
             "shutdown" => poster.post(|s| s.shutdown()),
-            other => log(&format!("unknown command: {}", other)),
+            c if c.starts_with("spatial.") || c.starts_with("hrtf.") => {
+                if !SPATIAL_COMMANDS.contains(&c) {
+                    log(&format!("unknown command: {}", c));
+                    protocol::mark_unknown_command();
+                    return;
+                }
+                let c = c.to_string();
+                poster.post(move |s| s.handle_spatial(&c, &a));
+            }
+            other => {
+                log(&format!("unknown command: {}", other));
+                protocol::mark_unknown_command();
+            }
         }
+    }
+
+    /// Protocol 2 entry point, called on the stdin thread for every app command (not
+    /// headphone commands) once it has been parsed and checked. Commands this function
+    /// does not answer itself go through `handle` as before; a job queued right after
+    /// theirs then answers the request id, so the reply reflects the finished command.
+    pub fn handle_request(poster: &Poster, headphones: &HeadphonesService, a: Args, r: Responder, guard: super::PendingGuard) {
+        let cmd = a.cmd();
+        match cmd.as_str() {
+            "hello" => {
+                let client = a.str("client");
+                let client_protocol = a.num("protocol").map(|v| v.max(0.0) as u32).unwrap_or(1);
+                poster.post(move |s| {
+                    let _pending = guard;
+                    s.emit_state();
+                    s.headphones.emit_state();
+                    let info = engine_info(client, client_protocol);
+                    emit("engineInfo", info.clone());
+                    r.ok(info);
+                });
+            }
+            c if c.starts_with("profile.") => poster.post(move |s| {
+                let _pending = guard;
+                let result = s.profile_command(&a);
+                r.finish(result);
+            }),
+            "shutdown" => poster.post(move |s| {
+                drop(guard);
+                r.ok(json!({}));
+                s.shutdown();
+            }),
+            _ => {
+                Self::handle(poster, headphones, a.clone());
+                if protocol::take_unknown_command() {
+                    if r.has_id() {
+                        r.err(CmdError::new(Code::UnknownCommand, format!("unknown command: {}", cmd)));
+                    }
+                    return;
+                }
+                poster.post(move |s| {
+                    let _pending = guard;
+                    let result = s.finish_request(&a);
+                    r.finish(result);
+                });
+            }
+        }
+    }
+
+    /// The reply to a command `handle` has just carried out, read from the state it left.
+    fn finish_request(&mut self, a: &Args) -> Result<Value, CmdError> {
+        if let Some(reason) = protocol::take_failed() {
+            return Err(CmdError::new(Code::Internal, format!("The command failed: {}", reason)));
+        }
+        if let Some(reason) = protocol::take_rejected() {
+            return Err(CmdError::invalid(reason));
+        }
+        match a.cmd().as_str() {
+            "selectOutput" => {
+                let want = a.str("id");
+                if self.output.as_ref().map(|d| d.id.clone()) != want {
+                    return Err(CmdError::new(Code::DeviceNotFound, "That audio device is not available."));
+                }
+                Ok(json!({ "outputId": want }))
+            }
+            "selectSource" => {
+                let want = a.str("id");
+                if self.source.as_ref().map(|d| d.id.clone()) != want {
+                    return Err(CmdError::new(Code::DeviceNotFound, "That audio device is not available."));
+                }
+                Ok(json!({ "sourceId": want }))
+            }
+            "setSetting" => Ok(json!({ "key": a.str("key") })),
+            "setSpatial" | "toggleSpatial" | "testSound" => Ok(json!({ "isOn": self.is_on, "testing": self.testing, "error": self.error })),
+            "directCompare" => Ok(json!({ "on": self.direct_compare })),
+            "audio.diagnostics" => Ok(self.diagnostics_snapshot()),
+            "tracking.snapshot" => Ok(self.engine.pose.diagnostics().to_json()),
+            "spatial.getLayout" | "spatial.setLayout" => Ok(self.spatial_state()),
+            "hrtf.list" | "hrtf.import" | "hrtf.remove" => Ok(json!({ "earProfile": self.settings.ear_profile, "earProfiles": crate::dsp::hrtf_set::profiles().iter().map(|p| p.summary_json()).collect::<Vec<_>>() })),
+            "hrtf.preview" => Ok(json!({ "playing": self.testing, "id": self.settings.ear_profile })),
+            c if c.starts_with("fx.") || c.starts_with("room.") => Ok(crate::dsp::fx::control::state_json(&self.fx, &self.settings.processing, &self.settings.room, None, None)),
+            "tracking.setConfig" => Ok(json!({ "trackingConfig": self.settings.tracking_config.sanitized().to_json() })),
+            _ => Ok(json!({})),
+        }
+    }
+
+    // ---------------------------------------------------------------- profiles
+
+    fn profile_command(&mut self, a: &Args) -> Result<Value, CmdError> {
+        let store = profiles::Store::open_default()?;
+        let name = a.str("name").unwrap_or_default();
+        let new_name = a.str("newName").unwrap_or_default();
+        let result = match a.cmd().as_str() {
+            "profile.list" => return self.profile_list(&store),
+            "profile.create" => {
+                let base = if a.str("from").as_deref() == Some("default") { AppSettings::default() } else { self.settings.clone() };
+                json!({ "name": store.create(&name, &profiles::snapshot(&base))? })
+            }
+            "profile.saveCurrent" => {
+                let (stored, created) = store.save(&name, &profiles::snapshot(&self.settings))?;
+                json!({ "name": stored, "created": created })
+            }
+            "profile.apply" => {
+                let (stored, map) = store.read(&name)?;
+                let mut result = self.apply_profile(&map)?;
+                self.settings.active_profile = Some(stored.clone());
+                self.settings.save();
+                self.emit_state();
+                result["name"] = json!(stored);
+                result
+            }
+            "profile.delete" => {
+                let stored = store.delete(&name)?;
+                if self.settings.active_profile.as_deref().map(|n| n.eq_ignore_ascii_case(&stored)).unwrap_or(false) {
+                    self.settings.active_profile = None;
+                    self.settings.save();
+                }
+                json!({ "name": stored })
+            }
+            "profile.duplicate" => json!({ "name": store.duplicate(&name, &new_name)? }),
+            "profile.rename" => {
+                let (old, new) = store.rename(&name, &new_name)?;
+                if self.settings.active_profile.as_deref() == Some(old.as_str()) {
+                    self.settings.active_profile = Some(new.clone());
+                    self.settings.save();
+                }
+                json!({ "name": new, "from": old })
+            }
+            "profile.import" => {
+                let path = a.str("path").unwrap_or_default();
+                json!({ "name": store.import(&path, a.str("name").as_deref(), a.bool_or("overwrite", false))? })
+            }
+            "profile.export" => {
+                let path = a.str("path").unwrap_or_default();
+                let (stored, written) = store.export(&name, &path, a.bool_or("overwrite", false))?;
+                json!({ "name": stored, "path": written.to_string_lossy() })
+            }
+            other => return Err(CmdError::new(Code::UnknownCommand, format!("unknown command: {}", other))),
+        };
+        if let Ok(list) = self.profile_list(&store) {
+            emit("profiles", list);
+        }
+        Ok(result)
+    }
+
+    fn profile_list(&self, store: &profiles::Store) -> Result<Value, CmdError> {
+        let active = self.settings.active_profile.clone();
+        let names = store.list()?;
+        let list: Vec<Value> = names.iter().map(|n| json!({ "name": n, "active": active.as_deref() == Some(n.as_str()) })).collect();
+        Ok(json!({ "profiles": list, "active": active }))
+    }
+
+    /// Puts a profile's settings into effect through the same paths as the individual
+    /// setting commands, restarting a running session only if something that needs a
+    /// restart changed. A device the profile names that is not connected now, or an ear
+    /// profile this build lacks, keeps the current choice and is listed in "notes".
+    fn apply_profile(&mut self, map: &serde_json::Map<String, Value>) -> Result<Value, CmdError> {
+        let mut next = profiles::merged(&self.settings, map)?;
+        let mut notes: Vec<String> = Vec::new();
+        let present = |id: &Option<String>| id.as_ref().map(|id| self.devices.iter().any(|d| &d.id == id)).unwrap_or(false);
+        if next.output_id != self.settings.output_id && !present(&next.output_id) {
+            notes.push("The profile's headphones are not connected, so the current ones were kept.".into());
+            next.output_id = self.settings.output_id.clone();
+        }
+        if next.source_id != self.settings.source_id && (!present(&next.source_id) || next.source_id == next.output_id) {
+            notes.push("The profile's capture device is not available, so the current one was kept.".into());
+            next.source_id = self.settings.source_id.clone();
+        }
+        if !crate::dsp::hrtf_set::profiles().iter().any(|p| p.id == next.ear_profile) {
+            notes.push(format!("The ear profile \"{}\" is not available, so the current one was kept.", next.ear_profile));
+            next.ear_profile = self.settings.ear_profile.clone();
+        }
+        // The same ranges the individual setting commands allow.
+        next.room_percent = next.room_percent.round().clamp(0.0, 100.0);
+        next.prediction_ms = next.prediction_ms.round().clamp(0.0, 250.0);
+        next.latency = next.latency.clamp(0, 2);
+        next.engine = next.engine.clamp(0, 1);
+
+        let changed = profiles::changed_keys(&self.settings, &next);
+        let needs_restart = changed.iter().any(|k| !profiles::LIVE_KEYS.contains(&k.as_str()));
+        let route = next.auto_switch_output && !self.settings.auto_switch_output;
+        let output_changed = next.output_id != self.settings.output_id;
+        let source_changed = next.source_id != self.settings.source_id;
+        self.settings = next;
+        if output_changed {
+            self.output = self.devices.iter().find(|d| Some(&d.id) == self.settings.output_id.as_ref()).cloned();
+        }
+        if source_changed {
+            self.source = self.devices.iter().find(|d| Some(&d.id) == self.settings.source_id.as_ref()).cloned();
+        }
+        self.engine.render.set_match_direct(self.settings.match_direct);
+        self.apply_pose_settings();
+        // Processing chain, room stage and speaker layout apply live.
+        self.settings.processing.sanitize();
+        self.settings.room.sanitize();
+        self.fx.update(&self.settings.processing, &self.settings.room);
+        self.apply_builtin_room();
+        self.publish_spatial();
+        if route && self.is_on {
+            self.route_output_to_source();
+        }
+        let restarted = needs_restart && (self.is_on || self.testing);
+        if needs_restart {
+            self.restart_if_running();
+        }
+        if !self.engine.is_running() {
+            self.update_idle_status();
+        }
+        Ok(json!({ "changed": changed, "restarted": restarted, "notes": notes }))
     }
 
     /// Switches to another ear profile; a running engine restarts with it.
     fn set_ear_profile(&mut self, id: &str) {
         let list = crate::dsp::hrtf_set::profiles();
         if !list.iter().any(|p| p.id == id) {
+            protocol::mark_rejected(format!("unknown ear profile: {}", id));
             log(&format!("unknown ear profile: {}", id));
             self.emit_state();
             return;
@@ -284,7 +559,9 @@ impl AppService {
         if self.settings.ear_profile != id {
             self.settings.ear_profile = id.to_string();
             self.settings.save();
-            self.restart_if_running();
+            if !self.switch_profile_live() {
+                self.restart_if_running();
+            }
         }
         self.emit_state();
     }
@@ -302,6 +579,7 @@ impl AppService {
             "roomPercent" => {
                 self.settings.room_percent = number.unwrap_or(15.0).round().clamp(0.0, 100.0);
                 self.engine.render.set_room((self.settings.room_percent / 100.0) as f32);
+                self.apply_builtin_room();
             }
             "tracking" => {
                 self.settings.tracking = flag;
@@ -334,6 +612,7 @@ impl AppService {
             "hotkeys" => self.settings.hotkeys = flag,
             "checkForUpdates" => self.settings.check_for_updates = flag,
             _ => {
+                protocol::mark_rejected(format!("unknown setting: {}", key));
                 log(&format!("unknown setting: {}", key));
                 return;
             }
@@ -342,8 +621,57 @@ impl AppService {
         self.emit_state();
     }
 
+    /// The built-in room plays only with the "Classic" room preset; any other room preset
+    /// or an impulse response uses the processing chain's room stage instead.
+    fn apply_builtin_room(&self) {
+        let amount = crate::dsp::room::builtin_room_amount(&self.settings.room, self.settings.room_percent, self.fx.ir_loaded());
+        self.engine.render.set_room(amount);
+    }
+
+    /// Runs an `fx.` or `room.` command (see dsp/fx/control.rs and docs/dsp-and-room.md).
+    fn handle_fx(&mut self, a: &Args) {
+        let out = crate::dsp::fx::control::handle(&self.fx, &mut self.settings.processing, &mut self.settings.room, a);
+        if out.room_changed {
+            self.apply_builtin_room();
+        }
+        if out.save {
+            self.settings.save();
+        }
+        if let Some(e) = out.error {
+            protocol::mark_rejected(e);
+        }
+    }
+
+    /// Head tracking commands (see docs/head-tracking.md).
+    fn tracking_command(&mut self, a: &Args) {
+        match a.cmd().as_str() {
+            "tracking.recenter" => {
+                if self.engine.is_running() {
+                    self.engine.pose.recenter();
+                }
+            }
+            "tracking.snapshot" => emit("tracking", self.engine.pose.diagnostics().to_json()),
+            "tracking.setConfig" => match crate::tracker::config::apply_command(&mut self.settings.tracking_config, &a.0) {
+                Ok(changed) => {
+                    if changed {
+                        self.settings.save();
+                        self.apply_pose_settings();
+                    }
+                    self.emit_state();
+                }
+                Err(e) => {
+                    log(&e);
+                    protocol::mark_rejected(e);
+                    self.emit_state();
+                }
+            },
+            other => log(&format!("unknown command: {}", other)),
+        }
+    }
+
     fn apply_pose_settings(&self) {
         self.engine.pose.configure(self.settings.tracking, self.settings.auto_center, self.settings.prediction_ms / 1000.0);
+        self.engine.pose.set_tuning(&self.settings.tracking_config);
         self.tracking.store(self.settings.tracking, Ordering::Relaxed);
     }
 
@@ -523,6 +851,8 @@ impl AppService {
             }
             _ => 0,
         };
+        self.speaker_test = self.speaker_test_next.take();
+        let demo_mask = if self.testing { self.speaker_test.unwrap_or(demo_mask) } else { demo_mask };
         let options = EngineOptions {
             output_id: self.output.as_ref().map(|d| d.id.clone()),
             source_id: self.source.as_ref().map(|d| d.id.clone()),
@@ -748,6 +1078,10 @@ impl AppService {
     }
 
     fn emit_diagnostics(&self) {
+        emit("diagnostics", self.diagnostics_snapshot());
+    }
+
+    fn diagnostics_snapshot(&self) -> Value {
         let device = |id: Option<String>, name: Option<String>| -> Value {
             match id {
                 Some(id) => json!({
@@ -765,8 +1099,7 @@ impl AppService {
             "notifications": self.watcher.is_some(),
         });
         let view = self.engine.view();
-        let snap = self.monitor.snapshot(self.engine_state(), view.as_ref(), self.recovery.to_json(Instant::now()), devices);
-        emit("diagnostics", snap);
+        self.monitor.snapshot(self.engine_state(), view.as_ref(), self.recovery.to_json(Instant::now()), devices)
     }
 
     fn fail(&mut self, message: &str) {
@@ -932,7 +1265,8 @@ impl AppService {
                 "sourceHint": self.source_hint(src),
                 "layout": layout.map(|l| json!({ "names": l.names, "azimuth": l.azimuth, "isLfe": l.is_lfe })),
                 "update": self.update.as_ref().map(|(v, u)| json!({ "version": v, "url": u })),
-                "earProfiles": crate::dsp::hrtf_set::profiles().iter().map(|p| json!({ "id": p.id, "name": p.name, "source": p.source })).collect::<Vec<_>>(),
+                "earProfiles": crate::dsp::hrtf_set::profiles().iter().map(|p| p.summary_json()).collect::<Vec<_>>(),
+                "spatial": self.spatial_state(),
                 "settings": {
                     "tracking": self.settings.tracking,
                     "autoCenter": self.settings.auto_center,
@@ -947,6 +1281,7 @@ impl AppService {
                     "checkForUpdates": self.settings.check_for_updates,
                     "latency": self.settings.latency.clamp(0, 2),
                     "engine": self.settings.engine.clamp(0, 1),
+                    "trackingConfig": self.settings.tracking_config.sanitized().to_json(),
                     "buffering": {
                         "queueMs": self.settings.buffering.queue_ms,
                         "maxQueueMs": self.settings.buffering.max_queue_ms,
@@ -972,6 +1307,20 @@ impl AppService {
             Some(s) => format!("In Windows sound settings, choose “{}” as the output device. Soundstage sends the spatial mix to your headphones.", s.name),
         }
     }
+}
+
+/// What `hello` answers with, and the `engineInfo` event.
+fn engine_info(client: Option<String>, client_protocol: u32) -> Value {
+    json!({
+        "protocol": protocol::PROTOCOL,
+        "minProtocol": protocol::MIN_PROTOCOL,
+        "engine": "rust",
+        "version": update::current(),
+        "capabilities": protocol::capabilities(),
+        "schemaVersion": super::settings::SCHEMA_VERSION,
+        "client": client,
+        "clientProtocol": client_protocol,
+    })
 }
 
 fn source_layout_text(s: Option<&DeviceInfo>) -> String {

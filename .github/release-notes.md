@@ -4,6 +4,6 @@ Windows 11 x64. Both audio engines are inside: the new Rust engine (the default,
 
 **Portable:** unzip `Soundstage-portable.zip` anywhere and run `Soundstage.exe`, keeping `soundstage-engine.exe` and `soundstage-engine-classic.exe` next to it.
 
-New in 0.5.0: **Ear profile** in the Sound card. Choose from 21 measured ear sets (18 listeners and three dummy heads, from MIT and the SADIE II database) and keep the one where sounds behind you seem to come from behind.
+**SmartScreen:** the downloads are not code-signed, so Windows may say it protected your PC. Compare the file's SHA-256 with the table below, then choose More info > Run anyway.
 
-See the README for what's in this version.
+Setup (a virtual playback device such as VB-CABLE, choosing devices) is described in [docs/installation.md](https://github.com/NithishRamamourthy/Soundstage/blob/main/docs/installation.md), and what is not tested or not supported yet in [docs/known-limitations.md](https://github.com/NithishRamamourthy/Soundstage/blob/main/docs/known-limitations.md).
