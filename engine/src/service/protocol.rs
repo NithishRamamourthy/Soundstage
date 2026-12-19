@@ -314,6 +314,20 @@ pub fn take_rejected() -> Option<String> {
     REJECTED.with(|r| r.take())
 }
 
+thread_local! {
+    static FAILED: Cell<Option<String>> = const { Cell::new(None) };
+}
+
+/// Called by the command loop when a job panicked; the request's reply then reports it as
+/// `internal` instead of success.
+pub fn mark_failed(reason: String) {
+    FAILED.with(|r| r.set(Some(reason)));
+}
+
+pub fn take_failed() -> Option<String> {
+    FAILED.with(|r| r.take())
+}
+
 // --------------------------------------------------------------------- line reader
 
 pub enum Line {
@@ -668,6 +682,9 @@ mod tests {
         mark_rejected("unknown setting: x".into());
         assert_eq!(take_rejected().as_deref(), Some("unknown setting: x"));
         assert!(take_rejected().is_none());
+        mark_failed("boom".into());
+        assert_eq!(take_failed().as_deref(), Some("boom"));
+        assert!(take_failed().is_none());
     }
 
     static SENT: StdMutex<Vec<(String, Value)>> = StdMutex::new(Vec::new());
