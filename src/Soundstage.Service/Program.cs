@@ -21,6 +21,10 @@ static class Program
             Protocol.Emit("fatal", new { message });
         };
 
+        // Keep the garbage collector from pausing every thread for a full collection while
+        // audio is playing. The audio loops allocate nothing, so this costs little.
+        System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
+
         var app = new AppService();
 
         var reader = new Thread(() =>
