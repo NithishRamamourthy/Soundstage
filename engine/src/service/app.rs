@@ -22,6 +22,8 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod calib_cmds;
+mod devices_cmds;
 mod spatial_cmds;
 
 /// The spatial.* and hrtf.* commands (see app/spatial_cmds.rs).
@@ -79,6 +81,8 @@ pub struct AppService {
     speaker_test: Option<u32>,
     /// The speaker the next test session should use.
     speaker_test_next: Option<u32>,
+    /// The calibration listening test (see app/calib_cmds.rs).
+    calib: calib_cmds::CalibState,
 }
 
 fn contains_ci(hay: &str, needle: &str) -> bool {
@@ -132,6 +136,7 @@ impl AppService {
             fx,
             speaker_test: None,
             speaker_test_next: None,
+            calib: Default::default(),
         };
         app.engine.render.set_room((app.settings.room_percent.clamp(0.0, 100.0) / 100.0) as f32);
         app.engine.render.set_match_direct(app.settings.match_direct);
@@ -214,6 +219,7 @@ impl AppService {
             self.recovery.on_fault(Instant::now(), reason);
         }
         self.emit_state();
+        self.devices_startup();
         self.headphones.start();
         if self.settings.check_for_updates {
             let p = self.poster.clone();
@@ -323,6 +329,18 @@ impl AppService {
                 poster.post(move |s| s.set_buffering(queue, max_queue, output, adaptive));
             }
             "shutdown" => poster.post(|s| s.shutdown()),
+            c if c.starts_with("devices.") || c.starts_with("calib.") => {
+                if !devices_cmds::DEVICES_COMMANDS.contains(&c) && !calib_cmds::CALIB_COMMANDS.contains(&c) {
+                    log(&format!("unknown command: {}", c));
+                    protocol::mark_unknown_command();
+                    return;
+                }
+                poster.post(move |s| {
+                    if let Err(e) = s.feature_command(&a) {
+                        log(&format!("{}: {}", a.cmd(), e.message));
+                    }
+                });
+            }
             c if c.starts_with("spatial.") || c.starts_with("hrtf.") => {
                 if !SPATIAL_COMMANDS.contains(&c) {
                     log(&format!("unknown command: {}", c));
@@ -353,6 +371,7 @@ impl AppService {
                     let _pending = guard;
                     s.emit_state();
                     s.headphones.emit_state();
+                    s.emit_calibration();
                     let info = engine_info(client, client_protocol);
                     emit("engineInfo", info.clone());
                     r.ok(info);
@@ -363,6 +382,21 @@ impl AppService {
                 let result = s.profile_command(&a);
                 r.finish(result);
             }),
+            // Device management and calibration answer with their own results.
+            c if c.starts_with("devices.") || c.starts_with("calib.") => {
+                if !devices_cmds::DEVICES_COMMANDS.contains(&c) && !calib_cmds::CALIB_COMMANDS.contains(&c) {
+                    log(&format!("unknown command: {}", c));
+                    if r.has_id() {
+                        r.err(CmdError::new(Code::UnknownCommand, format!("unknown command: {}", c)));
+                    }
+                    return;
+                }
+                poster.post(move |s| {
+                    let _pending = guard;
+                    let result = s.feature_command(&a);
+                    r.finish(result);
+                });
+            }
             "shutdown" => poster.post(move |s| {
                 drop(guard);
                 r.ok(json!({}));
@@ -419,6 +453,15 @@ impl AppService {
             c if c.starts_with("fx.") || c.starts_with("room.") => Ok(crate::dsp::fx::control::state_json(&self.fx, &self.settings.processing, &self.settings.room, None, None)),
             "tracking.setConfig" => Ok(json!({ "trackingConfig": self.settings.tracking_config.sanitized().to_json() })),
             _ => Ok(json!({})),
+        }
+    }
+
+    /// A `devices.` or `calib.` command (see app/devices_cmds.rs and app/calib_cmds.rs).
+    fn feature_command(&mut self, a: &Args) -> Result<Value, CmdError> {
+        if a.cmd().starts_with("devices.") {
+            self.devices_command(a)
+        } else {
+            self.calib_command(a)
         }
     }
 
@@ -811,6 +854,7 @@ impl AppService {
     }
 
     fn toggle_test_sound(&mut self) {
+        self.calibration_interrupted();
         if self.testing {
             self.testing = false;
             self.engine.stop();
@@ -864,6 +908,7 @@ impl AppService {
             demo_mask,
             ..Default::default()
         };
+        let options = self.calibration_options(options);
         if options.output_id.is_none() {
             self.fail_or_wait("Choose your headphones first.", FaultReason::OutputMissing);
             return;
@@ -1075,6 +1120,9 @@ impl AppService {
         if self.engine.is_running() || self.recovery.is_recovering() {
             self.emit_diagnostics();
         }
+        // The Devices page's head tracking row: whether the sensor streams right now.
+        let streaming = self.engine.is_running().then(|| self.engine.pose.diagnostics().state == Some(crate::tracker::stats::TrackerState::Streaming));
+        self.headphones.note_head_tracking(streaming);
     }
 
     fn emit_diagnostics(&self) {

@@ -90,6 +90,9 @@ pub struct AppSettings {
     /// Advanced buffer overrides on top of `latency` (see `ring::BufferConfig`).
     #[serde(default)]
     pub buffering: crate::ring::BufferConfig,
+    /// Headphone device selection, battery alerts and per-device presets (see hal/presets.rs).
+    #[serde(default)]
+    pub devices: crate::hal::presets::DevicesConfig,
 }
 
 impl Default for AppSettings {
@@ -120,6 +123,7 @@ impl Default for AppSettings {
             spatial: Default::default(),
             tracking_config: Default::default(),
             buffering: crate::ring::BufferConfig::default(),
+            devices: Default::default(),
         }
     }
 }
