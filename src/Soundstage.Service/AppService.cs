@@ -1,0 +1,551 @@
+// The app's logic: device choice, spatial audio on/off, the test sound, sound and tracking
+// settings, and switching the Windows output. Every change happens on one command thread,
+// in order, so two clicks (or a click and a shortcut) can never race each other.
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using Soundstage.Engine;
+
+namespace Soundstage.Service;
+
+sealed class AppService
+{
+    readonly EngineHost _engine = new();
+    readonly AppSettings _settings = AppSettings.Load();
+    readonly BlockingCollection<Action> _queue = new();
+    readonly Dictionary<string, int> _maxChannels = new();
+    readonly Stopwatch _sinceStart = new();
+    readonly Timer _statusTimer, _resumeTimer, _textTimer;
+
+    public readonly HeadphonesService Headphones = new();
+
+    List<AudioDeviceInfo> _devices = new();
+    AudioDeviceInfo? _output, _source;
+    bool _isOn, _testing, _directCompare, _isFixing, _refreshing, _trackerMissing;
+    string? _error;
+    string _statusText = "Off", _statusKind = "idle";
+    int _resumeFailures;
+    int _faultsThisSession;
+    (string Version, string Url)? _update;
+
+    // Read by the status timer on another thread.
+    volatile bool _trackingVolatile;
+
+    public AppService()
+    {
+        _engine.Render.Room = (float)(Math.Clamp(_settings.RoomPercent, 0, 100) / 100.0);
+        _engine.Render.MatchDirect = _settings.MatchDirect;
+        ApplyPoseSettings();
+
+        _engine.StateChanged += () => Post(OnEngineStateChanged);
+        // Capture which session faulted while still on the engine thread: by the time the
+        // command thread handles it, a new session may already be running.
+        _engine.Faulted += message => { int session = _engine.Session; Post(() => OnEngineFaulted(session, message)); };
+
+        _statusTimer = new Timer(_ => EmitStatus(), null, Timeout.Infinite, Timeout.Infinite);
+        _textTimer = new Timer(_ => Post(UpdateRunningStatus), null, Timeout.Infinite, Timeout.Infinite);
+        _resumeTimer = new Timer(_ => Post(TryResume), null, Timeout.Infinite, Timeout.Infinite);
+    }
+
+    // ------------------------------------------------------------------ threading
+
+    /// <summary>Runs the command loop on the calling thread until Shutdown.</summary>
+    public void Run()
+    {
+        Post(Startup);
+        foreach (var job in _queue.GetConsumingEnumerable())
+        {
+            try { job(); }
+            catch (Exception ex)
+            {
+                Protocol.Log("command failed: " + ex);
+                Protocol.Emit("error", new { message = "Something went wrong: " + ex.Message });
+            }
+        }
+    }
+
+    public void Post(Action action)
+    {
+        try { _queue.Add(action); }
+        catch (InvalidOperationException) { /* shutting down */ }
+    }
+
+    void Startup()
+    {
+        RefreshDevicesNow(force: false);
+        _statusTimer.Change(0, 33);
+        _textTimer.Change(200, 200);
+        _resumeTimer.Change(4000, 4000);
+        if (_settings.SpatialOn && _output != null && _source != null) SetSpatial(true);
+        EmitState();
+        Headphones.Start();
+        if (_settings.CheckForUpdates) _ = CheckForUpdatesAsync();
+    }
+
+    async Task CheckForUpdatesAsync()
+    {
+        try
+        {
+            var found = await UpdateCheck.FindNewerAsync();
+            if (found != null) Post(() => { _update = found; EmitState(); });
+        }
+        catch (Exception ex) { Protocol.Log("update check skipped: " + ex.Message); }
+    }
+
+    // ------------------------------------------------------------------- commands
+
+    public void Handle(Args a)
+    {
+        string cmd = a.Cmd;
+        if (cmd.StartsWith("hp.", StringComparison.Ordinal)) { Headphones.Handle(a); return; }
+        switch (cmd)
+        {
+            case "hello": Post(() => { EmitState(); Headphones.EmitState(); }); break;
+            case "refreshDevices": { bool force = a.Bool("force"); Post(() => RefreshDevices(force)); break; }
+            case "selectOutput": { string? id = a.Str("id"); Post(() => SelectOutput(id)); break; }
+            case "selectSource": { string? id = a.Str("id"); Post(() => SelectSource(id)); break; }
+            case "setSpatial": { bool on = a.Bool("on"); Post(() => SetSpatial(on)); break; }
+            case "toggleSpatial": Post(() => SetSpatial(!_isOn)); break;
+            case "testSound": Post(ToggleTestSound); break;
+            case "recenter": Post(() => { if (_engine.IsRunning) _engine.Pose.Recenter(); }); break;
+            case "directCompare": { bool on = a.Bool("on"); Post(() => { _directCompare = on; _engine.Bypass = on; EmitState(); }); break; }
+            case "fixTracker": Post(FixTracker); break;
+            case "dismissError": Post(() => { _error = null; if (!_engine.IsRunning) UpdateIdleStatus(); EmitState(); }); break;
+            case "setSetting":
+            {
+                // Read the arguments now: the parsed message is gone once this returns.
+                string key = a.Str("key") ?? "";
+                bool flag = a.Bool("value", true);
+                double number = a.Num("value", double.NaN);
+                Post(() => SetSetting(key, flag, number));
+                break;
+            }
+            case "shutdown": Post(Shutdown); break;
+            default: Protocol.Log("unknown command: " + cmd); break;
+        }
+    }
+
+    void SetSetting(string key, bool flag, double number)
+    {
+        switch (key)
+        {
+            case "measuredModel":
+                _settings.MeasuredModel = flag;
+                RestartIfRunning();
+                break;
+            case "matchDirect":
+                _settings.MatchDirect = flag;
+                _engine.Render.MatchDirect = _settings.MatchDirect;   // applies immediately
+                break;
+            case "roomPercent":
+                _settings.RoomPercent = Math.Clamp(Math.Round(double.IsNaN(number) ? 15 : number), 0, 100);
+                _engine.Render.Room = (float)(_settings.RoomPercent / 100.0);
+                break;
+            case "tracking": _settings.Tracking = flag; ApplyPoseSettings(); break;
+            case "autoCenter": _settings.AutoCenter = flag; ApplyPoseSettings(); break;
+            case "predictionMs":
+                _settings.PredictionMs = Math.Clamp(Math.Round(double.IsNaN(number) ? 100 : number), 0, 250);
+                ApplyPoseSettings();
+                break;
+            case "autoSwitchOutput":
+                _settings.AutoSwitchOutput = flag;
+                if (_settings.AutoSwitchOutput && _isOn) RouteOutputToSource();
+                break;
+            case "closeToTray": _settings.CloseToTray = flag; break;
+            case "hotkeys": _settings.Hotkeys = flag; break;
+            case "checkForUpdates": _settings.CheckForUpdates = flag; break;
+            default: Protocol.Log("unknown setting: " + key); return;
+        }
+        _settings.Save();
+        EmitState();
+    }
+
+    void ApplyPoseSettings()
+    {
+        _engine.Pose.Enabled = _settings.Tracking;
+        _engine.Pose.AutoCenter = _settings.AutoCenter;
+        _engine.Pose.PredictSeconds = _settings.PredictionMs / 1000.0;
+        _trackingVolatile = _settings.Tracking;
+    }
+
+    // -------------------------------------------------------------------- devices
+
+    /// <summary>Lists devices on a worker thread (asking drivers about formats is slow) and
+    /// applies the result on the command thread. Overlapping requests are dropped.</summary>
+    void RefreshDevices(bool force)
+    {
+        if (_refreshing) return;
+        _refreshing = true;
+        if (force) _maxChannels.Clear();
+        var cache = new Dictionary<string, int>(_maxChannels);
+        Task.Run(() =>
+        {
+            List<AudioDeviceInfo> found;
+            try { found = EngineHost.ListOutputs(cache); }
+            catch (Exception ex) { Protocol.Log("device list failed: " + ex.Message); found = new List<AudioDeviceInfo>(); }
+            Post(() =>
+            {
+                _refreshing = false;
+                foreach (var kv in cache) _maxChannels[kv.Key] = kv.Value;
+                ApplyDevices(found);
+            });
+        });
+    }
+
+    void RefreshDevicesNow(bool force)
+    {
+        if (force) _maxChannels.Clear();
+        List<AudioDeviceInfo> found;
+        try { found = EngineHost.ListOutputs(_maxChannels); }
+        catch (Exception ex) { Protocol.Log("device list failed: " + ex.Message); found = new List<AudioDeviceInfo>(); }
+        ApplyDevices(found);
+    }
+
+    void ApplyDevices(List<AudioDeviceInfo> found)
+    {
+        int channelsBefore = _source?.Channels ?? 0;
+        string? sourceBefore = _source?.Id;
+        string? outId = _output?.Id ?? _settings.OutputId;
+        string? srcId = _source?.Id ?? _settings.SourceId;
+        _devices = found;
+
+        _output = found.FirstOrDefault(d => d.Id == outId)
+            ?? found.FirstOrDefault(d => d.Name.Contains("WH-1000X", StringComparison.OrdinalIgnoreCase))
+            ?? found.FirstOrDefault(d => d.Name.Contains("WF-1000X", StringComparison.OrdinalIgnoreCase));
+        _source = found.FirstOrDefault(d => d.Id == srcId && d.Id != _output?.Id)
+            ?? found.FirstOrDefault(d => d.Name.Contains("Steam Streaming Speakers", StringComparison.OrdinalIgnoreCase))
+            ?? found.FirstOrDefault(d => d.Name.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase));
+
+        if (!_engine.IsRunning) UpdateIdleStatus();
+        // The capture device was reconfigured (say stereo -> 7.1): pick up the new layout.
+        else if (!_testing && _source?.Id == sourceBefore && (_source?.Channels ?? 0) != channelsBefore)
+            RestartIfRunning();
+        EmitState();
+    }
+
+    void SelectOutput(string? id)
+    {
+        var device = _devices.FirstOrDefault(d => d.Id == id);
+        if (device == null || device.Id == _output?.Id) return;
+        _output = device;
+        _settings.OutputId = device.Id;
+        _settings.Save();
+        RestartIfRunning();
+        if (!_engine.IsRunning) UpdateIdleStatus();
+        EmitState();
+    }
+
+    void SelectSource(string? id)
+    {
+        var device = _devices.FirstOrDefault(d => d.Id == id);
+        if (device == null || device.Id == _source?.Id) return;
+        _source = device;
+        _settings.SourceId = device.Id;
+        _settings.Save();
+        RestartIfRunning();
+        EmitState();
+    }
+
+    // --------------------------------------------------------------------- engine
+
+    /// <summary>Turns live spatial audio on or off. Turning it on always replaces whatever
+    /// is playing, the test sound included.</summary>
+    void SetSpatial(bool on)
+    {
+        if (on)
+        {
+            _testing = false;
+            _isOn = true;
+            _settings.SpatialOn = true;
+            _settings.Save();
+            StartSession();
+        }
+        else
+        {
+            bool wasOn = _isOn;
+            _isOn = false;
+            _settings.SpatialOn = false;
+            _settings.Save();
+            if (!_testing) _engine.Stop();
+            if (wasOn) RestoreOutput();
+            if (!_engine.IsRunning) UpdateIdleStatus();
+        }
+        EmitState();
+    }
+
+    void ToggleTestSound()
+    {
+        if (_testing)
+        {
+            _testing = false;
+            _engine.Stop();
+            UpdateIdleStatus();
+        }
+        else
+        {
+            // The test sound replaces live audio while it plays.
+            if (_isOn)
+            {
+                _isOn = false;
+                _settings.SpatialOn = false;
+                _settings.Save();
+                RestoreOutput();
+            }
+            _testing = true;
+            StartSession();
+        }
+        EmitState();
+    }
+
+    /// <summary>Stops any running session (and waits for it to finish), then starts the one
+    /// the current state asks for.</summary>
+    void StartSession()
+    {
+        _engine.Stop();
+        _error = null;
+        var options = new EngineOptions
+        {
+            OutputId = _output?.Id,
+            OutputName = null,
+            SourceId = _source?.Id,
+            SourceName = null,
+            Demo = _testing,
+            SimpleModel = !_settings.MeasuredModel,
+            // With a surround source the test sound visits every speaker; otherwise it
+            // stays straight ahead, which is the clearest check of head tracking.
+            DemoMask = _testing && _source is { Channels: > 2 } src
+                ? (src.ChannelMask != 0 ? src.ChannelMask : src.Channels == 8 ? 0x63Fu : 0x3Fu)
+                : 0,
+        };
+        if (options.OutputId == null) { Fail("Choose your headphones first."); return; }
+        if (!_testing && options.SourceId == null) { Fail("Choose a device to capture first."); return; }
+        SetStatus("Starting…", "idle");
+        if (!_testing) RouteOutputToSource();
+        _sinceStart.Restart();
+        _faultsThisSession = 0;
+        _engine.Bypass = _directCompare;
+        _engine.Start(options);
+    }
+
+    void RestartIfRunning()
+    {
+        if (_isOn || _testing) StartSession();
+    }
+
+    void OnEngineStateChanged()
+    {
+        if (!_engine.IsRunning && _error == null && !_isOn && !_testing) UpdateIdleStatus();
+        EmitState();
+    }
+
+    void OnEngineFaulted(int session, string message)
+    {
+        if (session != _engine.Session) return;   // an old session ending; not news
+        if (_faultsThisSession++ > 0) return;
+        Fail(message);
+    }
+
+    void Fail(string message)
+    {
+        _testing = false;
+        if (_isOn)
+        {
+            // SpatialOn stays set, so it resumes by itself when the headphones return.
+            _isOn = false;
+            RestoreOutput();
+        }
+        _resumeFailures++;
+        _error = message;
+        SetStatus("Stopped", "error");
+        EmitState();
+    }
+
+    void TryResume()
+    {
+        if (_isOn && _engine.IsRunning && _sinceStart.Elapsed.TotalSeconds > 10) _resumeFailures = 0;
+        // Give up after repeated failures so a persistent problem does not loop forever.
+        if (!_settings.SpatialOn || _isOn || _testing || _resumeFailures >= 3) return;
+        RefreshDevicesNow(force: false);
+        if (_output != null && _source != null && !_isOn && !_testing) SetSpatial(true);
+    }
+
+    void FixTracker()
+    {
+        if (_isFixing) return;
+        _isFixing = true;
+        EmitState();
+        Task.Run(() =>
+        {
+            int code;
+            try { code = EngineHost.RepairTracker(null); }
+            catch (Exception) { code = -3; }   // includes a declined admin prompt
+            Post(() =>
+            {
+                _isFixing = false;
+                if (code == -1) _error = "The bundled head tracker could not be started. Try reinstalling Soundstage.";
+                else if (code != 0) _error = "The tracker repair did not finish. Check that the headphones are connected.";
+                RestartIfRunning();
+                EmitState();
+            });
+        });
+    }
+
+    // ------------------------------------------------------------- Windows output
+
+    void RouteOutputToSource()
+    {
+        string? source = _source?.Id;
+        if (!_settings.AutoSwitchOutput || source == null) return;
+        string? current = EngineHost.GetDefaultOutputId();
+        if (current == source) return;
+        if (current != null) { _settings.PreviousOutputId = current; _settings.Save(); }
+        EngineHost.SetDefaultOutput(source);
+    }
+
+    /// <summary>If Windows is still pointed at the capture device, send it back to what it
+    /// played to before Soundstage switched it, or to the headphones if that is gone.</summary>
+    void RestoreOutput()
+    {
+        string? source = _source?.Id ?? _settings.SourceId;
+        if (!_settings.AutoSwitchOutput || source == null) return;
+        if (EngineHost.GetDefaultOutputId() != source) return;
+        string? previous = _settings.PreviousOutputId;
+        if (previous != null && previous != source && EngineHost.SetDefaultOutput(previous)) return;
+        string? headphones = _output?.Id ?? _settings.OutputId;
+        if (headphones != null && headphones != source) EngineHost.SetDefaultOutput(headphones);
+    }
+
+    void Shutdown()
+    {
+        _statusTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        _textTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        _resumeTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        Headphones.Shutdown();
+        // Leave Windows playing to a real device, not to a capture device nobody is reading.
+        if (_isOn) RestoreOutput();
+        _settings.Save();
+        _engine.Stop();
+        Protocol.Emit("bye", null);
+        _queue.CompleteAdding();
+    }
+
+    // --------------------------------------------------------------------- status
+
+    void UpdateIdleStatus()
+    {
+        if (_error != null) return;
+        if (_output == null) SetStatus("Headphones not connected", "warn");
+        else SetStatus("Off", "idle");
+    }
+
+    void SetStatus(string text, string kind)
+    {
+        _statusText = text;
+        _statusKind = kind;
+    }
+
+    /// <summary>Five times a second: the status line while running.</summary>
+    void UpdateRunningStatus()
+    {
+        if (!_engine.IsRunning) { if (_trackerMissing) { _trackerMissing = false; EmitState(); } return; }
+        bool missing = _settings.Tracking && _engine.TrackerRate < 1 && _sinceStart.Elapsed.TotalSeconds > 3;
+        string text, kind = "ok";
+        if (_testing) text = "Playing test sound";
+        else if (missing) { text = "On · no head tracking"; kind = "warn"; }
+        else if (!_settings.Tracking) text = "On · head tracking off";
+        else text = "On · head tracking active";
+        if (text != _statusText || kind != _statusKind || missing != _trackerMissing)
+        {
+            _trackerMissing = missing;
+            SetStatus(text, kind);
+            EmitState();
+        }
+    }
+
+    void EmitStatus()
+    {
+        EngineStatus s = _engine.GetStatus();
+        Protocol.Emit("status", new
+        {
+            running = s.Running,
+            yaw = s.Yaw,
+            pitch = s.Pitch,
+            roll = s.Roll,
+            trackerRate = s.TrackerRate,
+            tracked = s.Running && _trackingVolatile && s.TrackerRate >= 1,
+            inputDb = s.InputDb,
+            outputDb = s.OutputDb,
+            peaks = s.ChannelPeaks,
+            bufferMs = s.BufferMs,
+            underruns = s.Underruns,
+        });
+    }
+
+    void EmitState()
+    {
+        var layout = _engine.IsRunning ? _engine.Layout : IdleLayout();
+        var src = _source;
+        Protocol.Emit("state", new
+        {
+            version = UpdateCheck.Current.ToString(3),
+            isOn = _isOn,
+            isRunning = _engine.IsRunning,
+            testing = _testing,
+            directCompare = _directCompare,
+            isFixing = _isFixing,
+            trackerMissing = _trackerMissing,
+            statusText = _statusText,
+            statusKind = _statusKind,
+            error = _error,
+            devices = _devices.Select(d => new { id = d.Id, name = d.Name, channels = d.Channels, maxChannels = d.MaxChannels, sampleRate = d.SampleRate }),
+            outputId = _output?.Id,
+            sourceId = src?.Id,
+            sourceLayoutText = SourceLayoutText(src),
+            canSetUpSurround = src is { } s1 && s1.MaxChannels > s1.Channels,
+            noVirtualDevice = !LooksVirtual(src),
+            sourceHint = SourceHint(src),
+            layout = layout == null ? null : new
+            {
+                names = layout.Names,
+                azimuth = layout.Azimuth,
+                isLfe = layout.IsLfe,
+            },
+            update = _update == null ? null : new { version = _update.Value.Version, url = _update.Value.Url },
+            settings = new
+            {
+                tracking = _settings.Tracking,
+                autoCenter = _settings.AutoCenter,
+                predictionMs = _settings.PredictionMs,
+                measuredModel = _settings.MeasuredModel,
+                roomPercent = _settings.RoomPercent,
+                matchDirect = _settings.MatchDirect,
+                autoSwitchOutput = _settings.AutoSwitchOutput,
+                closeToTray = _settings.CloseToTray,
+                hotkeys = _settings.Hotkeys,
+                checkForUpdates = _settings.CheckForUpdates,
+            },
+        });
+    }
+
+    SpeakerLayout? IdleLayout() =>
+        _source is { Channels: > 0 } s ? SpeakerLayout.FromMask(s.Channels, s.ChannelMask) : null;
+
+    static string SourceLayoutText(AudioDeviceInfo? s)
+    {
+        if (s == null || s.Channels == 0) return "";
+        string now = AudioDeviceInfo.LayoutName(s.Channels);
+        return s.MaxChannels > s.Channels
+            ? $"Set to {now}. This device can do {AudioDeviceInfo.LayoutName(s.MaxChannels)}, which gives games and films real surround positions."
+            : $"Set to {now}.";
+    }
+
+    static readonly string[] VirtualNames = { "Steam Streaming Speakers", "CABLE", "Voicemeeter", "Virtual", "VB-Audio" };
+
+    static bool LooksVirtual(AudioDeviceInfo? s) =>
+        s != null && VirtualNames.Any(n => s.Name.Contains(n, StringComparison.OrdinalIgnoreCase));
+
+    string SourceHint(AudioDeviceInfo? s) => s == null
+        ? "Pick a virtual audio device to capture. Apps play to it and Soundstage sends the spatial mix to your headphones."
+        : _settings.AutoSwitchOutput
+            ? $"While spatial audio is on, Soundstage makes “{s.Name}” the Windows output and switches back when you turn it off."
+            : $"In Windows sound settings, choose “{s.Name}” as the output device. Soundstage sends the spatial mix to your headphones.";
+}

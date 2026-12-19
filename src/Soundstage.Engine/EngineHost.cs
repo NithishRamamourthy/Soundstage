@@ -89,7 +89,8 @@ namespace Soundstage.Engine
         int _lastSamples;
         readonly Stopwatch _statusClock = Stopwatch.StartNew();
         double _lastStatusTime;
-        double _lastRate;
+        volatile float _lastRateF;
+        double _lastRate { get { return _lastRateF; } set { _lastRateF = (float)value; } }
 
         /// <summary>Head pose and its tuning; lives across sessions so settings stick.</summary>
         public HeadPose Pose { get; private set; }
@@ -99,6 +100,9 @@ namespace Soundstage.Engine
         /// <summary>When true the capture is passed straight to the headphones unprocessed.</summary>
         public volatile bool Bypass;
         public bool IsRunning { get { return _running; } }
+        /// <summary>Tracker updates per second as last measured by GetStatus (0 when stopped).
+        /// Unlike GetStatus this does not reset the level peaks, so any thread may read it.</summary>
+        public double TrackerRate { get { return _running ? _lastRate : 0; } }
 
         /// <summary>Informational messages (device names, tracker state).</summary>
         public event Action<string> Log;
@@ -115,6 +119,14 @@ namespace Soundstage.Engine
 
         public static List<AudioDeviceInfo> ListOutputs()
         {
+            return ListOutputs(null);
+        }
+
+        /// <summary>Lists playback devices. Finding the most channels a device accepts means
+        /// asking its driver about many formats, which is slow; pass a cache (endpoint id to
+        /// channel count) so each device is asked only once per run.</summary>
+        public static List<AudioDeviceInfo> ListOutputs(IDictionary<string, int> maxChannelsCache)
+        {
             List<AudioDeviceInfo> result = new List<AudioDeviceInfo>();
             foreach (AudioEndpoint ep in Wasapi.RenderEndpoints())
             {
@@ -125,7 +137,16 @@ namespace Soundstage.Engine
                     info.Channels = f.Channels;
                     info.SampleRate = f.SampleRate;
                     info.ChannelMask = f.ChannelMask;
-                    info.MaxChannels = Wasapi.MaxChannels(ep);
+                    int max;
+                    if (maxChannelsCache != null && ep.Id != null && maxChannelsCache.TryGetValue(ep.Id, out max) && max > 0)
+                    {
+                        info.MaxChannels = max;
+                    }
+                    else
+                    {
+                        info.MaxChannels = Wasapi.MaxChannels(ep);
+                        if (maxChannelsCache != null && ep.Id != null && info.MaxChannels > 0) maxChannelsCache[ep.Id] = info.MaxChannels;
+                    }
                 }
                 catch (Exception) { }
                 result.Add(info);
@@ -146,24 +167,14 @@ namespace Soundstage.Engine
             return !string.IsNullOrEmpty(id) && Wasapi.SetDefaultRender(id);
         }
 
-        /// <summary>Locates sony-head-tracker.exe: an explicit path, next to the app, in
-        /// third_party, or the copy bundled in this build.</summary>
+        /// <summary>Locates sony-head-tracker.exe: an explicit path, a copy placed next to the
+        /// app, or the copy bundled in this build. Nothing else is searched, so a stray file in
+        /// a parent folder can never be picked up and run (the repair step runs it elevated).</summary>
         public static string FindTracker(string hint)
         {
             if (!string.IsNullOrEmpty(hint) && File.Exists(hint)) return Path.GetFullPath(hint);
-            string dir = AppDomain.CurrentDomain.BaseDirectory;
-            for (int up = 0; up < 7 && dir != null; up++)
-            {
-                string direct = Path.Combine(dir, "sony-head-tracker.exe");
-                if (File.Exists(direct)) return direct;
-                string third = Path.Combine(dir, "third_party");
-                if (Directory.Exists(third))
-                {
-                    string[] found = Directory.GetFiles(third, "sony-head-tracker.exe", SearchOption.AllDirectories);
-                    if (found.Length > 0) return found[0];
-                }
-                dir = Path.GetDirectoryName(dir.TrimEnd(Path.DirectorySeparatorChar));
-            }
+            string direct = Path.Combine(AppContext.BaseDirectory, "sony-head-tracker.exe");
+            if (File.Exists(direct)) return direct;
             return TrackerBundle.Ensure();
         }
 
@@ -182,12 +193,31 @@ namespace Soundstage.Engine
             }
         }
 
+        /// <summary>Increases by one for every session started; lets callers tell a fault
+        /// from an old session apart from one in the current session.</summary>
+        public int Session { get { return _session; } }
+        volatile int _session;
+
+        /// <summary>Starts a session. If an earlier session is still shutting down it is waited
+        /// for first; a running session is stopped and replaced. Never ignores the call silently:
+        /// if the old session cannot be stopped, Faulted is raised instead.</summary>
         public void Start(EngineOptions options)
         {
             lock (_gate)
             {
-                if (_thread != null && _thread.IsAlive) return;
+                if (_thread != null && _thread.IsAlive)
+                {
+                    _quit = true;
+                    if (_thread != Thread.CurrentThread) _thread.Join(StopTimeoutMs);
+                    if (_thread.IsAlive)
+                    {
+                        Action<string> h = Faulted;
+                        if (h != null) h("The previous session is still stopping. Try again in a moment.");
+                        return;
+                    }
+                }
                 _quit = false;
+                _session++;
                 _thread = new Thread(delegate() { Run(options); });
                 _thread.IsBackground = true;
                 _thread.Name = "engine";
@@ -195,11 +225,15 @@ namespace Soundstage.Engine
             }
         }
 
+        const int StopTimeoutMs = 6000;
+
+        /// <summary>Stops the session and waits until it has fully shut down (devices released,
+        /// tracker closed), so a Start right after it begins from a clean state.</summary>
         public void Stop()
         {
             Thread t;
             lock (_gate) { t = _thread; _quit = true; }
-            if (t != null && t != Thread.CurrentThread) t.Join(4000);
+            if (t != null && t != Thread.CurrentThread) t.Join(StopTimeoutMs);
         }
 
         public EngineStatus GetStatus()

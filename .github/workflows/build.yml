@@ -1,10 +1,20 @@
 name: build
 
+# Builds the engine, runs its self-test, builds the Tauri app and its installer, and
+# uploads them. A pushed tag such as v0.2.0 also publishes them as a GitHub release.
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -16,5 +26,88 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: Check the version is the same everywhere
+        shell: pwsh
+        run: |
+          $pkg = (Get-Content app/package.json -Raw | ConvertFrom-Json).version
+          $cargo = (Select-String -Path app/src-tauri/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($pkg -ne $cargo) { throw "app/package.json says $pkg but app/src-tauri/Cargo.toml says $cargo" }
+          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$pkg") {
+            throw "Tag ${{ github.ref_name }} does not match version $pkg in app/package.json"
+          }
+          "VERSION=$pkg" >> $env:GITHUB_ENV
+
+      - name: Build the engine
         run: dotnet build Soundstage.slnx -c Release --nologo
+
+      - name: Run the engine self-test
+        run: src\Soundstage.Cli\bin\Release\net10.0-windows\soundstage-cli.exe --selftest
+
+      - name: Publish the engine as one file
+        run: >
+          dotnet publish src\Soundstage.Service\Soundstage.Service.csproj -c Release -r win-x64
+          --self-contained true -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
+          -o dist\engine --nologo
+
+      - name: Hand the engine to the Tauri build
+        shell: pwsh
+        run: Copy-Item dist\engine\soundstage-engine.exe app\src-tauri\binaries\soundstage-engine-x86_64-pc-windows-msvc.exe
+
+      - name: Install the Tauri CLI
+        working-directory: app
+        run: npm ci
+
+      - name: Build the app and installer
+        working-directory: app
+        run: npx tauri build
+
+      - name: Collect the downloads
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist\out, dist\portable | Out-Null
+          $setup = Get-ChildItem app\src-tauri\target\release\bundle\nsis\*-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw "The installer was not built." }
+          Copy-Item $setup.FullName dist\out\Soundstage-Setup.exe
+          Copy-Item app\src-tauri\target\release\Soundstage.exe dist\portable\
+          Copy-Item app\src-tauri\target\release\soundstage-engine.exe dist\portable\
+          Copy-Item LICENSE, NOTICE.md dist\portable\
+          Copy-Item src\Soundstage.Engine\Assets\sony-head-tracker.LICENSE.txt dist\portable\
+          Compress-Archive -Path dist\portable\* -DestinationPath dist\out\Soundstage-portable.zip
+          Get-ChildItem dist\out | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Soundstage-${{ env.VERSION }}
+          path: dist/out/*
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "${{ github.ref_name }}" out/*
+          --repo "${{ github.repository }}" --title "Soundstage ${{ github.ref_name }}" --generate-notes

@@ -14,22 +14,20 @@ speakers fixed in the room as you turn your head.
 
 ## Install
 
-**[Download `Soundstage-Setup.msi`](https://github.com/NithishRamamourthy/Soundstage/releases/latest)** and double-click it.
+**[Download `Soundstage-Setup.exe`](https://github.com/NithishRamamourthy/soundstage/releases/latest)** and run it.
 
-Everything is inside the installer, including the .NET runtime and the head
-tracker. Nothing is downloaded during setup and nothing else has to be installed
-first, on a fresh Windows 11 machine or on one with no developer tools at all.
-
-- Installs per user into `%LocalAppData%\Programs\Soundstage`, so it needs no
-  administrator rights and nothing is installed machine-wide.
-- Adds a Start Menu shortcut. To also get a desktop shortcut, run
-  `msiexec /i Soundstage-Setup.msi DESKTOP_SHORTCUT=1` (or tick the option in
-  the installer).
+- Installs per user into `%LocalAppData%\Soundstage`, so it needs no administrator
+  rights and nothing is installed machine-wide. Adds a Start Menu shortcut.
+- The app's window is drawn by Microsoft Edge WebView2, which is part of Windows 11.
+  On the rare PC without it, the installer fetches it.
+- The audio engine (with its .NET runtime) and the head tracker are inside the
+  installer; nothing else has to be installed first.
 - Uninstall from **Settings → Apps → Installed apps → Soundstage**.
+- Coming from version 0.1.x (the `.msi`)? Uninstall that first. Your settings are
+  kept: both versions use `%AppData%\Soundstage\settings.json`.
 
-There is also a portable `Soundstage.exe` in the same release: no installer,
-just run it from any folder. It carries the head tracker inside itself and
-unpacks it to `%LocalAppData%\Soundstage\tools` on first use.
+There is also `Soundstage-portable.zip` in the same release: unzip it anywhere and
+run `Soundstage.exe`. Keep `soundstage-engine.exe` next to it.
 
 Requirements: Windows 11 x64, a Bluetooth-connected supported Sony headphone,
 and a virtual playback device for apps to play into (see below).
@@ -40,14 +38,15 @@ and a virtual playback device for apps to play into (see below).
 
 - Live head tracking, driven by the headphone's own motion sensor.
 - **Match direct sound**: corrects the tone and level of the spatial mix to within
-  about 1 dB of plain playback, so switching spatial audio on does not change how
-  your music sounds — only where it comes from.
+  about 2 dB of plain playback (the self-test measures 1.8 dB at worst, down from
+  5.2 dB without it), so switching spatial audio on changes where your music comes
+  from much more than how it sounds.
 - Stereo, 5.1 and 7.1 input, rendered binaurally with measured ear responses
   (MIT KEMAR dummy head).
 - Adjustable room simulation, motion prediction, recentre, per-speaker test
   sounds.
 - Automatically makes the virtual device the Windows output while spatial audio
-  is on, and switches back when you turn it off.
+  is on, and puts back the output you had before when you turn it off.
 
 **Headphone controls** (written against a WH-1000XM6)
 
@@ -62,9 +61,15 @@ and a virtual playback device for apps to play into (see below).
 
 **Desktop app**
 
-- OLED-black interface, custom title bar, dark mode regardless of system theme.
-- Tray icon, close-to-tray, and global hotkeys: `Ctrl+Alt+S` toggle spatial
-  audio, `Ctrl+Alt+R` recentre, `Ctrl+Alt+N` show the window.
+- Built with Rust and [Tauri](https://tauri.app): a near-black glass interface with
+  a live top-down view of your head among the virtual speakers, animated meters
+  and per-channel levels, and smooth page and control animations (they switch off
+  if Windows is set to reduce motion).
+- Custom title bar, tray icon with quick actions, close-to-tray, start with Windows,
+  and global hotkeys: `Ctrl+Alt+S` toggle spatial audio, `Ctrl+Alt+R` recentre,
+  `Ctrl+Alt+N` switch between noise cancelling and ambient sound.
+- Only one copy runs at a time: starting it again brings the open window forward.
+- Asks before powering the headphones off.
 
 ![Settings](docs/settings.png)
 
@@ -95,7 +100,8 @@ and shows one administrator prompt.
   [sony-head-tracker](https://github.com/NicholasSlattery/sony-head-tracker)
   (MIT, v2.2.0), which reads the headphone's motion sensor, are both bundled.
   If you want to use your own build of the tracker instead, drop
-  `sony-head-tracker.exe` next to `Soundstage.exe` and that copy is used first.
+  `sony-head-tracker.exe` next to `soundstage-engine.exe` (in the install folder,
+  next to `Soundstage.exe`) and that copy is used first. No other folder is searched.
 
 ## How it works
 
@@ -105,37 +111,52 @@ apps -> virtual playback device -> loopback capture -> binaural renderer -> head
 headphone motion sensor -> sony-head-tracker (UDP JSON) ----+
 ```
 
+Soundstage is two programs that run together:
+
+- `app/` - the desktop app, in Rust with Tauri (`src-tauri/`) and plain HTML, CSS
+  and JavaScript (`ui/`). It owns the window, tray, hotkeys, start with Windows and
+  single-instance handling. It starts the engine and talks to it.
+- `src/Soundstage.Service` - `soundstage-engine.exe`, the windowless engine. It does
+  the audio, head tracking and headphone control, and exchanges one JSON message per
+  line with the app over stdin/stdout. Every command runs in order on one thread.
 - `src/Soundstage.Engine` - WASAPI capture and playback, the binaural renderer,
   head-pose smoothing and prediction, the Sony control protocol. No third-party
   dependencies.
-- `src/Soundstage.App` - the WPF app (`net10.0-windows`).
 - `src/Soundstage.Cli` - command-line runner for testing
   (`soundstage-cli --help`, `--selftest`, `--demo`).
 
+If the engine ever stops unexpectedly, the app restarts it. Its log is
+`%AppData%\io.github.nithishramamourthy.soundstage\logs\engine.log`.
+
 ## Build from source
 
-Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download),
+[Node.js](https://nodejs.org) 20 or later, and [Rust](https://rustup.rs) with the
+Tauri prerequisites for Windows (Visual Studio C++ build tools).
 
 ```
 dotnet build Soundstage.slnx -c Release
-src\Soundstage.App\bin\Release\net10.0-windows\Soundstage.exe
-```
+src\Soundstage.Cli\bin\Release\net10.0-windows\soundstage-cli.exe --selftest
 
-Single-file portable build:
-
-```
-dotnet publish src\Soundstage.App\Soundstage.App.csproj -c Release -r win-x64 ^
+dotnet publish src\Soundstage.Service\Soundstage.Service.csproj -c Release -r win-x64 ^
   --self-contained true -p:PublishSingleFile=true ^
   -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true ^
-  -o dist\app
+  -o dist\engine
+copy dist\engine\soundstage-engine.exe app\src-tauri\binaries\soundstage-engine-x86_64-pc-windows-msvc.exe
+
+cd app
+npm ci
+npx tauri build      # or: npx tauri dev
 ```
 
-MSI installer (WiX Toolset 5, free and open source):
+The installer lands in `app\src-tauri\target\release\bundle\nsis\`.
 
-```
-dotnet tool install --global wix --version 5.0.2
-wix build installer\Soundstage.wxs -o dist\Soundstage-Setup.msi -arch x64 -b .
-```
+To work on the interface alone, open `app/ui/index.html` in a browser: without the
+app around it, the page runs a preview with sample values.
+
+The version lives in one place, `"version"` in `app/package.json`; the engine and
+the installer take it from there. CI checks that `app/src-tauri/Cargo.toml` agrees.
+Pushing a tag such as `v0.2.0` builds and publishes a release.
 
 ## Limitations
 

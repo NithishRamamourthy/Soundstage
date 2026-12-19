@@ -1,0 +1,542 @@
+// Wires the page to the engine: renders the state it reports and sends what the user does.
+"use strict";
+
+(() => {
+  const B = window.Bridge;
+  const $ = (id) => document.getElementById(id);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  let state = null;
+  let hp = null;
+
+  // ------------------------------------------------------------------ helpers
+
+  /** Runs fn at most once per `ms` after the last call (for sliders). */
+  function debounce(fn, ms) {
+    let timer = 0;
+    return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), ms); };
+  }
+
+  /** Sliders the user is dragging are left alone by incoming state for a moment. */
+  const busy = new WeakMap();
+  function markBusy(el) { busy.set(el, performance.now() + 900); }
+  const isBusy = (el) => (busy.get(el) || 0) > performance.now();
+
+  function setSlider(el, value) {
+    if (!el || isBusy(el)) return;
+    el.value = value;
+    paintSlider(el);
+  }
+  function paintSlider(el) {
+    const min = +el.min || 0, max = +el.max || 100;
+    el.style.setProperty("--p", ((el.value - min) / (max - min)) * 100 + "%");
+  }
+  function setChecked(el, on) { if (el && el.checked !== !!on) el.checked = !!on; }
+  function text(id, value) { const el = $(id); if (el && el.textContent !== value) el.textContent = value; }
+
+  function toast(message, kind = "") {
+    const el = document.createElement("div");
+    el.className = "toast " + kind;
+    el.textContent = message;
+    $("toasts").appendChild(el);
+    setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 320); }, 4200);
+  }
+
+  function fillSelect(select, items, selected, placeholder) {
+    const key = JSON.stringify([items, placeholder]);
+    if (select.dataset.key !== key) {
+      select.dataset.key = key;
+      select.innerHTML = "";
+      if (placeholder) {
+        const o = document.createElement("option");
+        o.value = ""; o.textContent = placeholder; o.disabled = true;
+        select.appendChild(o);
+      }
+      for (const it of items) {
+        const o = document.createElement("option");
+        o.value = it.value; o.textContent = it.label;
+        select.appendChild(o);
+      }
+    }
+    select.value = selected == null ? "" : String(selected);
+  }
+
+  // Ripples on buttons.
+  document.addEventListener("pointerdown", (e) => {
+    const btn = e.target.closest(".btn");
+    if (!btn || btn.disabled) return;
+    const r = btn.getBoundingClientRect();
+    const size = Math.max(r.width, r.height);
+    const span = document.createElement("span");
+    span.className = "ripple";
+    span.style.cssText = `width:${size}px;height:${size}px;left:${e.clientX - r.left - size / 2}px;top:${e.clientY - r.top - size / 2}px`;
+    btn.appendChild(span);
+    setTimeout(() => span.remove(), 650);
+  });
+
+  // ------------------------------------------------------------------ window
+
+  $("btnMin").onclick = () => B.minimize();
+  $("btnMax").onclick = () => B.toggleMaximize();
+  $("btnClose").onclick = () => B.close();
+
+  // ---------------------------------------------------------------- navigation
+
+  function showPage(name) {
+    $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
+    $$(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + name));
+    const active = document.querySelector(`.nav-item[data-page="${name}"]`);
+    $("navIndicator").style.transform = `translateY(${active.offsetTop - 10}px)`;
+    if (name === "spatial") B.send({ cmd: "refreshDevices" });
+  }
+  $$(".nav-item").forEach((b) => (b.onclick = () => showPage(b.dataset.page)));
+  // Coming back from Windows sound settings: devices or layouts may have changed. The
+  // engine lists them on a worker thread and caches the slow part, so this never stalls.
+  window.addEventListener("focus", () => B.send({ cmd: "refreshDevices" }));
+
+  // ------------------------------------------------------------ spatial page
+
+  $("powerBtn").onclick = () => {
+    if (!state) return;
+    B.send({ cmd: "setSpatial", on: !state.isOn });
+  };
+  $("btnRecenter").onclick = () => B.send({ cmd: "recenter" });
+  $("btnTest").onclick = () => B.send({ cmd: "testSound" });
+  $("directCompare").onchange = (e) => B.send({ cmd: "directCompare", on: e.target.checked });
+  $("btnRefresh").onclick = () => {
+    $("btnRefresh").classList.add("spinning");
+    setTimeout(() => $("btnRefresh").classList.remove("spinning"), 900);
+    B.send({ cmd: "refreshDevices", force: true });
+  };
+  $("outputSelect").onchange = (e) => B.send({ cmd: "selectOutput", id: e.target.value });
+  $("sourceSelect").onchange = (e) => B.send({ cmd: "selectSource", id: e.target.value });
+  $("btnSurround").onclick = () => B.openSoundSettings("surround");
+  $("btnSoundSettings").onclick = () => B.openSoundSettings("sound");
+  $("errorDismiss").onclick = () => B.send({ cmd: "dismissError" });
+  $("btnFixTracker").onclick = () => B.send({ cmd: "fixTracker" });
+  $("updatePill").onclick = () => state && state.update && B.openRelease(state.update.url).catch((e) => toast(String(e), "error"));
+
+  // Settings stored by the engine: switches send at once, sliders after a short pause.
+  const sendSetting = (key, value) => B.send({ cmd: "setSetting", key, value });
+  const sendSettingSoon = debounce(sendSetting, 120);
+  for (const el of $$("[data-setting]")) {
+    const key = el.dataset.setting;
+    if (el.type === "checkbox") el.onchange = () => sendSetting(key, el.checked);
+    else {
+      el.oninput = () => {
+        markBusy(el);
+        paintSlider(el);
+        if (key === "roomPercent") text("roomText", +el.value <= 0 ? "Off" : el.value + "%");
+        if (key === "predictionMs") text("predictionText", el.value + " ms");
+        sendSettingSoon(key, +el.value);
+      };
+    }
+  }
+
+  function renderState(s) {
+    state = s;
+    const on = s.isOn, running = s.isRunning;
+    document.body.classList.toggle("spatial-on", on || s.testing);
+
+    const power = $("powerBtn");
+    power.setAttribute("aria-pressed", String(on));
+    power.classList.toggle("starting", on && !running);
+    text("heroTitle", s.testing ? "Playing the test sound" : on ? (running ? "Spatial audio is on" : "Starting spatial audio…") : "Spatial audio is off");
+    text("heroSub", s.testing
+      ? "Turn your head: the sound should stay where it is."
+      : on ? "Your apps play around you. Ctrl+Alt+R recentres." : "Turn it on, or press Ctrl+Alt+S anywhere.");
+    $("btnRecenter").disabled = !running;
+    $("btnTest").disabled = !s.outputId;
+    $("btnTest").classList.toggle("on", s.testing);
+    text("testLabel", s.testing ? "Stop test sound" : "Play test sound");
+    setChecked($("directCompare"), s.directCompare);
+
+    const chip = $("statusChip");
+    chip.dataset.kind = s.statusKind;
+    text("statusText", s.statusText);
+    text("versionText", "Version " + s.version);
+    text("aboutVersion", s.version);
+
+    $("errorBanner").hidden = !s.error;
+    if (s.error) text("errorText", s.error);
+    $("trackerBanner").hidden = !s.trackerMissing;
+    $("btnFixTracker").disabled = s.isFixing;
+    text("btnFixTracker", s.isFixing ? "Fixing…" : "Fix tracker");
+
+    const devs = s.devices.map((d) => ({ value: d.id, label: d.name }));
+    fillSelect($("outputSelect"), devs, s.outputId, "Choose your headphones");
+    fillSelect($("sourceSelect"), devs.filter((d) => d.value !== s.outputId), s.sourceId, "Choose a virtual device");
+    text("sourceHint", s.sourceHint);
+    text("layoutText", s.sourceLayoutText);
+    $("btnSurround").hidden = !s.canSetUpSurround;
+    $("noVirtual").hidden = !s.noVirtualDevice;
+
+    const st = s.settings;
+    for (const el of $$("[data-setting]")) {
+      const key = el.dataset.setting;
+      if (el.type === "checkbox") setChecked(el, st[key]);
+      else setSlider(el, st[key]);
+      const needs = el.dataset.needs;
+      if (needs) {
+        el.disabled = !st[needs];
+        el.closest(".row").classList.toggle("disabled", !st[needs]);
+      }
+    }
+    if (!isBusy(document.querySelector('[data-setting="roomPercent"]'))) text("roomText", st.roomPercent <= 0 ? "Off" : Math.round(st.roomPercent) + "%");
+    if (!isBusy(document.querySelector('[data-setting="predictionMs"]'))) text("predictionText", Math.round(st.predictionMs) + " ms");
+
+    $("updatePill").hidden = !s.update;
+    if (s.update) text("updateText", "Update available · v" + s.update.version);
+
+    const badge = $("stageBadge");
+    badge.textContent = running ? (s.testing ? "Test sound" : "Live") : "Preview";
+    badge.classList.toggle("live", running);
+    $("liveDot").classList.toggle("on", running);
+    text("liveDot", running ? "Live" : "Idle");
+    Stage.setLayout(s.layout);
+    buildChannels(s.layout);
+  }
+
+  // One small level bar per source channel, under the meters.
+  let chanLevels = [];
+  function buildChannels(layout) {
+    const box = $("channels");
+    const key = layout ? layout.names.join(",") : "";
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    box.innerHTML = "";
+    chanLevels = [];
+    if (!layout || layout.names.length < 2) return;
+    for (const name of layout.names) {
+      const ch = document.createElement("div");
+      ch.className = "ch";
+      const bar = document.createElement("div");
+      bar.className = "ch-bar";
+      bar.appendChild(document.createElement("i"));
+      const label = document.createElement("div");
+      label.className = "ch-name";
+      label.textContent = name === "LFE" ? "SUB" : name;
+      ch.appendChild(bar);
+      ch.appendChild(label);
+      box.appendChild(ch);
+      chanLevels.push(0);
+    }
+  }
+
+
+  // Meters and pose: smoothed on every animation frame.
+  const meter = { inLvl: 0, outLvl: 0, inPeak: 0, outPeak: 0, inHold: 0, outHold: 0 };
+  let lastStatus = null;
+  let statusTick = 0;
+  function toMeter(db) { return Math.min(1, Math.max(0, (db + 60) / 60)); }
+  function renderStatus(s) {
+    lastStatus = s;
+    Stage.setStatus(s);
+    if (++statusTick % 6) return;   // text at about 5 Hz is plenty
+    text("yawText", Math.round(s.yaw) + "°");
+    text("pitchText", Math.round(s.pitch) + "°");
+    text("rollText", Math.round(s.roll) + "°");
+    if (!s.running) {
+      text("trackerText", "—"); text("bufferText", "—"); text("dropoutText", "—");
+      return;
+    }
+    text("trackerText", s.trackerRate >= 1 ? Math.round(s.trackerRate) + " updates/s" : "No data");
+    text("bufferText", Math.round(s.bufferMs) + " ms");
+    text("dropoutText", String(s.underruns));
+  }
+  (function meters(now) {
+    const s = lastStatus;
+    const inT = s ? toMeter(s.inputDb) : 0, outT = s ? toMeter(s.outputDb) : 0;
+    meter.inLvl = Math.max(inT, meter.inLvl - 0.02);
+    meter.outLvl = Math.max(outT, meter.outLvl - 0.02);
+    if (meter.inLvl >= meter.inPeak) { meter.inPeak = meter.inLvl; meter.inHold = now + 900; } else if (now > meter.inHold) meter.inPeak = Math.max(0, meter.inPeak - 0.008);
+    if (meter.outLvl >= meter.outPeak) { meter.outPeak = meter.outLvl; meter.outHold = now + 900; } else if (now > meter.outHold) meter.outPeak = Math.max(0, meter.outPeak - 0.008);
+    $("meterIn").style.transform = `scaleX(${meter.inLvl})`;
+    $("meterOut").style.transform = `scaleX(${meter.outLvl})`;
+    const wIn = $("peakIn").parentElement.clientWidth;
+    $("peakIn").style.transform = `translateX(${meter.inPeak * (wIn - 2)}px)`;
+    $("peakOut").style.transform = `translateX(${meter.outPeak * (wIn - 2)}px)`;
+    const bars = $$("#channels .ch-bar i");
+    const peaks = s && s.peaks && s.peaks.length === bars.length ? s.peaks : null;
+    bars.forEach((bar, i) => {
+      const v = peaks ? toMeter(20 * Math.log10(Math.max(peaks[i], 1e-6))) : 0;
+      chanLevels[i] = Math.max(v, (chanLevels[i] || 0) - 0.025);
+      bar.style.transform = "scaleY(" + chanLevels[i] + ")";
+    });
+    $("peakIn").style.opacity = meter.inPeak > 0.01 ? .7 : 0;
+    $("peakOut").style.opacity = meter.outPeak > 0.01 ? .7 : 0;
+    requestAnimationFrame(meters);
+  })(performance.now());
+
+  // --------------------------------------------------------- headphones page
+
+  const hpSend = (cmd, extra = {}) => B.send({ cmd, ...extra });
+  $("btnConnect").onclick = () => hpSend("hp.connect");
+
+  function sendNoise(mode) {
+    hpSend("hp.noise", {
+      mode: mode || hp.noise.mode,
+      ambientLevel: +$("ambientLevel").value,
+      focusOnVoice: $("focusOnVoice").checked,
+      autoAmbient: $("autoAmbient").checked,
+    });
+  }
+  const sendNoiseSoon = debounce(() => sendNoise(), 150);
+  $$("#noiseSeg button").forEach((b) => (b.onclick = () => { moveSeg(b.dataset.mode); sendNoise(b.dataset.mode); }));
+  $("ambientLevel").oninput = (e) => { markBusy(e.target); paintSlider(e.target); text("ambientText", e.target.value); sendNoiseSoon(); };
+  $("focusOnVoice").onchange = () => sendNoise();
+  $("autoAmbient").onchange = () => { updateAmbientRow(); sendNoise(); };
+
+  function moveSeg(mode) {
+    const buttons = $$("#noiseSeg button");
+    const i = Math.max(0, buttons.findIndex((b) => b.dataset.mode === mode));
+    buttons.forEach((b, j) => b.classList.toggle("active", j === i));
+    document.querySelector("#noiseSeg .seg-thumb").style.transform = `translateX(${i * 100}%)`;
+    updateAmbientRow(mode);
+  }
+  function updateAmbientRow(mode) {
+    mode = mode || (hp && hp.noise.mode);
+    const enabled = mode === "ambient" && !$("autoAmbient").checked;
+    $("ambientLevel").disabled = !enabled;
+    $("ambientRow").classList.toggle("disabled", !enabled);
+  }
+
+  $("eqPreset").onchange = (e) => hpSend("hp.eqPreset", { value: +e.target.value });
+  const sendBandsSoon = debounce(() => hpSend("hp.eqBands", { steps: bandValues() }), 150);
+
+  for (const el of $$("[data-hp]")) el.onchange = () => hpSend("hp." + el.dataset.hp, { on: el.checked });
+  $("priority").onchange = (e) => hpSend("hp.priority", { value: +e.target.value });
+  $("autoPowerOff").onchange = (e) => hpSend("hp.autoPowerOff", { value: +e.target.value });
+  const sendVolumeSoon = debounce((v) => hpSend("hp.volume", { value: v }), 150);
+  $("volume").oninput = (e) => { markBusy(e.target); paintSlider(e.target); text("volumeText", e.target.value); sendVolumeSoon(+e.target.value); };
+
+  // Power off is asked about first: it cannot be undone from here.
+  function confirmDialog() {
+    return new Promise((resolve) => {
+      const m = $("confirm");
+      m.hidden = false;
+      $("confirmCancel").focus();
+      const done = (ok) => { m.hidden = true; document.removeEventListener("keydown", onKey); resolve(ok); };
+      const onKey = (e) => { if (e.key === "Escape") done(false); };
+      document.addEventListener("keydown", onKey);
+      $("confirmCancel").onclick = () => done(false);
+      $("confirmOk").onclick = () => done(true);
+      m.onclick = (e) => { if (e.target === m) done(false); };
+    });
+  }
+  $("btnPowerOff").onclick = async () => { if (await confirmDialog()) hpSend("hp.powerOff"); };
+
+  const TEN = ["31", "63", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
+  const SIX = ["Bass", "400", "1k", "2.5k", "6.3k", "16k"];
+  const APO = { 0: "After 5 minutes", 4: "After 15 minutes", 1: "After 30 minutes", 2: "After 1 hour", 3: "After 3 hours", 16: "When taken off", 17: "Never" };
+
+  // Equaliser bands are custom vertical sliders (role="slider"; arrow keys, Home and End
+  // work; double-click resets a band to flat).
+  const bandValues = () => $$("#eqBands .vslider").map((el) => +el.dataset.value);
+
+  function setBand(el, value, user) {
+    const max = +el.dataset.max;
+    value = Math.max(0, Math.min(max, Math.round(value)));
+    if (!user && isBusy(el)) return;
+    if (+el.dataset.value === value && el.dataset.drawn) return;
+    el.dataset.value = value;
+    el.dataset.drawn = "1";
+    const p = value / max;                       // 0 bottom .. 1 top
+    const top = 8 + (1 - p) * (190 - 16);
+    const mid = 8 + 0.5 * (190 - 16);
+    el.querySelector(".vthumb").style.top = top + "px";
+    const fill = el.querySelector(".vfill");
+    fill.style.top = Math.min(top, mid) + "px";
+    fill.style.height = Math.abs(top - mid) + "px";
+    const steps = value - +el.dataset.centre;
+    const label = (steps > 0 ? "+" : "") + steps;
+    const tip = el.querySelector(".vtip");
+    tip.textContent = label;
+    tip.style.top = top + "px";
+    el.setAttribute("aria-valuenow", String(value));
+    el.setAttribute("aria-valuetext", label + " steps");
+    if (user) { markBusy(el); drawCurve(); sendBandsSoon(); }
+  }
+
+  function buildBands(eq) {
+    const box = $("eqBands");
+    const key = eq.bands.length + ":" + eq.centre;
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    box.innerHTML = "";
+    const labels = eq.bands.length === 10 ? TEN : eq.bands.length === 6 ? SIX : eq.bands.map((_, i) => String(i + 1));
+    eq.bands.forEach((_, i) => {
+      const band = document.createElement("div");
+      band.className = "band";
+      const el = document.createElement("div");
+      el.className = "vslider";
+      el.tabIndex = 0;
+      el.setAttribute("role", "slider");
+      el.setAttribute("aria-orientation", "vertical");
+      el.setAttribute("aria-valuemin", "0");
+      el.setAttribute("aria-valuemax", String(eq.centre * 2));
+      el.setAttribute("aria-label", labels[i] + " band");
+      for (const cls of ["vtrack", "vfill", "vthumb", "vtip"]) {
+        const span = document.createElement("span");
+        span.className = cls;
+        el.appendChild(span);
+      }
+      const label = document.createElement("div");
+      label.className = "band-label";
+      label.textContent = labels[i];
+      band.appendChild(el);
+      band.appendChild(label);
+      el.dataset.max = eq.centre * 2;
+      el.dataset.centre = eq.centre;
+      el.dataset.value = eq.centre;
+      const fromY = (y) => {
+        const r = el.getBoundingClientRect();
+        const p = 1 - (y - r.top - 8) / (r.height - 16);
+        return p * +el.dataset.max;
+      };
+      el.addEventListener("pointerdown", (e) => {
+        el.setPointerCapture(e.pointerId);
+        el.classList.add("dragging");
+        el.focus();
+        setBand(el, fromY(e.clientY), true);
+      });
+      el.addEventListener("pointermove", (e) => { if (el.hasPointerCapture(e.pointerId)) setBand(el, fromY(e.clientY), true); });
+      const end = () => el.classList.remove("dragging");
+      el.addEventListener("pointerup", end);
+      el.addEventListener("pointercancel", end);
+      el.addEventListener("keydown", (e) => {
+        const step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 3, PageDown: -3 }[e.key];
+        if (e.key === "Home") { setBand(el, 0, true); e.preventDefault(); }
+        else if (e.key === "End") { setBand(el, +el.dataset.max, true); e.preventDefault(); }
+        else if (step) { setBand(el, +el.dataset.value + step, true); e.preventDefault(); }
+      });
+      el.addEventListener("dblclick", () => setBand(el, +el.dataset.centre, true));
+      box.appendChild(band);
+      setBand(el, eq.centre, false);
+    });
+  }
+
+  function drawCurve() {
+    const values = bandValues();
+    if (!values.length) return;
+    const max = +$$("#eqBands .vslider")[0].dataset.max || 12;
+    const pts = values.map((v, i) => [((i + 0.5) / values.length) * 1000, 190 - (v / max) * 180]);
+    let d = "M0 " + pts[0][1] + " L" + pts[0][0] + " " + pts[0][1];
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+      const mx = (x0 + x1) / 2;
+      d += " C" + mx + " " + y0 + " " + mx + " " + y1 + " " + x1 + " " + y1;
+    }
+    d += " L1000 " + pts[pts.length - 1][1];
+    $("eqLine").setAttribute("d", d);
+    $("eqArea").setAttribute("d", d + " L1000 200 L0 200 Z");
+  }
+
+  function renderHeadphones(h) {
+    hp = h;
+    $("hpEmpty").hidden = h.connected;
+    $("hpBody").hidden = !h.connected;
+    text("hpStatus", h.connecting ? "Connecting…" : h.status);
+    $("btnConnect").disabled = h.connecting;
+    $("hpChip").hidden = !h.connected;
+    if (!h.connected) return;
+
+    text("hpChipText", h.model + (h.battery >= 0 ? " · " + h.battery + "%" : ""));
+    text("hpModel", h.model);
+    const pct = Math.max(0, h.battery);
+    text("batteryPct", h.battery >= 0 ? pct + "%" : "–");
+    $("batteryArc").style.strokeDashoffset = String(314.16 * (1 - pct / 100));
+    $("battery").classList.toggle("low", pct <= 25 && pct > 10);
+    $("battery").classList.toggle("critical", pct <= 10);
+    $("bolt").hidden = !h.charging;
+    $("hpCodec").hidden = !h.codec; text("hpCodec", h.codec);
+    $("hpFirmware").hidden = !h.firmware; text("hpFirmware", "Firmware " + (h.firmware || ""));
+
+    const n = h.noise;
+    $("noiseCard").hidden = !n.supported;
+    if (n.supported) {
+      moveSeg(n.mode);
+      setSlider($("ambientLevel"), n.ambientLevel);
+      if (!isBusy($("ambientLevel"))) text("ambientText", String(n.ambientLevel));
+      setChecked($("focusOnVoice"), n.focusOnVoice);
+      $("autoAmbientRow").hidden = !n.autoAmbientSupported;
+      setChecked($("autoAmbient"), n.autoAmbient);
+      updateAmbientRow(n.mode);
+    }
+
+    const eq = h.eq;
+    $("eqCard").hidden = !eq.supported;
+    if (eq.supported) {
+      const presets = eq.presets.map((p) => ({ value: p.value, label: p.name }));
+      if (!presets.some((p) => p.value === eq.preset)) presets.push({ value: eq.preset, label: "Preset " + eq.preset });
+      fillSelect($("eqPreset"), presets, eq.preset);
+      buildBands(eq);
+      $$("#eqBands .vslider").forEach((el, i) => { if (eq.bands[i] != null) setBand(el, eq.bands[i], false); });
+      drawCurve();
+    }
+
+    for (const row of $$("[data-feature]")) {
+      const v = h[row.dataset.feature];
+      row.hidden = v == null;
+      setChecked(row.querySelector("input"), v);
+    }
+    const sw = $("switches");
+    const swKey = JSON.stringify(h.switches.map((s) => [s.slot, s.name]));
+    if (sw.dataset.key !== swKey) {
+      sw.dataset.key = swKey;
+      sw.innerHTML = "";
+      for (const s of h.switches) {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.innerHTML = `<div class="row-text"><div class="row-title"></div></div><label class="switch"><input type="checkbox"><span></span></label>`;
+        row.querySelector(".row-title").textContent = s.name;
+        const input = row.querySelector("input");
+        input.dataset.slot = s.slot;
+        input.onchange = () => hpSend("hp.switch", { slot: s.slot, on: input.checked });
+        sw.appendChild(row);
+      }
+    }
+    for (const s of h.switches) setChecked(sw.querySelector(`input[data-slot="${s.slot}"]`), s.on);
+
+    $("volumeRow").hidden = h.volume < 0;
+    if (h.volume >= 0) { setSlider($("volume"), h.volume); if (!isBusy($("volume"))) text("volumeText", String(h.volume)); }
+    $("priorityRow").hidden = h.priority < 0;
+    if (h.priority >= 0) $("priority").value = String(h.priority);
+    $("autoPowerOffRow").hidden = h.autoPowerOff < 0;
+    if (h.autoPowerOff >= 0) {
+      const codes = [0, 4, 1, 2, 3, 16, 17].filter((c) => !h.autoPowerOffOptions.length || h.autoPowerOffOptions.includes(c) || c === h.autoPowerOff);
+      fillSelect($("autoPowerOff"), codes.map((c) => ({ value: c, label: APO[c] })), h.autoPowerOff);
+    }
+    $("systemCard").hidden = h.volume < 0 && h.priority < 0 && h.autoPowerOff < 0;
+  }
+
+  // ----------------------------------------------------------- settings page
+
+  B.getAutostart().then((on) => setChecked($("autostart"), on)).catch(() => {});
+  $("autostart").onchange = (e) => {
+    B.setAutostart(e.target.checked)
+      .then((on) => setChecked(e.target, on))
+      .catch((err) => { setChecked(e.target, !e.target.checked); toast("Could not change start with Windows: " + err, "error"); });
+  };
+
+  // ------------------------------------------------------------------ events
+
+  B.on("state", renderState);
+  B.on("headphones", renderHeadphones);
+  B.on("status", renderStatus);
+  B.on("error", (e) => toast(e.message || "Something went wrong.", "error"));
+  B.on("down", (e) => toast(e.message, "error"));
+  B.on("hotkeys", (e) => ($("hotkeyConflict").hidden = !e.conflict));
+  window.addEventListener("error", (e) => toast("Something went wrong in the window: " + e.message, "error"));
+  window.addEventListener("unhandledrejection", (e) => toast(String(e.reason), "error"));
+
+  $$(".slider").forEach(paintSlider);
+  showPage("spatial");
+  B.snapshot().then((snap) => {
+    if (snap && snap.state) renderState(snap.state);
+    if (snap && snap.headphones) renderHeadphones(snap.headphones);
+  }).catch(() => {});
+  B.send({ cmd: "hello" });
+  // Show the window once the first frame is ready.
+  requestAnimationFrame(() => requestAnimationFrame(() => B.ready()));
+})();

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Reflection;
+using System.Security.Cryptography;
 
 namespace Soundstage.Engine
 {
@@ -22,7 +23,6 @@ namespace Soundstage.Engine
         {
             lock (Gate)
             {
-                if (_cached != null && File.Exists(_cached)) return _cached;
                 try
                 {
                     Assembly asm = typeof(TrackerBundle).Assembly;
@@ -58,12 +58,21 @@ namespace Soundstage.Engine
             }
         }
 
+        /// <summary>True when the unpacked copy is byte-for-byte the bundled one. Comparing a
+        /// hash (not just the size) means a swapped or damaged file is always replaced before
+        /// it is run.</summary>
         static bool IsCurrent(Stream src, string path)
         {
             try
             {
-                FileInfo fi = new FileInfo(path);
-                return fi.Exists && fi.Length == src.Length;
+                if (!File.Exists(path)) return false;
+                src.Position = 0;
+                byte[] want = SHA256.HashData(src);
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    byte[] have = SHA256.HashData(fs);
+                    return CryptographicOperations.FixedTimeEquals(want, have);
+                }
             }
             catch
             {
