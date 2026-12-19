@@ -114,7 +114,7 @@
     const preview = !!(window.Bridge && window.Bridge.preview);
     const banner = h("div", { class: "banner warn", hidden: true });
     const liveBadge = h("span", { class: "stage-badge" }, "Not playing");
-    const previewBadge = preview ? h("span", { class: "pill-soft spk-preview", title: "Browser preview: made-up data, not the engine" }, "Preview") : null;
+    const previewBadge = null /* the shell shows the Preview badge */;
     const canvas = h("canvas", { class: "spk-canvas", tabindex: "0", role: "application", "aria-label": "3D speaker view. Drag a speaker to move it, Shift and drag to change its height, drag empty space to turn the view, scroll to zoom. With a speaker selected: arrow keys move it, Page Up and Page Down change its height." });
     const ctx = canvas.getContext("2d");
     const poseVals = [0, 1, 2].map(() => h("span", { class: "v", text: "–" }));

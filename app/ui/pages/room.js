@@ -191,7 +191,7 @@
       banner,
       h("section", { class: "card", "data-search": "room-presets" },
         h("div", { class: "card-head" },
-          h("div", null, h("h2", null, "Room acoustics", preview ? h("span", { class: "pill-soft rm-preview", title: "Browser preview: made-up data, not the engine" }, "Preview") : null), nowLine),
+          h("div", null, h("h2", null, "Room acoustics", null /* the shell shows the Preview badge */), nowLine),
           ab),
         cards, classicBox),
       h("div", { class: "grid rm-grid" },
