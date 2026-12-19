@@ -36,7 +36,8 @@
     "resources": {
       "../../src/Soundstage.Engine/Assets/sony-head-tracker.LICENSE.txt": "sony-head-tracker.LICENSE.txt",
       "../../LICENSE": "LICENSE.txt",
-      "../../NOTICE.md": "NOTICE.md"
+      "../../NOTICE.md": "NOTICE.md",
+      "../../assets/ear-profiles/*": "ear-profiles/"
     },
     "shortDescription": "Head-tracked spatial audio for Sony headphones",
     "longDescription": "Head-tracked spatial audio for Sony headphones on Windows, with a full control panel for the headphones.",

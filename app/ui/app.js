@@ -116,6 +116,34 @@
   $("btnFixTracker").onclick = () => B.send({ cmd: "fixTracker" });
   $("updatePill").onclick = () => state && state.update && B.openRelease(state.update.url).catch((e) => toast(String(e), "error"));
 
+  // Ear profiles: a list from the engine, with buttons to step through it while listening.
+  let earIds = [];
+  function renderEarProfiles(s) {
+    const list = s.earProfiles && s.earProfiles.length ? s.earProfiles : [{ id: "mit-kemar", name: "KEMAR dummy head (MIT)" }];
+    earIds = list.map((p) => p.id);
+    const sel = $("earProfile");
+    const current = earIds.includes(s.settings.earProfile) ? s.settings.earProfile : earIds[0];
+    fillSelect(sel, list.map((p) => ({ value: p.id, label: p.name })), current);
+    const on = !!s.settings.measuredModel;
+    const i = earIds.indexOf(current);
+    text("earProfileCount", `${i + 1} of ${earIds.length}`);
+    sel.disabled = !on || earIds.length < 2;
+    $("earPrev").disabled = sel.disabled;
+    $("earNext").disabled = sel.disabled;
+    $("earProfileRow").classList.toggle("disabled", !on);
+  }
+  // Quick steps restart the engine once, after the last click.
+  const sendEarSoon = debounce((id) => sendSetting("earProfile", id), 300);
+  const chooseEar = (id) => { $("earProfile").value = id; text("earProfileCount", `${earIds.indexOf(id) + 1} of ${earIds.length}`); sendEarSoon(id); };
+  $("earProfile").onchange = (e) => chooseEar(e.target.value);
+  const stepEar = (d) => {
+    if (!earIds.length) return;
+    const i = Math.max(0, earIds.indexOf($("earProfile").value));
+    chooseEar(earIds[(i + d + earIds.length) % earIds.length]);
+  };
+  $("earPrev").onclick = () => stepEar(-1);
+  $("earNext").onclick = () => stepEar(1);
+
   // Settings stored by the engine: switches send at once, sliders after a short pause.
   const sendSetting = (key, value) => B.send({ cmd: "setSetting", key, value });
   const sendSettingSoon = debounce(sendSetting, 120);
@@ -222,6 +250,7 @@
 
     moveLatency(st.latency || 0);
     renderEngine(s);
+    renderEarProfiles(s);
 
     $("updatePill").hidden = !s.update;
     if (s.update) text("updateText", "Update available · v" + s.update.version);

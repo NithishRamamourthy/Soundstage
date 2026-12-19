@@ -49,6 +49,15 @@ namespace Soundstage.Engine
             }
         }
 
+        /// <summary>One ear profile's set (see EarProfiles).</summary>
+        public static HrtfSet LoadProfile(string id, int sampleRate)
+        {
+            if (string.IsNullOrEmpty(id) || id == EarProfiles.BuiltIn) return LoadEmbedded(sampleRate);
+            EarProfile p = EarProfiles.Find(id) ?? throw new InvalidOperationException("ear profile \"" + id + "\" is not installed");
+            using (Stream s = File.OpenRead(EarProfiles.PathOf(p)))
+                return Load(s, sampleRate);
+        }
+
         static HrtfSet Load(Stream stream, int sampleRate)
         {
             BinaryReader br = new BinaryReader(stream);

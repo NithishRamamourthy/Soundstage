@@ -16,6 +16,21 @@ when the data is used in any research or commercial application."
 The samples are unchanged; only the container differs (one binary file instead
 of 368 WAV files). `soundstage-cli --pack-hrtf diffuse.zip <out>` regenerates it.
 
+## SADIE II ear profiles
+
+The packs in `assets/ear-profiles/` (installed as the `ear-profiles` folder) are built
+from the SADIE II Database by the University of York's Audio Lab:
+
+> C. Armstrong, L. Thresh, D. Murphy and G. Kearney, "A Perceptual Evaluation of
+> Individual and Non-Individual HRTFs: A Case Study of the SADIE II Database",
+> Applied Sciences 8(11), 2029, 2018. https://zenodo.org/records/12092466
+
+The database is licensed under the Apache License 2.0; its license text ships as
+`ear-profiles/SADIE-LICENSE.txt`. Changes made: each subject's 48 kHz HRIRs were
+reduced to one half of the head at 10 to 30 degree spacing, diffuse-field equalized,
+cut to 192 samples and repacked, by `tools/ear-profiles/build.py` (run by the
+`ear-profiles` workflow, which checks every download against Zenodo's MD5).
+
 ## sony-head-tracker
 
 [sony-head-tracker](https://github.com/NicholasSlattery/sony-head-tracker) is

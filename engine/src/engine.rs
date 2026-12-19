@@ -23,6 +23,8 @@ pub struct EngineOptions {
     pub demo_mask: u32,
     /// Use the mathematical head model instead of measured ear responses.
     pub simple_model: bool,
+    /// Which measured ear responses to use (see `dsp::hrtf_set::profiles`).
+    pub ear_profile: String,
     pub latency: LatencyMode,
 }
 
@@ -36,6 +38,7 @@ impl Default for EngineOptions {
             demo_azimuth: 0.0,
             demo_mask: 0,
             simple_model: false,
+            ear_profile: crate::dsp::hrtf_set::BUILT_IN.to_string(),
             latency: LatencyMode::Lowest,
         }
     }
@@ -281,13 +284,19 @@ fn join_with_timeout(t: JoinHandle<()>, timeout: Duration) -> bool {
     true
 }
 
-fn make_renderer(sample_rate: u32, layout: &SpeakerLayout, pose: Arc<HeadPose>, render: Arc<RenderSettings>, simple: bool, say: &dyn Fn(String)) -> Box<dyn Renderer> {
+fn make_renderer(sample_rate: u32, layout: &SpeakerLayout, pose: Arc<HeadPose>, render: Arc<RenderSettings>, simple: bool, profile: &str, say: &dyn Fn(String)) -> Box<dyn Renderer> {
     let head: Arc<dyn HeadProvider> = pose;
     if !simple {
-        match HrtfBinaural::new(sample_rate, layout.clone(), head.clone(), render) {
+        match HrtfBinaural::with_profile(profile, sample_rate, layout.clone(), head.clone(), render.clone()) {
             Ok(r) => {
-                say("Sound  : measured ear responses (MIT KEMAR)".into());
+                say(format!("Sound  : measured ear responses ({})", crate::dsp::hrtf_set::profile_name(profile)));
                 return Box::new(r);
+            }
+            Err(e) if profile != crate::dsp::hrtf_set::BUILT_IN => {
+                say(format!("Sound  : ear profile unavailable ({}); using the built-in one", e));
+                if let Ok(r) = HrtfBinaural::new(sample_rate, layout.clone(), head.clone(), render) {
+                    return Box::new(r);
+                }
             }
             Err(e) => say(format!("Sound  : measured ear responses unavailable ({}); using the head model", e)),
         }
@@ -432,7 +441,7 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
             tracker = Some(Tracker::start(pose.clone(), Box::new(move |m| ev(EngineEvent::Log(m)))));
         }
 
-        let dsp = make_renderer(src_fmt.sample_rate, &layout, pose.clone(), render.clone(), opt.simple_model, &say);
+        let dsp = make_renderer(src_fmt.sample_rate, &layout, pose.clone(), render.clone(), opt.simple_model, &opt.ear_profile, &say);
         let plan = LatencyPlan::for_mode(opt.latency);
         let sr = src_fmt.sample_rate;
         let ring = Arc::new(StereoRing::new(sr as usize, (sr as f64 * plan.ring_ms / 1000.0) as usize));
@@ -624,7 +633,7 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
     }
     let layout = if opt.demo_mask != 0 { SpeakerLayout::from_mask(opt.demo_mask.count_ones() as usize, opt.demo_mask) } else { SpeakerLayout::single(opt.demo_azimuth) };
     let say = |m: String| events(EngineEvent::Log(m));
-    let dsp = make_renderer(48000, &layout, pose, render, opt.simple_model, &say);
+    let dsp = make_renderer(48000, &layout, pose, render, opt.simple_model, &opt.ear_profile, &say);
     let plan = LatencyPlan::for_mode(opt.latency);
     let ring = Arc::new(StereoRing::new(48000, (48.0 * plan.ring_ms) as usize));
     let session = Arc::new(Session {

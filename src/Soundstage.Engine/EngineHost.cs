@@ -57,6 +57,8 @@ namespace Soundstage.Engine
         public uint DemoMask;
         /// <summary>Use the mathematical head model instead of measured ear responses.</summary>
         public bool SimpleModel;
+        /// <summary>Which measured ear responses to use (see EarProfiles).</summary>
+        public string EarProfile = EarProfiles.BuiltIn;
         /// <summary>Play test noise into the source device to exercise the full chain.</summary>
         public bool FeedTest;
         /// <summary>How much audio to keep queued: Lowest delay, Balanced or Safest.</summary>
@@ -433,10 +435,25 @@ namespace Soundstage.Engine
                     }
                 }
 
-                IRenderer dsp = opt.SimpleModel || !HrtfSet.IsAvailable
-                    ? (IRenderer)new Binaural(srcFmt.SampleRate, layout, Pose)
-                    : new HrtfBinaural(srcFmt.SampleRate, layout, Pose, Render);
-                Say("Sound  : " + (dsp is HrtfBinaural ? "measured ear responses (MIT KEMAR)" : "simple head model"));
+                IRenderer dsp = null;
+                if (!opt.SimpleModel && HrtfSet.IsAvailable)
+                {
+                    try
+                    {
+                        dsp = new HrtfBinaural(opt.EarProfile, srcFmt.SampleRate, layout, Pose, Render);
+                        Say("Sound  : measured ear responses (" + EarProfiles.NameOf(opt.EarProfile) + ")");
+                    }
+                    catch (Exception e) when (opt.EarProfile != EarProfiles.BuiltIn)
+                    {
+                        Say("Sound  : ear profile unavailable (" + e.Message + "); using the built-in one");
+                        dsp = new HrtfBinaural(srcFmt.SampleRate, layout, Pose, Render);
+                    }
+                }
+                if (dsp == null)
+                {
+                    dsp = new Binaural(srcFmt.SampleRate, layout, Pose);
+                    Say("Sound  : simple head model");
+                }
                 LatencyPlan plan = LatencyPlan.For(opt.Latency);
                 StereoRing ring = new StereoRing(srcFmt.SampleRate, (int)(srcFmt.SampleRate * plan.RingMs / 1000.0));
                 ring.MaxTargetFrames = (int)(srcFmt.SampleRate * plan.RingMaxMs / 1000.0);
@@ -896,6 +913,7 @@ namespace Soundstage.Engine
         static int _failures;
 
         static bool _measured;
+        static string _profile = EarProfiles.BuiltIn;
 
         /// <summary>Converts the MIT KEMAR diffuse.zip archive into the packed HRIR resource.</summary>
         public static int PackHrtf(string zipPath, string outPath)
@@ -918,6 +936,7 @@ namespace Soundstage.Engine
                 FrontBack();
                 Timbre();
                 Speed();
+                ProfileChecks();
             }
             else Console.WriteLine("(measured ear responses not built in; skipped)");
             Console.WriteLine(_failures == 0 ? "PASS" : "FAIL (" + _failures + ")");
@@ -957,6 +976,58 @@ namespace Soundstage.Engine
                 1000.0 * start / sr, steady ? 0 : ring.Underruns, 1000.0 * ring.TargetFrames / sr, ok ? "ok" : "FAILED"));
         }
 
+        /// <summary>Every installed ear profile must load, put a source on the right in the
+        /// right ear, and sound different from the front and the back. Run from the repository root, this checks
+        /// assets/ear-profiles.</summary>
+        static void ProfileChecks()
+        {
+            string repo = Path.Combine("assets", "ear-profiles");
+            if (File.Exists(Path.Combine(repo, "index.json"))) EarProfiles.Folder = Path.GetFullPath(repo);
+            IReadOnlyList<EarProfile> list = EarProfiles.List();
+            Console.WriteLine("== ear profiles: " + list.Count + " ==");
+            if (list.Count < 2) { Console.WriteLine("(no extra ear profiles found; skipped)"); return; }
+            for (int k = 1; k < list.Count; k++)
+            {
+                _profile = list[k].Id;
+                try
+                {
+                    double l, r;
+                    EarLevels(60, out l, out r);
+                    double[] front = BandLevels(-30), back = BandLevels(-150);
+                    double largest = 0;
+                    for (int i = 1; i < front.Length; i++) largest = Math.Max(largest, Math.Abs((back[i] - back[0]) - (front[i] - front[0])));
+                    // Real listeners' front/back cues are often weaker than KEMAR's in these
+                    // broad bands, so this only checks that front and back are not identical.
+                    bool ok = r - l > 3 && largest > 0.5;
+                    if (!ok) _failures++;
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "{0,-28} right source {1:+0.0;-0.0} dB in the right ear, front/back up to {2:0.0} dB   {3}", list[k].Name, r - l, largest, ok ? "ok" : "FAILED"));
+                }
+                catch (Exception e)
+                {
+                    _failures++;
+                    Console.WriteLine(list[k].Name + ": " + e.Message + "   FAILED");
+                }
+            }
+            _profile = EarProfiles.BuiltIn;
+        }
+
+        // Broadband left and right ear levels (dB) for noise from one direction.
+        static void EarLevels(double az, out double left, out double right)
+        {
+            const int sr = 48000, n = 19200;
+            HrtfBinaural dsp = new HrtfBinaural(_profile, sr, SpeakerLayout.Single(az), new FixedHead(), new RenderSettings { Room = 0, MatchDirect = false });
+            Random rng = new Random(11);
+            float[] input = new float[n];
+            for (int i = 0; i < n; i++) input[i] = (float)(rng.NextDouble() * 2 - 1) * 0.3f;
+            float[] output = new float[n * 2];
+            dsp.Process(input, n, output);
+            double l = 1e-12, r = 1e-12;
+            for (int i = 2048; i < n; i++) { l += output[i * 2] * output[i * 2]; r += output[i * 2 + 1] * output[i * 2 + 1]; }
+            left = 10 * Math.Log10(l);
+            right = 10 * Math.Log10(r);
+        }
+
         /// <summary>Front and back must differ in tone; the simple model cannot do this.</summary>
         static void FrontBack()
         {
@@ -980,7 +1051,7 @@ namespace Soundstage.Engine
         static double[] BandLevels(double az)
         {
             const int sr = 48000, n = 19200, win = 1024;
-            HrtfBinaural dsp = new HrtfBinaural(sr, SpeakerLayout.Single(az), new FixedHead(), new RenderSettings { Room = 0 });
+            HrtfBinaural dsp = new HrtfBinaural(_profile, sr, SpeakerLayout.Single(az), new FixedHead(), new RenderSettings { Room = 0 });
             Random rng = new Random(7);
             float[] input = new float[n];
             for (int i = 0; i < n; i++) input[i] = (float)(rng.NextDouble() * 2 - 1) * 0.3f;

@@ -83,7 +83,12 @@ fn cos_between(az1: f64, el1: f64, az2: f64, el2: f64) -> f64 {
 
 impl HrtfBinaural {
     pub fn new(sample_rate: u32, layout: SpeakerLayout, head: Arc<dyn HeadProvider>, settings: Arc<RenderSettings>) -> Result<Self, String> {
-        let set = HrtfSet::for_rate(sample_rate)?;
+        Self::with_profile(super::hrtf_set::BUILT_IN, sample_rate, layout, head, settings)
+    }
+
+    /// The renderer with one ear profile's measured responses.
+    pub fn with_profile(profile: &str, sample_rate: u32, layout: SpeakerLayout, head: Arc<dyn HeadProvider>, settings: Arc<RenderSettings>) -> Result<Self, String> {
+        let set = HrtfSet::for_profile(profile, sample_rate)?;
         let sr = sample_rate as f64;
         let taps = set.taps;
         let block = ((sr / 1500.0).round() as usize).max(16);

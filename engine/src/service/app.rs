@@ -225,11 +225,32 @@ impl AppService {
                 let key = a.str("key").unwrap_or_default();
                 let flag = a.bool_or("value", true);
                 let number = a.num("value");
-                poster.post(move |s| s.set_setting(&key, flag, number));
+                if key == "earProfile" {
+                    let id = a.str("value").unwrap_or_default();
+                    poster.post(move |s| s.set_ear_profile(&id));
+                } else {
+                    poster.post(move |s| s.set_setting(&key, flag, number));
+                }
             }
             "shutdown" => poster.post(|s| s.shutdown()),
             other => log(&format!("unknown command: {}", other)),
         }
+    }
+
+    /// Switches to another ear profile; a running engine restarts with it.
+    fn set_ear_profile(&mut self, id: &str) {
+        let list = crate::dsp::hrtf_set::profiles();
+        if !list.iter().any(|p| p.id == id) {
+            log(&format!("unknown ear profile: {}", id));
+            self.emit_state();
+            return;
+        }
+        if self.settings.ear_profile != id {
+            self.settings.ear_profile = id.to_string();
+            self.settings.save();
+            self.restart_if_running();
+        }
+        self.emit_state();
     }
 
     fn set_setting(&mut self, key: &str, flag: bool, number: Option<f64>) {
@@ -459,6 +480,7 @@ impl AppService {
             source_id: self.source.as_ref().map(|d| d.id.clone()),
             demo: self.testing,
             simple_model: !self.settings.measured_model,
+            ear_profile: self.settings.ear_profile.clone(),
             latency: LatencyMode::from_index(self.settings.latency as i64),
             demo_mask,
             ..Default::default()
@@ -679,11 +701,13 @@ impl AppService {
                 "sourceHint": self.source_hint(src),
                 "layout": layout.map(|l| json!({ "names": l.names, "azimuth": l.azimuth, "isLfe": l.is_lfe })),
                 "update": self.update.as_ref().map(|(v, u)| json!({ "version": v, "url": u })),
+                "earProfiles": crate::dsp::hrtf_set::profiles().iter().map(|p| json!({ "id": p.id, "name": p.name, "source": p.source })).collect::<Vec<_>>(),
                 "settings": {
                     "tracking": self.settings.tracking,
                     "autoCenter": self.settings.auto_center,
                     "predictionMs": self.settings.prediction_ms,
                     "measuredModel": self.settings.measured_model,
+                    "earProfile": self.settings.ear_profile,
                     "roomPercent": self.settings.room_percent,
                     "matchDirect": self.settings.match_direct,
                     "autoSwitchOutput": self.settings.auto_switch_output,
