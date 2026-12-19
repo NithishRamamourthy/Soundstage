@@ -12,6 +12,8 @@ use std::time::Instant;
 
 struct Tally {
     failures: u32,
+    /// The ear profile the measured renderer uses.
+    profile: String,
     measured: bool,
 }
 
@@ -29,7 +31,7 @@ impl Tally {
 }
 
 pub fn run() -> i32 {
-    let mut t = Tally { failures: 0, measured: false };
+    let mut t = Tally { failures: 0, measured: false, profile: crate::dsp::hrtf_set::BUILT_IN.to_string() };
     ring(&mut t);
     tracker_maths(&mut t);
     framing(&mut t);
@@ -41,6 +43,7 @@ pub fn run() -> i32 {
     front_back(&mut t);
     timbre(&mut t);
     speed(&mut t);
+    ear_profiles(&mut t);
     if t.failures == 0 {
         println!("PASS");
         0
@@ -55,7 +58,7 @@ fn renderer(t: &Tally, sr: u32, layout: SpeakerLayout, yaw: f64, room: f32, matc
     if t.measured {
         let settings = Arc::new(RenderSettings::with_room(room));
         settings.set_match_direct(match_direct);
-        Box::new(HrtfBinaural::new(sr, layout, head, settings).expect("measured ear responses must load"))
+        Box::new(HrtfBinaural::with_profile(&t.profile, sr, layout, head, settings).expect("measured ear responses must load"))
     } else {
         Box::new(SimpleBinaural::new(sr, layout, head))
     }
@@ -164,6 +167,55 @@ fn framing(t: &mut Tally) {
     let back = decode(inner);
     let ok = escaped_ok && back.as_ref().map(|m| m.kind == 0x0C && m.sequence == 1 && m.payload == payload).unwrap_or(false);
     println!("headphone control framing: {} bytes, round trip   {}", frame.len(), t.check(ok));
+}
+
+/// Every installed ear profile must load, put a source on the right in the right ear, and
+/// tell front from back. Run from the repository root, this checks assets/ear-profiles.
+fn ear_profiles(t: &mut Tally) {
+    let repo = std::path::PathBuf::from("assets").join("ear-profiles");
+    if repo.join("index.json").is_file() {
+        crate::dsp::hrtf_set::set_profile_dir(Some(repo));
+    }
+    let list = crate::dsp::hrtf_set::profiles();
+    println!("== ear profiles: {} ==", list.len());
+    if list.len() < 2 {
+        println!("(no extra ear profiles found; skipped)");
+        return;
+    }
+    for p in list.iter().skip(1) {
+        t.profile = p.id.clone();
+        if let Err(e) = crate::dsp::hrtf_set::HrtfSet::for_profile(&p.id, 48000) {
+            println!("{}: {}   {}", p.name, e, t.check(false));
+            continue;
+        }
+        let (l, r) = ear_levels(t, 60.0);
+        let sides = r - l > 3.0;
+        let front = band_levels(t, -30.0);
+        let back = band_levels(t, -150.0);
+        let mut largest = 0f64;
+        for i in 1..front.len() {
+            largest = largest.max(((back[i] - back[0]) - (front[i] - front[0])).abs());
+        }
+        let ok = sides && largest > 2.0;
+        println!("{:<28} right source {:+.1} dB in the right ear, front/back up to {:.1} dB   {}", p.name, r - l, largest, t.check(ok));
+    }
+    t.profile = crate::dsp::hrtf_set::BUILT_IN.to_string();
+}
+
+// Broadband left and right ear levels (dB) for noise from one direction.
+fn ear_levels(t: &Tally, az: f64) -> (f64, f64) {
+    const N: usize = 19200;
+    let mut dsp = renderer(t, 48000, SpeakerLayout::single(az), 0.0, 0.0, false);
+    let mut rng = Rng::new(11);
+    let input: Vec<f32> = (0..N).map(|_| (rng.signed() * 0.3) as f32).collect();
+    let mut output = vec![0f32; N * 2];
+    dsp.process(&input, N, &mut output);
+    let (mut l, mut r) = (1e-12f64, 1e-12f64);
+    for i in 2048..N {
+        l += (output[i * 2] as f64).powi(2);
+        r += (output[i * 2 + 1] as f64).powi(2);
+    }
+    (10.0 * l.log10(), 10.0 * r.log10())
 }
 
 /// Front and back must differ in tone; the simple model cannot do this.

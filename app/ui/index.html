@@ -173,8 +173,21 @@
           <div class="card" style="--i:3">
             <div class="card-head"><h2>Sound</h2></div>
             <div class="row">
-              <div class="row-text"><div class="row-title">Measured ear responses</div><div class="row-sub">MIT KEMAR dummy head. Off uses a simple head model.</div></div>
+              <div class="row-text"><div class="row-title">Measured ear responses</div><div class="row-sub">Real ear measurements. Off uses a simple head model.</div></div>
               <label class="switch"><input type="checkbox" data-setting="measuredModel"><span></span></label>
+            </div>
+            <div class="row column" id="earProfileRow">
+              <div class="row-line"><div class="row-title">Ear profile</div><div class="value-pill" id="earProfileCount">1 of 1</div></div>
+              <div class="ear-picker">
+                <button class="icon-btn" id="earPrev" title="Previous ear profile" aria-label="Previous ear profile">
+                  <svg viewBox="0 0 24 24"><path d="M14.5 6.5 9 12l5.5 5.5"/></svg>
+                </button>
+                <div class="select-wrap"><select id="earProfile" aria-label="Ear profile"></select></div>
+                <button class="icon-btn" id="earNext" title="Next ear profile" aria-label="Next ear profile">
+                  <svg viewBox="0 0 24 24"><path d="M9.5 6.5 15 12l-5.5 5.5"/></svg>
+                </button>
+              </div>
+              <p class="hint">Everyone's ears are shaped differently. Play the test sound, step through the profiles, and keep the one where sounds behind you seem to come from behind.</p>
             </div>
             <div class="row">
               <div class="row-text"><div class="row-title">Match direct sound</div><div class="row-sub">Keeps tone and level close to plain playback.</div></div>

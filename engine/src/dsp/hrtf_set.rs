@@ -7,6 +7,7 @@
 //! which avoids the comb filtering of blending responses that arrive at different times.
 
 use std::f64::consts::PI;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 static PACK: &[u8] = include_bytes!("../../../src/Soundstage.Engine/Assets/mit_kemar_diffuse.hrir");
@@ -54,17 +55,95 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// The ear profile built into the engine.
+pub const BUILT_IN: &str = "mit-kemar";
+
+/// One ear profile the user can pick.
+#[derive(Clone, Debug)]
+pub struct ProfileInfo {
+    pub id: String,
+    pub name: String,
+    pub source: String,
+    file: Option<String>,
+}
+
+static PROFILE_DIR: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+
+/// Where the extra ear profiles live: the `ear-profiles` folder next to the engine. The
+/// self-test points this at the repository's copy instead.
+pub fn set_profile_dir(dir: Option<PathBuf>) {
+    *PROFILE_DIR.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()) = dir;
+}
+
+fn profile_dir() -> Option<PathBuf> {
+    let set = PROFILE_DIR.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()).clone();
+    set.or_else(|| std::env::current_exe().ok()?.parent().map(|p| p.join("ear-profiles")))
+}
+
+/// The built-in profile, then every profile listed in the folder's `index.json`.
+pub fn profiles() -> Vec<ProfileInfo> {
+    let mut list = vec![ProfileInfo {
+        id: BUILT_IN.into(),
+        name: "KEMAR dummy head (MIT)".into(),
+        source: "MIT Media Lab, Gardner & Martin, 1994".into(),
+        file: None,
+    }];
+    let Some(dir) = profile_dir() else { return list };
+    let Ok(text) = std::fs::read_to_string(dir.join("index.json")) else { return list };
+    let Ok(index) = serde_json::from_str::<serde_json::Value>(&text) else { return list };
+    for p in index.get("profiles").and_then(|v| v.as_array()).into_iter().flatten() {
+        let (Some(id), Some(name), Some(file)) = (
+            p.get("id").and_then(|v| v.as_str()),
+            p.get("name").and_then(|v| v.as_str()),
+            p.get("file").and_then(|v| v.as_str()),
+        ) else {
+            continue;
+        };
+        // Only a plain file name inside the folder, never a path out of it.
+        let plain = !file.is_empty() && file.ends_with(".hrir") && !file.contains(['/', '\\', ':']) && !file.starts_with('.');
+        if !plain || id == BUILT_IN || list.iter().any(|q| q.id == id) {
+            continue;
+        }
+        list.push(ProfileInfo {
+            id: id.into(),
+            name: name.into(),
+            source: p.get("source").and_then(|v| v.as_str()).unwrap_or("").into(),
+            file: Some(file.into()),
+        });
+    }
+    list
+}
+
+/// The display name of a profile, or of the built-in one if `id` is unknown.
+pub fn profile_name(id: &str) -> String {
+    let list = profiles();
+    list.iter().find(|p| p.id == id).unwrap_or(&list[0]).name.clone()
+}
+
 impl HrtfSet {
-    /// The set at one sample rate, loaded once and shared.
+    /// The built-in set at one sample rate, loaded once and shared.
     pub fn for_rate(sample_rate: u32) -> Result<Arc<HrtfSet>, String> {
-        static CACHE: OnceLock<Mutex<Vec<Arc<HrtfSet>>>> = OnceLock::new();
+        Self::for_profile(BUILT_IN, sample_rate)
+    }
+
+    /// A profile's set at one sample rate, loaded once and shared.
+    pub fn for_profile(id: &str, sample_rate: u32) -> Result<Arc<HrtfSet>, String> {
+        static CACHE: OnceLock<Mutex<Vec<(String, Arc<HrtfSet>)>>> = OnceLock::new();
         let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
         let mut list = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(set) = list.iter().find(|s| s.sample_rate == sample_rate) {
+        if let Some((_, set)) = list.iter().find(|(k, s)| k == id && s.sample_rate == sample_rate) {
             return Ok(set.clone());
         }
-        let set = Arc::new(Self::load(PACK, sample_rate)?);
-        list.push(set.clone());
+        let set = if id == BUILT_IN {
+            Self::load(PACK, sample_rate)?
+        } else {
+            let info = profiles().into_iter().find(|p| p.id == id).ok_or_else(|| format!("ear profile \"{}\" is not installed", id))?;
+            let path = profile_dir().ok_or("no ear profile folder")?.join(info.file.unwrap_or_default());
+            let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
+            Self::load(&bytes, sample_rate)?
+        };
+        let set = Arc::new(set);
+        list.push((id.to_string(), set.clone()));
         Ok(set)
     }
 

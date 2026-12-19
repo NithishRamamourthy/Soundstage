@@ -61,7 +61,6 @@ SUBJECTS = [
 
 RATE = 48000
 TAPS = 192          # 4 ms at 48 kHz: the onset plus everything the engines keep
-ELEVATIONS = [-40, -30, -20, -10, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90]
 
 
 def az_step(el):
@@ -161,20 +160,30 @@ def build(subject, md5, label, out_dir, cache):
     az = np.mod(360.0 - pos[:, 0], 360.0)
     el = pos[:, 1]
 
+    # Rings: every measured elevation from -45 to 90 degrees that covers the right side.
+    rounded = np.round(el * 2) / 2
+    levels = sorted(set(float(e) for e in rounded if -45.0 <= e <= 90.0))
+    print("  elevations:", ", ".join(f"{e:g} ({int(np.sum(rounded == e))})" for e in levels))
     chosen = []                       # (elevation, azimuth, index)
-    for e in ELEVATIONS:
-        on_ring = np.where(np.abs(el - e) <= 1.0)[0]
+    for e in levels:
+        on_ring = np.where(rounded == e)[0]
         right = [i for i in on_ring if az[i] <= 180.0 + 1e-6]
         if not right:
             continue
         step = az_step(e)
-        targets = [0] if step == 360 else list(range(0, 181, step))
-        seen = set()
+        if step == 360 or len(right) == 1:
+            targets = [0]
+        else:
+            targets = list(range(0, 181, step))
+        picked = []
         for t in targets:
             best = min(right, key=lambda i: abs(az[i] - t))
-            if abs(az[best] - t) <= step / 2 and best not in seen:
-                seen.add(best)
-                chosen.append((e, int(round(az[best])), best))
+            if (step == 360 or abs(az[best] - t) <= step / 2) and best not in picked:
+                picked.append(best)
+        if step != 360 and len(right) > 1 and len(picked) < 3:
+            continue                  # too sparse to interpolate around the head
+        for i in picked:
+            chosen.append((int(round(e)), int(round(az[i])) % 361, i))
     if not chosen:
         raise SystemExit(f"{subject}: no usable directions")
 
@@ -197,7 +206,9 @@ def build(subject, md5, label, out_dir, cache):
         start = max(0, onset - 16)
         pair = [np.pad(p[start:start + TAPS], (0, max(0, TAPS - len(p[start:start + TAPS])))) for p in pair]
         peak = max(peak, max(np.abs(p).max() for p in pair))
-        rings.setdefault(e, {})[a] = pair
+        ring = rings.setdefault(e, {})
+        if a not in ring:
+            ring[a] = pair
 
     scale = 0.95 * 32767 / peak
     out = io.BytesIO()

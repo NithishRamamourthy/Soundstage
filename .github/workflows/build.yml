@@ -101,6 +101,7 @@ jobs:
           Copy-Item app\src-tauri\target\release\soundstage-engine-classic.exe dist\portable\
           Copy-Item LICENSE, NOTICE.md dist\portable\
           Copy-Item src\Soundstage.Engine\Assets\sony-head-tracker.LICENSE.txt dist\portable\
+          Copy-Item -Recurse assets\ear-profiles dist\portable\ear-profiles
           Compress-Archive -Path dist\portable\* -DestinationPath dist\out\Soundstage-portable.zip
           Get-ChildItem dist\out | Format-Table Name, Length
 

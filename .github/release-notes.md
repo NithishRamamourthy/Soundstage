@@ -4,4 +4,6 @@ Windows 11 x64. Both audio engines are inside: the new Rust engine (the default,
 
 **Portable:** unzip `Soundstage-portable.zip` anywhere and run `Soundstage.exe`, keeping `soundstage-engine.exe` and `soundstage-engine-classic.exe` next to it.
 
+New in 0.5.0: **Ear profile** in the Sound card. Choose from 21 measured ear sets (18 listeners and three dummy heads, from MIT and the SADIE II database) and keep the one where sounds behind you seem to come from behind.
+
 See the README for what's in this version.
