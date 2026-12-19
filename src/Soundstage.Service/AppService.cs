@@ -116,12 +116,30 @@ sealed class AppService
                 string key = a.Str("key") ?? "";
                 bool flag = a.Bool("value", true);
                 double number = a.Num("value", double.NaN);
-                Post(() => SetSetting(key, flag, number));
+                if (key == "earProfile")
+                {
+                    string id = a.Str("value") ?? "";
+                    Post(() => SetEarProfile(id));
+                }
+                else Post(() => SetSetting(key, flag, number));
                 break;
             }
             case "shutdown": Post(Shutdown); break;
             default: Protocol.Log("unknown command: " + cmd); break;
         }
+    }
+
+    /// <summary>Switches to another ear profile; a running engine restarts with it.</summary>
+    void SetEarProfile(string id)
+    {
+        if (EarProfiles.Find(id) == null) { Protocol.Log("unknown ear profile: " + id); EmitState(); return; }
+        if (_settings.EarProfile != id)
+        {
+            _settings.EarProfile = id;
+            _settings.Save();
+            RestartIfRunning();
+        }
+        EmitState();
     }
 
     void SetSetting(string key, bool flag, double number)
@@ -319,6 +337,7 @@ sealed class AppService
             SourceName = null,
             Demo = _testing,
             SimpleModel = !_settings.MeasuredModel,
+            EarProfile = _settings.EarProfile ?? EarProfiles.BuiltIn,
             Latency = (LatencyMode)Math.Clamp(_settings.Latency, 0, 2),
             // With a surround source the test sound visits every speaker; otherwise it
             // stays straight ahead, which is the clearest check of head tracking.
@@ -523,12 +542,14 @@ sealed class AppService
                 isLfe = layout.IsLfe,
             },
             update = _update == null ? null : new { version = _update.Value.Version, url = _update.Value.Url },
+            earProfiles = EarProfiles.List().Select(p => new { id = p.Id, name = p.Name, source = p.Source }),
             settings = new
             {
                 tracking = _settings.Tracking,
                 autoCenter = _settings.AutoCenter,
                 predictionMs = _settings.PredictionMs,
                 measuredModel = _settings.MeasuredModel,
+                earProfile = _settings.EarProfile ?? EarProfiles.BuiltIn,
                 roomPercent = _settings.RoomPercent,
                 matchDirect = _settings.MatchDirect,
                 autoSwitchOutput = _settings.AutoSwitchOutput,

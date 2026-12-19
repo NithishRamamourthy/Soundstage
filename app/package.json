@@ -1,7 +1,7 @@
 {
   "name": "soundstage",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Head-tracked spatial audio for Sony headphones on Windows",
   "license": "MIT",
   "scripts": {

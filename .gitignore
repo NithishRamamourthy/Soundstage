@@ -26,3 +26,4 @@ app/src-tauri/binaries/*
 
 # Rust engine build output.
 engine/target/
+.sadie-cache/

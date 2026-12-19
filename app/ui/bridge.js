@@ -53,8 +53,10 @@ window.Bridge = (() => {
     outputId: "hp", sourceId: "steam", sourceLayoutText: "Set to 7.1 surround.", canSetUpSurround: false,
     noVirtualDevice: false,
     sourceHint: "While spatial audio is on, Soundstage makes “Speakers (Steam Streaming Speakers)” the Windows output and switches back when you turn it off.",
+    earProfiles: [{ id: "mit-kemar", name: "KEMAR dummy head (MIT)" }, { id: "sadie-d1", name: "KEMAR dummy head (SADIE)" }, { id: "sadie-d2", name: "Neumann KU 100 dummy head" }]
+      .concat([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map((n) => ({ id: "sadie-h" + n, name: "Listener " + n }))),
     layout: layout71, update: { version: "0.2.1", url: "https://github.com/NithishRamamourthy/soundstage/releases/latest" },
-    settings: { tracking: true, autoCenter: true, predictionMs: 100, measuredModel: true, roomPercent: 15, matchDirect: true, autoSwitchOutput: true, closeToTray: true, hotkeys: true, checkForUpdates: true, latency: 0, engine: 0 },
+    settings: { tracking: true, autoCenter: true, predictionMs: 100, measuredModel: true, earProfile: "mit-kemar", roomPercent: 15, matchDirect: true, autoSwitchOutput: true, closeToTray: true, hotkeys: true, checkForUpdates: true, latency: 0, engine: 0 },
   };
   const hp = {
     connected: true, connecting: false, status: "Connected", model: "WH-1000XM6", firmware: "3.1.5", battery: 82, charging: false, codec: "LDAC",

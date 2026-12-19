@@ -12,6 +12,8 @@ public sealed class AppSettings
     public bool AutoCenter { get; set; } = true;
     public double PredictionMs { get; set; } = 100;
     public bool MeasuredModel { get; set; } = true;
+    /// <summary>Which measured ear responses to use; see EarProfiles.</summary>
+    public string EarProfile { get; set; } = Soundstage.Engine.EarProfiles.BuiltIn;
     public double RoomPercent { get; set; } = 15;
     /// <summary>Correct the spatial mix's tone and level to match plain playback.</summary>
     public bool MatchDirect { get; set; } = true;
