@@ -9,6 +9,32 @@ use crate::dsp::hrtf_set::{self, BUILT_IN};
 use crate::dsp::layouts::{self, ChannelMap, SpatialConfig, SpeakerConfig, CHANNEL_NAMES, PRESETS};
 use crate::service::protocol::{emit, log, Args};
 use serde_json::{json, Value};
+use std::cell::RefCell;
+
+thread_local! {
+    /// The event a `hrtf.validate`, `hrtf.import` or `hrtf.export` just emitted, kept on
+    /// the command thread so the request's reply can carry the same data (the app's
+    /// window may not receive `hrtf.*` events).
+    static LAST_HRTF: RefCell<Option<Value>> = const { RefCell::new(None) };
+}
+
+/// Emits an `hrtf.*` result event and keeps it for the reply.
+fn emit_kept(kind: &str, v: Value) {
+    LAST_HRTF.with(|l| *l.borrow_mut() = Some(v.clone()));
+    emit(kind, v);
+}
+
+/// The ear profile a `hrtf.export`, `hrtf.remove` or `hrtf.preview` names. These commands
+/// have always called it "id", which protocol 2 also uses for the request id, so a request
+/// with an id names the profile as "profileId" instead (like `deviceId` for selectOutput).
+fn profile_arg(a: &Args) -> Option<String> {
+    a.str("profileId").or_else(|| a.str("id"))
+}
+
+/// The event kept by `emit_kept` since the last call, if any.
+fn take_kept() -> Option<Value> {
+    LAST_HRTF.with(|l| l.borrow_mut().take())
+}
 
 fn speaker_json(s: &SpeakerConfig) -> Value {
     json!({
@@ -67,6 +93,7 @@ fn merge_config(current: &SpatialConfig, a: &Value) -> Result<SpatialConfig, Str
 impl AppService {
     /// Entry point from `handle`, on the command thread.
     pub(super) fn handle_spatial(&mut self, cmd: &str, a: &Args) {
+        take_kept(); // a result left by a command without an id is not this one's
         match cmd {
             "spatial.getLayout" => self.emit_layout(),
             "spatial.setLayout" => match merge_config(&self.settings.spatial, &a.0).and_then(|c| c.validated()) {
@@ -93,9 +120,9 @@ impl AppService {
             "hrtf.validate" => {
                 let path = a.str("path").unwrap_or_default();
                 match hrtf_library::validate_file(&path) {
-                    Ok(v) => emit("hrtf.validated", json!({ "path": path, "ok": true, "pack": hrtf_library::pack_json(&v) })),
+                    Ok(v) => emit_kept("hrtf.validated", json!({ "path": path, "ok": true, "pack": hrtf_library::pack_json(&v) })),
                     Err(e) => {
-                        emit("hrtf.validated", json!({ "path": path, "ok": false, "error": e.clone() }));
+                        emit_kept("hrtf.validated", json!({ "path": path, "ok": false, "error": e.clone() }));
                         super::protocol::mark_rejected(e);
                     }
                 }
@@ -113,7 +140,7 @@ impl AppService {
                 match hrtf_library::import(&path, &meta) {
                     Ok(p) => {
                         log(&format!("ear profile imported: {} ({})", p.name, p.id));
-                        emit("hrtf.imported", json!({ "ok": true, "profile": p.to_json() }));
+                        emit_kept("hrtf.imported", json!({ "ok": true, "profile": p.to_json() }));
                         if a.bool_or("select", false) {
                             self.set_ear_profile(&p.id);
                         }
@@ -121,23 +148,23 @@ impl AppService {
                         self.emit_state();
                     }
                     Err(e) => {
-                        emit("hrtf.imported", json!({ "ok": false, "path": path, "error": e.clone() }));
+                        emit_kept("hrtf.imported", json!({ "ok": false, "path": path, "error": e.clone() }));
                         super::protocol::mark_rejected(e);
                     }
                 }
             }
             "hrtf.export" => {
-                let (id, path) = (a.str("id").unwrap_or_default(), a.str("path").unwrap_or_default());
+                let (id, path) = (profile_arg(a).unwrap_or_default(), a.str("path").unwrap_or_default());
                 match hrtf_library::export(&id, &path, a.bool_or("overwrite", false)) {
-                    Ok((p, dest)) => emit("hrtf.exported", json!({ "ok": true, "id": p.id, "path": dest.to_string_lossy(), "profile": p.to_json() })),
+                    Ok((p, dest)) => emit_kept("hrtf.exported", json!({ "ok": true, "id": p.id, "path": dest.to_string_lossy(), "profile": p.to_json() })),
                     Err(e) => {
-                        emit("hrtf.exported", json!({ "ok": false, "id": id, "path": path, "error": e.clone() }));
+                        emit_kept("hrtf.exported", json!({ "ok": false, "id": id, "path": path, "error": e.clone() }));
                         super::protocol::mark_rejected(e);
                     }
                 }
             }
             "hrtf.remove" => {
-                let id = a.str("id").unwrap_or_default();
+                let id = profile_arg(a).unwrap_or_default();
                 match hrtf_library::remove(&id) {
                     Ok(()) => {
                         emit("hrtf.removed", json!({ "ok": true, "id": id }));
@@ -159,7 +186,7 @@ impl AppService {
                         self.toggle_test_sound();
                     }
                 } else {
-                    if let Some(id) = a.str("id") {
+                    if let Some(id) = profile_arg(a) {
                         self.set_ear_profile(&id);
                     }
                     if !self.testing {
@@ -241,6 +268,12 @@ impl AppService {
     }
 
     fn emit_layout(&self) {
+        emit("spatial.layout", self.layout_json());
+    }
+
+    /// The `spatial.layout` event's data: the saved layout, the choices and ranges, and how
+    /// the current capture device's channels map onto it.
+    pub(super) fn layout_json(&self) -> Value {
         let c = &self.settings.spatial;
         let resolved = c.resolve();
         let session = if self.engine.is_running() { self.engine.layout() } else { self.idle_layout() };
@@ -263,9 +296,7 @@ impl AppService {
                     .collect()
             })
             .unwrap_or_default();
-        emit(
-            "spatial.layout",
-            json!({
+        json!({
                 "preset": c.preset,
                 "speakers": c.speakers.iter().map(speaker_json).collect::<Vec<_>>(),
                 "airAbsorption": c.air_absorption,
@@ -277,22 +308,47 @@ impl AppService {
                 "distanceRange": [layouts::MIN_DISTANCE, layouts::MAX_DISTANCE],
                 "gainRange": [layouts::MIN_GAIN_DB, layouts::MAX_GAIN_DB],
                 "mapping": mapping,
-                "speakerTest": self.speaker_test.filter(|_| self.testing).map(|m| CHANNEL_NAMES[m.trailing_zeros() as usize]),
-            }),
-        );
+            "speakerTest": self.speaker_test.filter(|_| self.testing).map(|m| CHANNEL_NAMES[m.trailing_zeros() as usize]),
+        })
     }
 
     fn emit_profiles(&self) {
+        emit("hrtf.list", self.profiles_json());
+    }
+
+    /// The `hrtf.list` event's data.
+    fn profiles_json(&self) -> Value {
         let (applied, rejected) = self.engine.render.spatial.profile_counts();
-        emit(
-            "hrtf.list",
-            json!({
-                "profiles": hrtf_set::profiles().iter().map(|p| p.to_json()).collect::<Vec<_>>(),
-                "selected": self.settings.ear_profile,
-                "userFolder": hrtf_set::user_profile_dir().map(|d| d.to_string_lossy().to_string()),
-                "liveSwitches": { "applied": applied, "rejected": rejected },
-            }),
-        );
+        json!({
+            "profiles": hrtf_set::profiles().iter().map(|p| p.to_json()).collect::<Vec<_>>(),
+            "selected": self.settings.ear_profile,
+            "userFolder": hrtf_set::user_profile_dir().map(|d| d.to_string_lossy().to_string()),
+            "liveSwitches": { "applied": applied, "rejected": rejected },
+        })
+    }
+
+    /// The reply to a successful `hrtf.*` request (protocol 2). `hrtf.list`, `hrtf.import`
+    /// and `hrtf.remove` keep their earlier fields (`earProfile`, `earProfiles`) and add
+    /// the `hrtf.list` data; `hrtf.validate`, `hrtf.import` and `hrtf.export` also carry
+    /// the fields of the event they emitted (`pack`, `profile`, `path`...).
+    pub(super) fn hrtf_reply(&self, cmd: &str) -> Value {
+        let mut out = match cmd {
+            "hrtf.list" | "hrtf.import" | "hrtf.remove" => {
+                let mut v = self.profiles_json();
+                v["earProfile"] = json!(self.settings.ear_profile);
+                v["earProfiles"] = json!(hrtf_set::profiles().iter().map(|p| p.summary_json()).collect::<Vec<_>>());
+                v
+            }
+            _ => json!({}),
+        };
+        if matches!(cmd, "hrtf.validate" | "hrtf.import" | "hrtf.export") {
+            if let Some(Value::Object(kept)) = take_kept() {
+                for (k, v) in kept {
+                    out[k.as_str()] = v;
+                }
+            }
+        }
+        out
     }
 
     /// The `spatial` part of the state event.
@@ -311,6 +367,24 @@ impl AppService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_argument_prefers_profile_id() {
+        let args = Args;
+        // protocol 2: "id" is the request id, the profile is "profileId"
+        assert_eq!(profile_arg(&args(json!({ "cmd": "hrtf.remove", "id": "ui-4", "profileId": "user-x" }))).as_deref(), Some("user-x"));
+        // protocol 1: "id" is the profile
+        assert_eq!(profile_arg(&args(json!({ "cmd": "hrtf.remove", "id": "user-x" }))).as_deref(), Some("user-x"));
+        assert_eq!(profile_arg(&args(json!({ "cmd": "hrtf.preview", "stop": true }))), None);
+    }
+
+    #[test]
+    fn kept_results_are_taken_once() {
+        take_kept();
+        emit_kept("hrtf.validated", json!({ "ok": true, "pack": { "taps": 128 } }));
+        assert_eq!(take_kept().unwrap()["pack"]["taps"], 128);
+        assert!(take_kept().is_none());
+    }
 
     #[test]
     fn set_layout_arguments_merge_with_the_saved_layout() {

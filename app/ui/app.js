@@ -34,13 +34,7 @@
   function setChecked(el, on) { if (el && el.checked !== !!on) el.checked = !!on; }
   function text(id, value) { const el = $(id); if (el && el.textContent !== value) el.textContent = value; }
 
-  function toast(message, kind = "") {
-    const el = document.createElement("div");
-    el.className = "toast " + kind;
-    el.textContent = message;
-    $("toasts").appendChild(el);
-    setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 320); }, 4200);
-  }
+  const toast = (message, kind) => Shell.toast(message, kind);
 
   function fillSelect(select, items, selected, placeholder) {
     const key = JSON.stringify([items, placeholder]);
@@ -81,15 +75,8 @@
   $("btnClose").onclick = () => B.close();
 
   // ---------------------------------------------------------------- navigation
-
-  function showPage(name) {
-    $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
-    $$(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + name));
-    const active = document.querySelector(`.nav-item[data-page="${name}"]`);
-    $("navIndicator").style.transform = `translateY(${active.offsetTop - 10}px)`;
-    if (name === "spatial") B.send({ cmd: "refreshDevices" });
-  }
-  $$(".nav-item").forEach((b) => (b.onclick = () => showPage(b.dataset.page)));
+  // shell.js owns the sections; opening Spatial audio looks for devices again.
+  Shell.onShow("spatial", () => B.send({ cmd: "refreshDevices" }));
   // Coming back from Windows sound settings: devices or layouts may have changed. The
   // engine lists them on a worker thread and caches the slow part, so this never stalls.
   window.addEventListener("focus", () => B.send({ cmd: "refreshDevices" }));
@@ -196,6 +183,16 @@
   }
   $$("#engineSeg button").forEach((b) => (b.onclick = () => { moveEngine(+b.dataset.engine); sendSetting("engine", +b.dataset.engine); }));
 
+  // The hero line names the user's own shortcuts (Settings > Keyboard shortcuts).
+  function renderHeroSub(s) {
+    const toggleKeys = Shell.shortcutLabel("toggleSpatial"), recentreKeys = Shell.shortcutLabel("recenter");
+    text("heroSub", s.testing
+      ? "Turn your head: the sound should stay where it is."
+      : s.isOn ? "Your apps play around you." + (recentreKeys ? " " + recentreKeys + " recentres." : "")
+        : "Turn it on" + (toggleKeys ? ", or press " + toggleKeys + " anywhere." : "."));
+  }
+  document.addEventListener("soundstage:shortcuts", () => { if (state) renderHeroSub(state); });
+
   function renderState(s) {
     state = s;
     const on = s.isOn, running = s.isRunning;
@@ -205,9 +202,7 @@
     power.setAttribute("aria-pressed", String(on));
     power.classList.toggle("starting", on && !running);
     text("heroTitle", s.testing ? "Playing the test sound" : on ? (running ? "Spatial audio is on" : "Starting spatial audio…") : "Spatial audio is off");
-    text("heroSub", s.testing
-      ? "Turn your head: the sound should stay where it is."
-      : on ? "Your apps play around you. Ctrl+Alt+R recentres." : "Turn it on, or press Ctrl+Alt+S anywhere.");
+    renderHeroSub(s);
     $("btnRecenter").disabled = !running;
     $("btnTest").disabled = !s.outputId;
     $("btnTest").classList.toggle("on", s.testing);
@@ -314,6 +309,8 @@
     text("dropoutText", String(s.underruns));
   }
   (function meters(now) {
+    // Nothing to animate while the window is hidden or another section is showing.
+    if (document.hidden || !$("page-spatial").classList.contains("active")) { setTimeout(() => requestAnimationFrame(meters), 250); return; }
     const s = lastStatus;
     const inT = s ? toMeter(s.inputDb) : 0, outT = s ? toMeter(s.outputDb) : 0;
     meter.inLvl = Math.max(inT, meter.inLvl - 0.02);
@@ -380,20 +377,14 @@
   $("volume").oninput = (e) => { markBusy(e.target); paintSlider(e.target); text("volumeText", e.target.value); sendVolumeSoon(+e.target.value); };
 
   // Power off is asked about first: it cannot be undone from here.
-  function confirmDialog() {
-    return new Promise((resolve) => {
-      const m = $("confirm");
-      m.hidden = false;
-      $("confirmCancel").focus();
-      const done = (ok) => { m.hidden = true; document.removeEventListener("keydown", onKey); resolve(ok); };
-      const onKey = (e) => { if (e.key === "Escape") done(false); };
-      document.addEventListener("keydown", onKey);
-      $("confirmCancel").onclick = () => done(false);
-      $("confirmOk").onclick = () => done(true);
-      m.onclick = (e) => { if (e.target === m) done(false); };
+  $("btnPowerOff").onclick = async () => {
+    const ok = await Shell.confirm({
+      title: "Turn off your headphones?",
+      body: "They disconnect from this PC and every other device. You'll need to turn them on again with their power button.",
+      ok: "Power off", icon: "power",
     });
-  }
-  $("btnPowerOff").onclick = async () => { if (await confirmDialog()) hpSend("hp.powerOff"); };
+    if (ok) hpSend("hp.powerOff");
+  };
 
   const TEN = ["31", "63", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
   const SIX = ["Bass", "400", "1k", "2.5k", "6.3k", "16k"];
@@ -596,18 +587,15 @@
   B.on("error", (e) => toast(e.message || "Something went wrong.", "error"));
   B.on("down", (e) => toast(e.message, "error"));
   B.on("notice", (e) => { forcedClassic = true; toast(e.message); });
-  B.on("hotkeys", (e) => ($("hotkeyConflict").hidden = !e.conflict));
   window.addEventListener("error", (e) => toast("Something went wrong in the window: " + e.message, "error"));
   window.addEventListener("unhandledrejection", (e) => toast(String(e.reason), "error"));
 
   $$(".slider").forEach(paintSlider);
-  showPage("spatial");
   B.snapshot().then((snap) => {
     if (snap && snap.forcedClassic) forcedClassic = true;
     if (snap && snap.state) renderState(snap.state);
     if (snap && snap.headphones) renderHeadphones(snap.headphones);
   }).catch(() => {});
   B.send({ cmd: "hello" });
-  // Show the window once the first frame is ready.
-  requestAnimationFrame(() => requestAnimationFrame(() => B.ready()));
+  // shell.js shows the window once the sections are loaded and the first one is drawn.
 })();
