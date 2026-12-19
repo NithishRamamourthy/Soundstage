@@ -44,6 +44,7 @@ pub fn run() -> i32 {
     timbre(&mut t);
     speed(&mut t);
     ear_profiles(&mut t);
+    processing(&mut t);
     if t.failures == 0 {
         println!("PASS");
         0
@@ -430,4 +431,12 @@ fn check(t: &mut Tally, name: &str, layout: SpeakerLayout, channel: usize, yaw: 
         _ => (ild.abs() < 0.5 && best_lag == 0, "centred"),
     };
     println!("{:<38}{:>8.1}{:>16}        {}  {}", name, ild, best_lag, expect, t.check(ok));
+}
+
+/// The processing chain after the renderer (dsp/fx): bypass, safety limiter, wrapper.
+fn processing(t: &mut Tally) {
+    println!("== processing chain ==");
+    for (name, ok) in crate::dsp::fx::selftest() {
+        println!("{}   {}", name, t.check(ok));
+    }
 }

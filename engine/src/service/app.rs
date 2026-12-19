@@ -53,6 +53,8 @@ pub struct AppService {
     tracking: Arc<AtomicBool>,
     timers_stop: Arc<AtomicBool>,
     done: bool,
+    /// Control side of the processing chain and room stage (dsp/fx, dsp/room).
+    fx: crate::dsp::fx::FxHandle,
 }
 
 fn contains_ci(hay: &str, needle: &str) -> bool {
@@ -73,6 +75,7 @@ impl AppService {
         });
         let engine = Arc::new(EngineHost::new(events));
         let settings = AppSettings::load();
+        let fx = crate::dsp::fx::FxHandle::new(&settings.processing, &settings.room);
         let app = AppService {
             engine,
             settings,
@@ -98,9 +101,11 @@ impl AppService {
             tracking: Arc::new(AtomicBool::new(true)),
             timers_stop: Arc::new(AtomicBool::new(false)),
             done: false,
+            fx,
         };
         app.engine.render.set_room((app.settings.room_percent.clamp(0.0, 100.0) / 100.0) as f32);
         app.engine.render.set_match_direct(app.settings.match_direct);
+        app.apply_builtin_room();
         app.apply_pose_settings();
         (app, rx)
     }
@@ -172,6 +177,10 @@ impl AppService {
         let cmd = a.cmd();
         if cmd.starts_with("hp.") {
             headphones.handle(&a);
+            return;
+        }
+        if cmd.starts_with("fx.") || cmd.starts_with("room.") {
+            poster.post(move |s| s.handle_fx(&a));
             return;
         }
         match cmd.as_str() {
@@ -266,6 +275,7 @@ impl AppService {
             "roomPercent" => {
                 self.settings.room_percent = number.unwrap_or(15.0).round().clamp(0.0, 100.0);
                 self.engine.render.set_room((self.settings.room_percent / 100.0) as f32);
+                self.apply_builtin_room();
             }
             "tracking" => {
                 self.settings.tracking = flag;
@@ -304,6 +314,31 @@ impl AppService {
         }
         self.settings.save();
         self.emit_state();
+    }
+
+    /// The built-in room plays only with the "Classic" room preset; any other room preset
+    /// or an impulse response uses the processing chain's room stage instead.
+    fn apply_builtin_room(&self) {
+        let amount = crate::dsp::room::builtin_room_amount(&self.settings.room, self.settings.room_percent, self.fx.ir_loaded());
+        self.engine.render.set_room(amount);
+    }
+
+    /// Runs an `fx.` or `room.` command (see dsp/fx/control.rs and docs/dsp-and-room.md).
+    fn handle_fx(&mut self, a: &Args) {
+        let out = crate::dsp::fx::control::handle(&self.fx, &mut self.settings.processing, &mut self.settings.room, a);
+        if out.room_changed {
+            self.apply_builtin_room();
+        }
+        if out.save {
+            self.settings.save();
+        }
+    }
+
+    /// The processing chain's control handle, for engine sessions: wrap each session's
+    /// renderer with `ProcessedRenderer::new(renderer, &fx, sample_rate)`.
+    #[allow(dead_code)] // used once the engine wraps its renderer (see docs/dsp-and-room.md)
+    pub fn fx_handle(&self) -> crate::dsp::fx::FxHandle {
+        self.fx.clone()
     }
 
     fn apply_pose_settings(&self) {
