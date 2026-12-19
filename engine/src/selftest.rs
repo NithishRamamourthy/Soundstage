@@ -587,16 +587,27 @@ pub fn bench() -> i32 {
     println!("CPU ms per second of audio (and % of one core)");
     let layouts: [(&str, usize, u32); 3] = [("stereo", 2, 0x3), ("5.1", 6, 0x3F), ("7.1", 8, 0x63F)];
     let rates = [44100u32, 48000, 96000];
-    println!("{:<34}{:>16}{:>16}{:>16}", "renderer / layout", "44.1 kHz", "48 kHz", "96 kHz");
+    println!("{:<40}{:>16}{:>16}{:>16}", "renderer / layout", "44.1 kHz", "48 kHz", "96 kHz");
     for (label, measured, room) in [("head model", false, 0.0f32), ("measured", true, 0.0), ("measured + room", true, 0.15)] {
         for &(name, ch, mask) in &layouts {
-            let mut row = format!("{:<34}", format!("{} / {}", label, name));
+            let mut row = format!("{:<40}", format!("{} / {}", label, name));
             for &sr in &rates {
                 let ms = bench_renderer(measured, room, sr, SpeakerLayout::from_mask(ch, mask));
                 row.push_str(&format!("{:>16}", format!("{:.2} ({:.2}%)", ms, ms / 10.0)));
             }
             println!("{}", row);
         }
+    }
+    // 7.1.4 (height speakers) and a turning head, which makes the renderer crossfade
+    // to new responses (every few blocks at 60 deg/s, almost every block at 360 deg/s).
+    let mask714 = 0x63F | 0x1000 | 0x4000 | 0x8000 | 0x20000;
+    for (label, ch, mask, turn) in [("measured + room / 7.1.4", 12usize, mask714, 0.0), ("measured + room / 7.1, turning 60/s", 8, 0x63F, 60.0), ("measured + room / 7.1, turning 360/s", 8, 0x63F, 360.0)] {
+        let mut row = format!("{:<40}", label);
+        for &sr in &rates {
+            let ms = bench_renderer_turning(0.15, sr, SpeakerLayout::from_mask(ch, mask), turn);
+            row.push_str(&format!("{:>16}", format!("{:.2} ({:.2}%)", ms, ms / 10.0)));
+        }
+        println!("{}", row);
     }
     println!();
     println!("convolution, one channel, CPU ms per second of audio at 48 kHz");
@@ -624,6 +635,43 @@ fn best_of<F: FnMut()>(mut f: F) -> f64 {
         best = best.min(start.elapsed().as_secs_f64());
     }
     best
+}
+
+/// A head turning at a constant rate, for the benchmark.
+struct TurningHead {
+    rate: f64,
+    t: std::sync::atomic::AtomicU64,
+}
+
+impl HeadProvider for TurningHead {
+    fn get_pose(&self, dt: f64) -> (f64, f64, f64) {
+        use std::sync::atomic::Ordering;
+        let t = f64::from_bits(self.t.load(Ordering::Relaxed)) + dt;
+        self.t.store(t.to_bits(), Ordering::Relaxed);
+        (self.rate * t, 0.0, 0.0)
+    }
+}
+
+/// The measured renderer with a turning head, CPU milliseconds per second of audio.
+fn bench_renderer_turning(room: f32, sr: u32, layout: SpeakerLayout, rate: f64) -> f64 {
+    const SECONDS: usize = 2;
+    let ch = layout.count();
+    let frames = sr as usize * SECONDS;
+    let head: Arc<dyn HeadProvider> = Arc::new(TurningHead { rate, t: std::sync::atomic::AtomicU64::new(0) });
+    let mut dsp = HrtfBinaural::new(sr, layout, head, Arc::new(RenderSettings::with_room(room))).expect("built-in ear responses must load");
+    let mut rng = Rng::new(3);
+    let input: Vec<f32> = (0..frames * ch).map(|_| (rng.signed() * 0.1) as f32).collect();
+    let mut output = vec![0f32; frames * 2];
+    let packet = sr as usize / 100;
+    let secs = best_of(|| {
+        let mut done = 0;
+        while done < frames {
+            let n = packet.min(frames - done);
+            dsp.process(&input[done * ch..(done + n) * ch], n, &mut output[done * 2..(done + n) * 2]);
+            done += n;
+        }
+    });
+    1000.0 * secs / SECONDS as f64
 }
 
 /// CPU milliseconds per second of audio.
