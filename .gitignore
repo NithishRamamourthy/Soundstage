@@ -17,6 +17,10 @@ publish/
 snap-*.png
 shot-*.png
 
+# Python bytecode (tools/ and tests/ scripts).
+__pycache__/
+*.pyc
+
 # Tauri app: dependencies, build output and the engine copied in by the build.
 app/node_modules/
 app/src-tauri/target/
