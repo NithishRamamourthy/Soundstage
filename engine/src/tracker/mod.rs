@@ -225,10 +225,21 @@ mod tests {
     fn tracker_reports_its_state_and_off_when_stopped() {
         let pose = Arc::new(HeadPose::default());
         let t = Tracker::start(pose.clone(), Box::new(|_| {}));
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        let state = pose.diagnostics().state.unwrap();
         #[cfg(not(windows))]
-        assert_eq!(state, TrackerState::Unavailable);
+        {
+            // The thread reports Unavailable as it starts; allow a slow machine time.
+            let mut state = pose.diagnostics().state.unwrap();
+            for _ in 0..200 {
+                if state == TrackerState::Unavailable {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                state = pose.diagnostics().state.unwrap();
+            }
+            assert_eq!(state, TrackerState::Unavailable);
+        }
+        #[cfg(windows)]
+        let state = pose.diagnostics().state.unwrap();
         #[cfg(windows)]
         assert_ne!(state, TrackerState::Off);
         t.stop();
