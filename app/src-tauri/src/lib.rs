@@ -3,6 +3,7 @@
 //! process (see engine.rs); this side only shows it and sends it commands.
 
 mod engine;
+mod ipc;
 
 use engine::Engine;
 use serde_json::{json, Value};
@@ -213,15 +214,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 // ------------------------------------------------------------------ window commands
 
-/// Forwards a command from the window to the engine.
+/// Forwards a command from the window to the engine, after checking its shape and size
+/// (see ipc.rs). A command with an "id" is answered by an engine://reply event.
 #[tauri::command]
 fn engine_send(engine: tauri::State<'_, Engine>, message: Value) -> Result<(), String> {
-    if message.get("cmd").and_then(Value::as_str).is_none() {
-        return Err("A command needs a \"cmd\" name.".into());
-    }
-    if message["cmd"] == "shutdown" {
-        return Err("Use exit_app to quit.".into());
-    }
+    ipc::check_window_message(&message)?;
     if engine.send(&message) {
         Ok(())
     } else {

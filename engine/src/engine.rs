@@ -1,11 +1,20 @@
 //! The audio session: captures a (virtual) surround device in loopback, renders it
 //! binaurally with head tracking and plays the result on the headphones.
+//!
+//! Two real-time threads run per session: the processing thread (capture, convert to
+//! float, render, queue) and the output thread (resample from the queue, map to the
+//! headphones' channels, convert to their format). Neither allocates, locks or logs while
+//! audio runs; they report through atomic counters (`diag::AudioCounters`). Buffers are
+//! sized once, from the devices' own buffer sizes, before the threads start.
 
+use crate::diag::{AudioCounters, EngineView, SessionInfo};
 use crate::dsp::hrtf::HrtfBinaural;
 use crate::dsp::simple::SimpleBinaural;
 use crate::dsp::{HeadProvider, RenderSettings, Renderer, Rng, SpeakerLayout};
+use crate::fault::{Fault, FaultReason, Side};
 use crate::pose::HeadPose;
-use crate::ring::{LatencyMode, LatencyPlan, StereoRing};
+use crate::remap::StereoFold;
+use crate::ring::{BufferConfig, LatencyMode, LatencyPlan, StereoRing};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -26,6 +35,8 @@ pub struct EngineOptions {
     /// Which measured ear responses to use (see `dsp::hrtf_set::profiles`).
     pub ear_profile: String,
     pub latency: LatencyMode,
+    /// Custom buffer sizes and adaptive buffering (sizes of 0 use the latency mode's).
+    pub buffering: BufferConfig,
 }
 
 impl Default for EngineOptions {
@@ -40,6 +51,7 @@ impl Default for EngineOptions {
             simple_model: false,
             ear_profile: crate::dsp::hrtf_set::BUILT_IN.to_string(),
             latency: LatencyMode::Lowest,
+            buffering: BufferConfig::default(),
         }
     }
 }
@@ -56,7 +68,8 @@ pub struct EngineStatus {
     pub buffer_ms: f64,
     pub underruns: u32,
     /// What the engine adds between capture and headphones: the source's packet, the
-    /// queue and the output buffer (Bluetooth comes on top).
+    /// queue and the output buffer (Bluetooth comes on top). An estimate built from the
+    /// measured packet size, queue fill and output buffer fill.
     pub latency_ms: f64,
     /// The queue size the engine aims for now (it grows after dropouts).
     pub target_ms: f64,
@@ -67,7 +80,7 @@ pub struct EngineStatus {
 /// What the engine tells its owner.
 pub enum EngineEvent {
     StateChanged,
-    Faulted { session: u64, message: String },
+    Faulted { session: u64, fault: Fault },
     Log(String),
 }
 
@@ -76,9 +89,13 @@ struct Session {
     ring: Arc<StereoRing>,
     chan_peaks: Vec<AtomicU32>,
     source_rate: u32,
+    output_rate: u32,
+    /// Planned output buffer and capture packet, used until measurements arrive.
     output_ms: f64,
     packet_ms: f64,
     layout: SpeakerLayout,
+    counters: Arc<AudioCounters>,
+    info: SessionInfo,
 }
 
 struct Shared {
@@ -88,7 +105,8 @@ struct Shared {
     out_peak: AtomicU32,
     session_id: AtomicU64,
     session: Mutex<Option<Arc<Session>>>,
-    loop_fault: Mutex<Option<String>>,
+    /// Set once by an audio thread on its way out after an error (never while audio runs).
+    loop_fault: Mutex<Option<Fault>>,
     rate: Mutex<(Instant, u32, f64)>, // last measured time, sample count, rate
 }
 
@@ -111,9 +129,8 @@ fn peak_max(a: &AtomicU32, v: f32) {
     }
 }
 
-fn track_peak(buf: &[f32], a: &AtomicU32) {
-    let p = buf.iter().fold(0f32, |m, v| m.max(v.abs()));
-    peak_max(a, p);
+fn peak_of(buf: &[f32]) -> f32 {
+    buf.iter().fold(0f32, |m, v| m.max(v.abs()))
 }
 
 fn track_channel_peaks(buf: &[f32], frames: usize, ch: usize, peaks: &[AtomicU32]) {
@@ -136,12 +153,29 @@ fn track_channel_peaks(buf: &[f32], frames: usize, ch: usize, peaks: &[AtomicU32
     }
 }
 
-fn db(peak: f32) -> f64 {
-    if peak <= 1e-6 {
-        -120.0
+/// Records one block's input and output peaks for the status line and diagnostics.
+fn note_levels(shared: &Shared, session: &Session, input: &[f32], frames: usize, ch: usize, output: &[f32]) {
+    let pi = peak_of(&input[..frames * ch]);
+    peak_max(&shared.in_peak, pi);
+    AudioCounters::hold_peak(&session.counters.peak_in, pi);
+    track_channel_peaks(input, frames, ch, &session.chan_peaks);
+    let po = peak_of(&output[..frames * 2]);
+    peak_max(&shared.out_peak, po);
+    AudioCounters::hold_peak(&session.counters.peak_out, po);
+}
+
+/// Renders (or, for the direct comparison, folds to stereo) one block, timing it.
+#[inline]
+fn render_block(session: &Session, dsp: &mut Box<dyn Renderer>, fold: &StereoFold, bypass: bool, input: &[f32], frames: usize, output: &mut [f32]) {
+    let t = Instant::now();
+    if bypass {
+        fold.process(input, frames, output);
     } else {
-        20.0 * (peak as f64).log10()
+        dsp.process(input, frames, output);
     }
+    let c = &session.counters;
+    c.dsp_ns.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    c.dsp_frames.fetch_add(frames as u64, Ordering::Relaxed);
 }
 
 /// The order in which the test noise visits the speakers: clockwise from front left,
@@ -194,6 +228,12 @@ impl EngineHost {
         self.shared.session.lock().ok()?.as_ref().map(|s| s.layout.clone())
     }
 
+    /// The live session for diagnostics (None when no session is set up).
+    pub fn view(&self) -> Option<EngineView> {
+        let sess = self.shared.session.lock().ok()?.clone()?;
+        Some(EngineView { session: self.session(), running: self.is_running(), counters: sess.counters.clone(), ring: sess.ring.clone(), info: sess.info.clone() })
+    }
+
     /// Tracker updates per second as last measured by `status` (0 when stopped).
     pub fn tracker_rate(&self) -> f64 {
         if !self.is_running() {
@@ -210,7 +250,7 @@ impl EngineHost {
             self.shared.quit.store(true, Ordering::SeqCst);
             if !join_with_timeout(t, STOP_TIMEOUT) {
                 let session = self.session();
-                (self.events)(EngineEvent::Faulted { session, message: "The previous session is still stopping. Try again in a moment.".into() });
+                (self.events)(EngineEvent::Faulted { session, fault: Fault::of(FaultReason::StopTimeout, Side::Engine) });
                 return;
             }
         }
@@ -255,8 +295,8 @@ impl EngineHost {
         }
         let ip = f32::from_bits(self.shared.in_peak.swap(0, Ordering::Relaxed));
         let op = f32::from_bits(self.shared.out_peak.swap(0, Ordering::Relaxed));
-        s.input_db = db(ip);
-        s.output_db = db(op);
+        s.input_db = crate::diag::db(ip);
+        s.output_db = crate::diag::db(op);
         let session = self.shared.session.lock().ok().and_then(|g| g.clone());
         if let Some(sess) = session {
             if running {
@@ -266,7 +306,11 @@ impl EngineHost {
             s.buffer_ms = 1000.0 * sess.ring.count() as f64 / rate;
             s.underruns = sess.ring.underruns();
             s.target_ms = 1000.0 * sess.ring.target_frames() as f64 / rate;
-            s.latency_ms = sess.packet_ms + s.buffer_ms + sess.output_ms;
+            let packet = sess.counters.last_packet_frames.load(Ordering::Relaxed);
+            let packet_ms = if packet > 0 { 1000.0 * packet as f64 / rate } else { sess.packet_ms };
+            let pad = sess.counters.last_padding_frames.load(Ordering::Relaxed);
+            let output_ms = if pad > 0 { 1000.0 * pad as f64 / sess.output_rate.max(1) as f64 } else { sess.output_ms };
+            s.latency_ms = packet_ms + s.buffer_ms + output_ms;
         }
         s
     }
@@ -284,18 +328,20 @@ fn join_with_timeout(t: JoinHandle<()>, timeout: Duration) -> bool {
     true
 }
 
-fn make_renderer(sample_rate: u32, layout: &SpeakerLayout, pose: Arc<HeadPose>, render: Arc<RenderSettings>, simple: bool, profile: &str, say: &dyn Fn(String)) -> Box<dyn Renderer> {
+/// The renderer for a session and a short description of it.
+fn make_renderer(sample_rate: u32, layout: &SpeakerLayout, pose: Arc<HeadPose>, render: Arc<RenderSettings>, simple: bool, profile: &str, say: &dyn Fn(String)) -> (Box<dyn Renderer>, String) {
     let head: Arc<dyn HeadProvider> = pose;
     if !simple {
         match HrtfBinaural::with_profile(profile, sample_rate, layout.clone(), head.clone(), render.clone()) {
             Ok(r) => {
-                say(format!("Sound  : measured ear responses ({})", crate::dsp::hrtf_set::profile_name(profile)));
-                return Box::new(r);
+                let what = format!("measured ear responses ({})", crate::dsp::hrtf_set::profile_name(profile));
+                say(format!("Sound  : {}", what));
+                return (Box::new(r), what);
             }
             Err(e) if profile != crate::dsp::hrtf_set::BUILT_IN => {
                 say(format!("Sound  : ear profile unavailable ({}); using the built-in one", e));
-                if let Ok(r) = HrtfBinaural::new(sample_rate, layout.clone(), head.clone(), render) {
-                    return Box::new(r);
+                if let Ok(r) = HrtfBinaural::new(sample_rate, layout.clone(), head.clone(), render.clone()) {
+                    return (Box::new(r), format!("measured ear responses ({})", crate::dsp::hrtf_set::profile_name(crate::dsp::hrtf_set::BUILT_IN)));
                 }
             }
             Err(e) => say(format!("Sound  : measured ear responses unavailable ({}); using the head model", e)),
@@ -303,28 +349,52 @@ fn make_renderer(sample_rate: u32, layout: &SpeakerLayout, pose: Arc<HeadPose>, 
     } else {
         say("Sound  : simple head model".into());
     }
-    Box::new(SimpleBinaural::new(sample_rate, layout.clone(), head))
+    (Box::new(SimpleBinaural::with_settings(sample_rate, layout.clone(), head, render)), "simple head model".into())
+}
+
+/// Builds the queue for a session from the resolved plan.
+fn make_ring(source_rate: u32, output_rate: u32, plan: &LatencyPlan) -> Arc<StereoRing> {
+    let sr = source_rate as f64;
+    let ring = Arc::new(StereoRing::with_ratio(source_rate as usize, (sr * plan.ring_ms / 1000.0) as usize, sr / output_rate.max(1) as f64));
+    ring.set_max_target_frames((sr * plan.ring_max_ms / 1000.0) as usize);
+    ring.set_adaptive(plan.adaptive);
+    ring
+}
+
+fn describe_plan(mode: LatencyMode, plan: &LatencyPlan) -> String {
+    format!(
+        "{} (queue {:.0} ms, up to {:.0} ms, output {:.0} ms, {})",
+        mode.name(),
+        plan.ring_ms,
+        plan.ring_max_ms,
+        plan.output_ms,
+        if plan.adaptive { "adaptive" } else { "fixed" }
+    )
 }
 
 /// Stands in for the capture device: bursts of soft noise, from one direction or visiting
 /// each speaker of the layout in turn.
 fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: Box<dyn Renderer>) {
+    const BLOCK: usize = 4096;
     let sr = session.source_rate as i64;
     let layout = &session.layout;
     let ch = layout.count();
     let order = walk_order(layout);
     const BURSTS_PER_SPEAKER: i64 = 3;
     let mut rng = Rng::new(1);
-    let mut in_buf = vec![0f32; 4096 * ch];
-    let mut out_buf = vec![0f32; 8192];
+    let mut in_buf = vec![0f32; BLOCK * ch];
+    let mut out_buf = vec![0f32; BLOCK * 2];
+    let fold = StereoFold::new(layout);
     let mut lp = 0.0f64;
     let (period, on, fade) = (sr * 30 / 100, sr * 18 / 100, (sr / 200).max(1));
     let start = Instant::now();
     let mut produced: i64 = 0;
+    let c = &session.counters;
     while !shared.quit.load(Ordering::Relaxed) {
         let mut due = (start.elapsed().as_secs_f64() * sr as f64) as i64 - produced;
         while due > 0 {
-            let n = due.min(4096) as usize;
+            let t0 = Instant::now();
+            let n = due.min(BLOCK as i64) as usize;
             in_buf[..n * ch].fill(0.0);
             for i in 0..n {
                 let t = produced + i as i64;
@@ -336,11 +406,11 @@ fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: Box<dyn Render
                     in_buf[i * ch + speaker] = (lp * env * 0.3) as f32;
                 }
             }
-            track_peak(&in_buf[..n * ch], &shared.in_peak);
-            track_channel_peaks(&in_buf, n, ch, &session.chan_peaks);
-            dsp.process(&in_buf, n, &mut out_buf);
-            track_peak(&out_buf[..n * 2], &shared.out_peak);
+            render_block(&session, &mut dsp, &fold, false, &in_buf, n, &mut out_buf);
+            note_levels(&shared, &session, &in_buf, n, ch, &out_buf);
             session.ring.write(&out_buf, n);
+            c.capture_frames.fetch_add(n as u64, Ordering::Relaxed);
+            c.process.record(t0.elapsed());
             produced += n as i64;
             due -= n as i64;
         }
@@ -350,6 +420,9 @@ fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: Box<dyn Render
 
 #[cfg(windows)]
 fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc<RenderSettings>, bypass: Arc<AtomicBool>, events: Arc<dyn Fn(EngineEvent) + Send + Sync>) {
+    use crate::diag::StreamInfo;
+    use crate::pcm;
+    use crate::remap::OutputMap;
     use crate::tracker::Tracker;
     use crate::wasapi::{self, Mta, ProAudio, WaveFormat};
     use crate::win::OwnedHandle;
@@ -367,33 +440,32 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
     let mut src_client_keep: Option<Mta<windows::Win32::Media::Audio::IAudioClient>> = None;
     let mut _capture_event: Option<Arc<OwnedHandle>> = None;
 
-    let result: Result<(), String> = (|| {
-        let endpoints = wasapi::render_endpoints()?;
+    let result: Result<(), Fault> = (|| {
+        let endpoints = wasapi::render_endpoints().map_err(|e| e.fault(Side::Engine))?;
         let find = |id: &Option<String>| -> Option<usize> { id.as_ref().and_then(|id| endpoints.iter().position(|e| &e.id == id)) };
-        let out_index = find(&opt.output_id).ok_or("Headphones not found. Check that they are connected.")?;
+        let out_index = find(&opt.output_id).ok_or_else(|| Fault::of(FaultReason::OutputMissing, Side::Output))?;
         let src_index = if opt.demo {
             None
         } else {
-            let i = find(&opt.source_id).ok_or("Source device not found.")?;
+            let i = find(&opt.source_id).ok_or_else(|| Fault::of(FaultReason::SourceMissing, Side::Source))?;
             if endpoints[i].id == endpoints[out_index].id {
-                return Err("The source and the headphones must be different devices.".into());
+                return Err(Fault::of(FaultReason::SameDevice, Side::Source));
             }
             Some(i)
         };
 
         // ---- output ----
         let out_ep = &endpoints[out_index];
-        let out_client = wasapi::activate(out_ep)?;
-        let out_fmt = wasapi::init_shared(&out_client, false, 1_000_000, None)?;
-        if !out_fmt.is_float || out_fmt.bits != 32 {
-            return Err("The headphones' Windows format is not 32-bit float.".into());
-        }
-        let render_client = wasapi::render_client(&out_client)?;
-        say(format!("Output : {}  [{}]", out_ep.name, out_fmt));
+        let out_client = wasapi::activate(out_ep).map_err(|e| e.fault(Side::Output))?;
+        let out_fmt = wasapi::init_shared(&out_client, false, 1_000_000, None).map_err(|e| e.fault(Side::Output))?;
+        let out_sample = out_fmt.sample_format().ok_or_else(|| Fault::of(FaultReason::UnsupportedFormat, Side::Output))?;
+        let render_client = wasapi::render_client(&out_client).map_err(|e| e.fault(Side::Output))?;
+        let out_map = OutputMap::new(out_fmt.channels, out_fmt.channel_mask);
+        say(format!("Output : {}  [{}]  ({})", out_ep.name, out_fmt, out_map.describe()));
 
         // ---- source ----
         let (src_fmt, layout, capture) = if opt.demo {
-            let mut f = WaveFormat { sample_rate: out_fmt.sample_rate, bits: 32, is_float: true, ..Default::default() };
+            let mut f = WaveFormat { sample_rate: out_fmt.sample_rate, bits: 32, valid_bits: 32, is_float: true, ..Default::default() };
             let layout = if opt.demo_mask != 0 {
                 let bits = opt.demo_mask.count_ones() as usize;
                 f.channels = bits;
@@ -405,34 +477,40 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                 say(format!("Source : built-in test noise at azimuth {:.0} deg", opt.demo_azimuth));
                 SpeakerLayout::single(opt.demo_azimuth)
             };
+            f.block_align = (f.channels * 4) as u16;
             (f, layout, None)
         } else {
-            let src_ep = &endpoints[src_index.unwrap()];
+            let src_ep = &endpoints[src_index.unwrap_or(0)];
             // Ask Windows to wake us the moment captured audio is ready. Some drivers refuse
             // events on loopback; then poll every millisecond instead.
             let event = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }.ok().map(|h| Arc::new(OwnedHandle(h)));
-            let mut client = wasapi::activate(src_ep)?;
+            let mut client = wasapi::activate(src_ep).map_err(|e| e.fault(Side::Source))?;
             let fmt = match event.as_ref().map(|e| wasapi::init_shared(&client, true, 1_000_000, Some(e.0))) {
                 Some(Ok(f)) => {
                     _capture_event = event.clone();
                     f
                 }
+                Some(Err(e)) if e.reason == Some(FaultReason::UnsupportedFormat) => return Err(e.fault(Side::Source)),
                 _ => {
                     _capture_event = None;
-                    client = wasapi::activate(src_ep)?;
-                    wasapi::init_shared(&client, true, 1_000_000, None)?
+                    client = wasapi::activate(src_ep).map_err(|e| e.fault(Side::Source))?;
+                    wasapi::init_shared(&client, true, 1_000_000, None).map_err(|e| e.fault(Side::Source))?
                 }
             };
             say(format!("Capture: {}", if _capture_event.is_some() { "woken by audio events" } else { "polling every millisecond" }));
-            if !fmt.is_float || fmt.bits != 32 {
-                return Err("The source device's Windows format is not 32-bit float.".into());
-            }
-            let cap = wasapi::capture_client(&client)?;
+            let cap = wasapi::capture_client(&client).map_err(|e| e.fault(Side::Source))?;
+            // The most one packet can hold: the capture buffers are sized for it now, so
+            // the processing thread never allocates.
+            let max_frames = wasapi::buffer_frames(&client).map_err(|e| e.fault(Side::Source))?.max(1);
             say(format!("Source : {}  [{}]", src_ep.name, fmt));
             let layout = SpeakerLayout::from_mask(fmt.channels, fmt.channel_mask);
-            (fmt, layout, Some((client, cap)))
+            (fmt, layout, Some((client, cap, max_frames)))
         };
+        let src_sample = src_fmt.sample_format().ok_or_else(|| Fault::of(FaultReason::UnsupportedFormat, Side::Source))?;
         say(format!("Layout : {}", layout.describe()));
+        if src_fmt.sample_rate != out_fmt.sample_rate {
+            say(format!("Rate   : {} Hz to {} Hz, resampled in the queue", src_fmt.sample_rate, out_fmt.sample_rate));
+        }
 
         // ---- head tracking ----
         pose.reset();
@@ -441,19 +519,41 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
             tracker = Some(Tracker::start(pose.clone(), Box::new(move |m| ev(EngineEvent::Log(m)))));
         }
 
-        let dsp = make_renderer(src_fmt.sample_rate, &layout, pose.clone(), render.clone(), opt.simple_model, &opt.ear_profile, &say);
-        let plan = LatencyPlan::for_mode(opt.latency);
+        let (dsp, renderer) = make_renderer(src_fmt.sample_rate, &layout, pose.clone(), render.clone(), opt.simple_model, &opt.ear_profile, &say);
+        let plan = LatencyPlan::resolve(opt.latency, &opt.buffering);
         let sr = src_fmt.sample_rate;
-        let ring = Arc::new(StereoRing::new(sr as usize, (sr as f64 * plan.ring_ms / 1000.0) as usize));
-        ring.set_max_target_frames((sr as f64 * plan.ring_max_ms / 1000.0) as usize);
-        say(format!("Delay  : {} (queue {:.0} ms, output {:.0} ms)", opt.latency.name(), plan.ring_ms, plan.output_ms));
+        let ring = make_ring(sr, out_fmt.sample_rate, &plan);
+        say(format!("Delay  : {}", describe_plan(opt.latency, &plan)));
+        let info = SessionInfo {
+            source: src_index.map(|i| StreamInfo { id: endpoints[i].id.clone(), name: endpoints[i].name.clone(), format: src_fmt }),
+            output: Some(StreamInfo { id: out_ep.id.clone(), name: out_ep.name.clone(), format: out_fmt }),
+            source_rate: sr,
+            output_rate: out_fmt.sample_rate,
+            source_channels: src_fmt.channels,
+            mode: opt.latency,
+            plan,
+            demo: opt.demo,
+            capture_mode: if opt.demo {
+                "test sound"
+            } else if _capture_event.is_some() {
+                "events"
+            } else {
+                "polling"
+            },
+            layout: layout.describe(),
+            output_map: out_map.describe(),
+            renderer,
+        };
         let session = Arc::new(Session {
             ring: ring.clone(),
             chan_peaks: (0..layout.count()).map(|_| AtomicU32::new(0)).collect(),
             source_rate: sr,
+            output_rate: out_fmt.sample_rate,
             output_ms: plan.output_ms,
             packet_ms: if opt.demo { 2.0 } else { 10.0 }, // Windows hands over captured audio every ~10 ms
             layout: layout.clone(),
+            counters: Arc::new(AudioCounters::new()),
+            info,
         });
         *shared.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session.clone());
 
@@ -461,13 +561,15 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
         match capture {
             None => {
                 let (sh, se) = (shared.clone(), session.clone());
-                threads.push(std::thread::Builder::new().name("dsp".into()).spawn(move || demo_loop(sh, se, dsp)).map_err(|e| e.to_string())?);
+                threads.push(std::thread::Builder::new().name("dsp".into()).spawn(move || demo_loop(sh, se, dsp)).map_err(|e| Fault::new(FaultReason::Other, Side::Engine, e.to_string()))?);
             }
-            Some((client, cap)) => {
+            Some((client, cap, max_frames)) => {
                 let (sh, se, by) = (shared.clone(), session.clone(), bypass.clone());
                 let c = Mta((client.clone(), cap));
                 let event = _capture_event.clone();
                 let ch = src_fmt.channels;
+                let block = src_fmt.block_align as usize;
+                let fold = StereoFold::new(&layout);
                 src_client_keep = Some(Mta(client));
                 threads.push(
                     std::thread::Builder::new()
@@ -478,8 +580,9 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                             let c = c;
                             let (client, cap) = &c.0;
                             let mut dsp = dsp;
-                            let mut in_buf = vec![0f32; sr as usize * ch / 4];
-                            let mut out_buf = vec![0f32; sr as usize * 2 / 4];
+                            let mut in_buf = vec![0f32; max_frames * ch];
+                            let mut out_buf = vec![0f32; max_frames * 2];
+                            let counters = se.counters.clone();
                             let ok = (|| -> windows::core::Result<()> {
                                 unsafe {
                                     client.Start()?;
@@ -490,29 +593,33 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                                             let mut frames = 0u32;
                                             let mut flags = 0u32;
                                             cap.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
-                                            let n = frames as usize;
-                                            if n * ch > in_buf.len() {
-                                                in_buf.resize(n * ch, 0.0);
-                                                out_buf.resize(n * 2, 0.0);
+                                            let t0 = Instant::now();
+                                            let total = frames as usize;
+                                            // A packet never exceeds the stream's buffer; if a driver
+                                            // ever hands over more, the excess is counted, not
+                                            // allocated for.
+                                            let n = total.min(max_frames);
+                                            if total > n {
+                                                counters.capture_truncated.fetch_add((total - n) as u64, Ordering::Relaxed);
+                                            }
+                                            if flags & wasapi::BUFFERFLAGS_DATA_DISCONTINUITY != 0 {
+                                                counters.discontinuities.fetch_add(1, Ordering::Relaxed);
                                             }
                                             if flags & wasapi::BUFFERFLAGS_SILENT != 0 || data.is_null() {
+                                                counters.silent_packets.fetch_add(1, Ordering::Relaxed);
                                                 in_buf[..n * ch].fill(0.0);
                                             } else {
-                                                std::ptr::copy_nonoverlapping(data as *const f32, in_buf.as_mut_ptr(), n * ch);
+                                                let bytes = std::slice::from_raw_parts(data as *const u8, n * block);
+                                                pcm::decode(src_sample, bytes, &mut in_buf[..n * ch]);
                                             }
                                             cap.ReleaseBuffer(frames)?;
-                                            track_peak(&in_buf[..n * ch], &sh.in_peak);
-                                            track_channel_peaks(&in_buf, n, ch, &se.chan_peaks);
-                                            if by.load(Ordering::Relaxed) {
-                                                for i in 0..n {
-                                                    out_buf[i * 2] = in_buf[i * ch];
-                                                    out_buf[i * 2 + 1] = if ch > 1 { in_buf[i * ch + 1] } else { in_buf[i * ch] };
-                                                }
-                                            } else {
-                                                dsp.process(&in_buf, n, &mut out_buf);
-                                            }
-                                            track_peak(&out_buf[..n * 2], &sh.out_peak);
+                                            counters.capture_packets.fetch_add(1, Ordering::Relaxed);
+                                            counters.capture_frames.fetch_add(total as u64, Ordering::Relaxed);
+                                            counters.last_packet_frames.store(total as u32, Ordering::Relaxed);
+                                            render_block(&se, &mut dsp, &fold, by.load(Ordering::Relaxed), &in_buf, n, &mut out_buf);
+                                            note_levels(&sh, &se, &in_buf, n, ch, &out_buf);
                                             se.ring.write(&out_buf, n);
+                                            counters.process.record(t0.elapsed());
                                             packet = cap.GetNextPacketSize()?;
                                         }
                                         // Woken by Windows when the next packet is ready; the timeout
@@ -528,12 +635,14 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                                 }
                                 Ok(())
                             })();
-                            if ok.is_err() && !sh.quit.load(Ordering::Relaxed) {
-                                *sh.loop_fault.lock().unwrap_or_else(|e| e.into_inner()) = Some("The source device stopped responding.".into());
-                                sh.quit.store(true, Ordering::SeqCst);
+                            if let Err(e) = ok {
+                                if !sh.quit.load(Ordering::Relaxed) {
+                                    *sh.loop_fault.lock().unwrap_or_else(|e| e.into_inner()) = Some(Fault::from_hresult(e.code().0, Side::Source, &e.message()));
+                                    sh.quit.store(true, Ordering::SeqCst);
+                                }
                             }
                         })
-                        .map_err(|e| e.to_string())?,
+                        .map_err(|e| Fault::new(FaultReason::Other, Side::Engine, e.to_string()))?,
                 );
             }
         }
@@ -551,36 +660,54 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                         let _mmcss = ProAudio::enter();
                         let c = c;
                         let (client, render) = &c.0;
+                        let counters = se.counters.clone();
                         let ok = (|| -> windows::core::Result<()> {
                             unsafe {
                                 let buffer_frames = client.GetBufferSize()? as usize;
                                 let ch = out_fmt2.channels;
+                                let block = out_fmt2.block_align as usize;
                                 // Keep only this much queued in Windows' buffer for the headphones:
                                 // the smaller it is, the sooner each sound reaches them.
                                 let target_pad = ((out_fmt2.sample_rate as f64 * se.output_ms / 1000.0) as usize).max(1);
                                 let base_ratio = se.source_rate as f64 / out_fmt2.sample_rate as f64;
                                 let mut tmp = vec![0f32; buffer_frames * ch];
                                 client.Start()?;
+                                let mut last_wake: Option<Instant> = None;
                                 while !sh.quit.load(Ordering::Relaxed) {
+                                    let t0 = Instant::now();
+                                    if let Some(w) = last_wake {
+                                        counters.render_wake.record(t0.duration_since(w));
+                                    }
+                                    last_wake = Some(t0);
                                     let pad = client.GetCurrentPadding()? as usize;
                                     let want = buffer_frames.saturating_sub(pad).min(target_pad.saturating_sub(pad));
                                     if want > 0 {
                                         let data = render.GetBuffer(want as u32)?;
-                                        se.ring.read(&mut tmp, want, ch, base_ratio, se.source_rate);
-                                        std::ptr::copy_nonoverlapping(tmp.as_ptr(), data as *mut f32, want * ch);
+                                        let out = &mut tmp[..want * ch];
+                                        se.ring.read_with(want, base_ratio, se.source_rate, |f, l, r| out_map.write(&mut out[f * ch..(f + 1) * ch], l, r));
+                                        let bytes = std::slice::from_raw_parts_mut(data, want * block);
+                                        let (_, clipped) = pcm::encode(out_sample, out, bytes);
                                         render.ReleaseBuffer(want as u32, 0)?;
+                                        counters.add_clips(clipped);
+                                        counters.output_frames.fetch_add(want as u64, Ordering::Relaxed);
+                                        counters.occupancy.record(se.ring.count() as u32);
+                                        counters.render_work.record(t0.elapsed());
                                     }
+                                    // The newest frame waits behind everything queued before it.
+                                    counters.last_padding_frames.store((pad + want) as u32, Ordering::Relaxed);
                                     std::thread::sleep(Duration::from_millis(1));
                                 }
                             }
                             Ok(())
                         })();
-                        if ok.is_err() && !sh.quit.load(Ordering::Relaxed) {
-                            *sh.loop_fault.lock().unwrap_or_else(|e| e.into_inner()) = Some("The headphones were disconnected.".into());
-                            sh.quit.store(true, Ordering::SeqCst);
+                        if let Err(e) = ok {
+                            if !sh.quit.load(Ordering::Relaxed) {
+                                *sh.loop_fault.lock().unwrap_or_else(|e| e.into_inner()) = Some(Fault::from_hresult(e.code().0, Side::Output, &e.message()));
+                                sh.quit.store(true, Ordering::SeqCst);
+                            }
                         }
                     })
-                    .map_err(|e| e.to_string())?,
+                    .map_err(|e| Fault::new(FaultReason::Other, Side::Engine, e.to_string()))?,
             );
         }
 
@@ -616,8 +743,8 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
     *shared.loop_fault.lock().unwrap_or_else(|e| e.into_inner()) = None;
     shared.running.store(false, Ordering::SeqCst);
     events(EngineEvent::StateChanged);
-    if let Some(message) = fault {
-        events(EngineEvent::Faulted { session: session_id, message });
+    if let Some(fault) = fault {
+        events(EngineEvent::Faulted { session: session_id, fault });
     }
 }
 
@@ -628,21 +755,38 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
     let session_id = shared.session_id.load(Ordering::SeqCst);
     if !opt.demo {
         shared.running.store(false, Ordering::SeqCst);
-        events(EngineEvent::Faulted { session: session_id, message: "Live capture needs Windows.".into() });
+        events(EngineEvent::Faulted { session: session_id, fault: Fault::of(FaultReason::PlatformUnsupported, Side::Engine) });
         return;
     }
     let layout = if opt.demo_mask != 0 { SpeakerLayout::from_mask(opt.demo_mask.count_ones() as usize, opt.demo_mask) } else { SpeakerLayout::single(opt.demo_azimuth) };
     let say = |m: String| events(EngineEvent::Log(m));
-    let dsp = make_renderer(48000, &layout, pose, render, opt.simple_model, &opt.ear_profile, &say);
-    let plan = LatencyPlan::for_mode(opt.latency);
-    let ring = Arc::new(StereoRing::new(48000, (48.0 * plan.ring_ms) as usize));
+    let (dsp, renderer) = make_renderer(48000, &layout, pose, render, opt.simple_model, &opt.ear_profile, &say);
+    let plan = LatencyPlan::resolve(opt.latency, &opt.buffering);
+    let ring = make_ring(48000, 48000, &plan);
+    let info = SessionInfo {
+        source: None,
+        output: None,
+        source_rate: 48000,
+        output_rate: 48000,
+        source_channels: layout.count(),
+        mode: opt.latency,
+        plan,
+        demo: true,
+        capture_mode: "test sound",
+        layout: layout.describe(),
+        output_map: "none (no output device without Windows)".into(),
+        renderer,
+    };
     let session = Arc::new(Session {
         ring,
         chan_peaks: (0..layout.count()).map(|_| AtomicU32::new(0)).collect(),
         source_rate: 48000,
+        output_rate: 48000,
         output_ms: plan.output_ms,
         packet_ms: 2.0,
         layout,
+        counters: Arc::new(AudioCounters::new()),
+        info,
     });
     *shared.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session.clone());
     shared.running.store(true, Ordering::SeqCst);
@@ -653,10 +797,94 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
     let mut tmp = vec![0f32; 480 * 2];
     while !shared.quit.load(Ordering::Relaxed) {
         session.ring.read(&mut tmp, 48, 2, 1.0, 48000);
+        session.counters.output_frames.fetch_add(48, Ordering::Relaxed);
+        session.counters.occupancy.record(session.ring.count() as u32);
         std::thread::sleep(Duration::from_millis(1));
     }
     let _ = t.join();
     *shared.session.lock().unwrap_or_else(|e| e.into_inner()) = None;
     shared.running.store(false, Ordering::SeqCst);
     events(EngineEvent::StateChanged);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[cfg(not(windows))]
+    use std::sync::mpsc;
+
+    #[test]
+    fn walk_order_skips_lfe_and_goes_clockwise() {
+        let l = SpeakerLayout::from_mask(8, 0x63F);
+        let names: Vec<&str> = walk_order(&l).iter().map(|&i| l.names[i].as_str()).collect();
+        assert_eq!(names, ["FL", "FC", "FR", "SR", "BR", "BL", "SL"]);
+    }
+
+    #[test]
+    fn plan_reaches_the_ring() {
+        let cfg = BufferConfig { queue_ms: 20.0, max_queue_ms: 40.0, output_ms: 0.0, adaptive: false };
+        let plan = LatencyPlan::resolve(LatencyMode::Lowest, &cfg);
+        let ring = make_ring(44100, 48000, &plan);
+        assert_eq!(ring.target_frames(), 882);
+        assert_eq!(ring.max_target_frames(), 1764);
+        assert!(describe_plan(LatencyMode::Lowest, &plan).contains("fixed"));
+    }
+
+    /// The test sound runs end to end on any system: a session starts, its counters move,
+    /// diagnostics see it, and it stops cleanly.
+    #[cfg(not(windows))]
+    #[test]
+    fn test_sound_session_reports_diagnostics() {
+        let (tx, rx) = mpsc::channel::<String>();
+        let tx = Mutex::new(tx);
+        let host = EngineHost::new(Arc::new(move |e| {
+            let msg = match e {
+                EngineEvent::StateChanged => "state".to_string(),
+                EngineEvent::Faulted { fault, .. } => format!("fault {}", fault.reason.code()),
+                EngineEvent::Log(_) => return,
+            };
+            let _ = tx.lock().unwrap().send(msg);
+        }));
+        host.start(EngineOptions { demo: true, simple_model: true, use_tracker: false, demo_mask: 0x3F, ..Default::default() });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !host.is_running() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(host.is_running());
+        std::thread::sleep(Duration::from_millis(400));
+        let view = host.view().expect("a live session");
+        assert!(view.counters.capture_frames.load(Ordering::Relaxed) > 4800);
+        assert!(view.counters.output_frames.load(Ordering::Relaxed) > 0);
+        assert!(view.counters.dsp_frames.load(Ordering::Relaxed) > 0);
+        assert!(view.counters.process.summary().count > 0);
+        assert_eq!(view.info.source_channels, 6);
+        let mut monitor = crate::diag::Monitor::default();
+        monitor.roll(&view);
+        let snap = monitor.snapshot(crate::diag::EngineState::Running, Some(&view), serde_json::json!({}), serde_json::json!({}));
+        assert_eq!(snap["session"]["demo"], true);
+        assert!(snap["session"]["timing"]["dspCpuPercent"]["sinceStart"].as_f64().unwrap() > 0.0);
+        let status = host.status();
+        assert!(status.running && status.target_ms > 0.0);
+        host.stop();
+        assert!(!host.is_running());
+        assert!(host.view().is_none());
+        let got: Vec<String> = rx.try_iter().collect();
+        assert!(got.iter().all(|m| !m.starts_with("fault")), "{:?}", got);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn live_capture_without_windows_faults_with_a_reason() {
+        let (tx, rx) = mpsc::channel::<FaultReason>();
+        let tx = Mutex::new(tx);
+        let host = EngineHost::new(Arc::new(move |e| {
+            if let EngineEvent::Faulted { fault, .. } = e {
+                let _ = tx.lock().unwrap().send(fault.reason);
+            }
+        }));
+        host.start(EngineOptions { use_tracker: false, ..Default::default() });
+        let reason = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(reason, FaultReason::PlatformUnsupported);
+        host.stop();
+    }
 }
