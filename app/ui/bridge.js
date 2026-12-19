@@ -1,6 +1,11 @@
 // The page's link to the rest of the app. Inside Soundstage it talks to the Rust shell
 // (which relays to the audio engine). Opened in a plain browser it runs a small preview
 // with made-up values, so the design can be worked on without Windows or headphones.
+//
+// send(message) fires a command and forgets it (protocol 1). request(cmd, args) sends it
+// with a request id and returns a Promise for the engine's reply: it resolves with the
+// reply's result, or rejects with an Error whose .code is the engine's error code (see
+// docs/protocol.md), "timeout", "engine_down" or "send_failed".
 "use strict";
 
 window.Bridge = (() => {
@@ -8,6 +13,43 @@ window.Bridge = (() => {
   const handlers = {};
   const on = (type, fn) => { (handlers[type] = handlers[type] || []).push(fn); };
   const fire = (type, data) => (handlers[type] || []).forEach((fn) => { try { fn(data); } catch (e) { console.error(e); } });
+  const fail = (code, message) => Object.assign(new Error(message), { code });
+
+  // Requests waiting for their reply, by id.
+  const pending = new Map();
+  let nextId = 1;
+  const settle = (reply) => {
+    const p = reply && pending.get(reply.id);
+    if (!p) return;
+    pending.delete(reply.id);
+    clearTimeout(p.timer);
+    if (reply.ok) p.resolve(reply.result);
+    else p.reject(fail((reply.error && reply.error.code) || "internal", (reply.error && reply.error.message) || "The engine refused the command."));
+  };
+  const failAll = (code, message) => {
+    for (const [id, p] of pending) { clearTimeout(p.timer); p.reject(fail(code, message)); pending.delete(id); }
+  };
+  // Builds the message for a request. selectOutput/selectSource have always used "id" for
+  // the device, so for them the device goes in "deviceId".
+  const requestMessage = (cmd, args, id) => {
+    const message = Object.assign({}, args || {}, { cmd });
+    if ((cmd === "selectOutput" || cmd === "selectSource") && message.deviceId === undefined && message.id !== undefined) message.deviceId = message.id;
+    message.id = id;
+    return message;
+  };
+  const makeRequest = (transport) => (cmd, args, timeoutMs = 10000) => {
+    const id = "ui-" + nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { pending.delete(id); reject(fail("timeout", "The engine did not answer in time.")); }, timeoutMs);
+      pending.set(id, { resolve, reject, timer });
+      Promise.resolve(transport(requestMessage(cmd, args, id))).catch((e) => {
+        if (!pending.has(id)) return;
+        clearTimeout(timer);
+        pending.delete(id);
+        reject(fail("send_failed", String((e && e.message) || e)));
+      });
+    });
+  };
 
   if (T && T.core) {
     const invoke = T.core.invoke;
@@ -15,13 +57,19 @@ window.Bridge = (() => {
     for (const [event, type] of [
       ["engine://state", "state"], ["engine://headphones", "headphones"], ["engine://status", "status"],
       ["engine://error", "error"], ["engine://down", "down"], ["engine://notice", "notice"], ["app://hotkeys", "hotkeys"],
+      ["engine://info", "info"], ["engine://health", "health"], ["engine://profiles", "profiles"],
+      ["engine://protocol-error", "protocolError"],
     ]) {
       T.event.listen(event, (e) => fire(type, e.payload));
     }
+    T.event.listen("engine://reply", (e) => settle(e.payload));
+    // A stopped engine will never answer what it was asked.
+    T.event.listen("engine://down", () => failAll("engine_down", "The audio engine stopped before answering."));
     return {
       preview: false,
       on,
       send: (message) => invoke("engine_send", { message }).catch((e) => fire("error", { message: String(e) })),
+      request: makeRequest((message) => invoke("engine_send", { message })),
       snapshot: () => invoke("engine_snapshot"),
       ready: () => invoke("window_ready"),
       openRelease: (url) => invoke("open_release", { url }),
@@ -120,12 +168,24 @@ window.Bridge = (() => {
     }
     return Promise.resolve();
   };
+  // The preview answers requests for the commands it imitates; profiles and other engine
+  // features are not imitated, so their requests fail with "unsupported".
+  const previewTransport = (m) => {
+    if (m.cmd.startsWith("profile.")) {
+      setTimeout(() => settle({ id: m.id, ok: false, error: { code: "unsupported", message: "Not available in the browser preview." } }), 30);
+      return Promise.resolve();
+    }
+    const { id, deviceId, ...rest } = m;
+    if (deviceId !== undefined) rest.id = deviceId;
+    return send(rest).then(() => setTimeout(() => settle({ id, ok: true, result: {} }), 30));
+  };
   let autostart = false;
   return {
     preview: true,
     on,
     send,
-    snapshot: () => Promise.resolve({ state: null, headphones: null, forcedClassic: false }),
+    request: makeRequest(previewTransport),
+    snapshot: () => Promise.resolve({ state: null, headphones: null, forcedClassic: false, engineInfo: null, capabilities: [], health: null }),
     ready: () => Promise.resolve(),
     openRelease: (url) => { window.open(url, "_blank"); return Promise.resolve(); },
     openSoundSettings: () => Promise.resolve(),
