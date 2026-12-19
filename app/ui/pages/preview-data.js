@@ -1,0 +1,257 @@
+// Browser preview only: made-up engine answers for the speakers, eq, room and hrtf pages,
+// so their design can be worked on in a plain browser without Windows or the engine.
+// Nothing here runs inside the Soundstage app: it registers only when bridge.js runs its
+// preview (window.Bridge.preview === true) and offers the preview hooks
+// (Bridge.previewResponders, Bridge.previewEmit). Every page shows a "Preview" badge then.
+//
+// A responder is `previewResponders[cmd] = (args) => result`; it may return a Promise and
+// throws an Error with a `.code` to refuse (see pages/README.md).
+"use strict";
+
+(() => {
+  const B = window.Bridge;
+  if (!(B && B.preview && B.previewResponders)) return;
+  const R = B.previewResponders;
+  const emit = (type, data) => { if (typeof B.previewEmit === "function") B.previewEmit(type, JSON.parse(JSON.stringify(data))); };
+  const refuse = (code, message) => { throw Object.assign(new Error(message), { code }); };
+  const notInPreview = () => refuse("unsupported", "Not available in the browser preview.");
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const copy = (v) => JSON.parse(JSON.stringify(v));
+
+  // ------------------------------------------------------------ spatial.*
+  const CHANNELS = ["FL", "FR", "FC", "LFE", "BL", "BR", "FLC", "FRC", "BC", "SL", "SR", "TC", "TFL", "TFC", "TFR", "TBL", "TBC", "TBR"];
+  const PRESETS = ["Auto", "Stereo", "Quadraphonic", "5.1", "7.1", "7.1.4", "Custom"];
+  const spk = (channel, azimuth, elevation) => ({ channel, azimuth, elevation, distance: 2, gainDb: 0, mute: false, solo: false });
+  const seven = () => [spk("FL", -30, 0), spk("FR", 30, 0), spk("FC", 0, 0), spk("LFE", 0, 0), spk("BL", -150, 0), spk("BR", 150, 0), spk("SL", -90, 0), spk("SR", 90, 0)];
+  const STANDARD = {
+    Stereo: () => [spk("FL", -30, 0), spk("FR", 30, 0)],
+    Quadraphonic: () => [spk("FL", -45, 0), spk("FR", 45, 0), spk("BL", -135, 0), spk("BR", 135, 0)],
+    "5.1": () => [spk("FL", -30, 0), spk("FR", 30, 0), spk("FC", 0, 0), spk("LFE", 0, 0), spk("SL", -110, 0), spk("SR", 110, 0)],
+    "7.1": seven,
+    "7.1.4": () => seven().concat([spk("TFL", -45, 45), spk("TFR", 45, 45), spk("TBL", -135, 45), spk("TBR", 135, 45)]),
+  };
+  // The preview source is 7.1 (as bridge.js's preview state says).
+  const SOURCE = ["FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR"];
+  const AUTO_AZ = { FL: -30, FR: 30, FC: 0, LFE: 0, BL: -150, BR: 150, SL: -90, SR: 90 };
+  const spatial = { preset: "7.1", speakers: seven(), airAbsorption: true, nearField: false, propagationDelay: false, speakerTest: null };
+  function layoutData() {
+    const solo = spatial.speakers.some((s) => s.solo);
+    const mapping = SOURCE.map((name) => {
+      const s = spatial.speakers.find((x) => x.channel === name);
+      if (spatial.preset === "Auto") {
+        const adj = s || spk(name, 0, 0);
+        const silent = adj.mute || (solo && !adj.solo);
+        return { name, isLfe: name === "LFE", azimuth: AUTO_AZ[name], elevation: 0, distance: adj.distance, gain: silent ? 0 : Math.pow(10, adj.gainDb / 20), silent };
+      }
+      const silent = !s || s.mute || (solo && !s.solo);
+      return { name, isLfe: name === "LFE", azimuth: s ? s.azimuth : 0, elevation: s ? s.elevation : 0, distance: s ? s.distance : 2, gain: silent ? 0 : Math.pow(10, s.gainDb / 20), silent };
+    });
+    return Object.assign(copy(spatial), { presets: PRESETS, channels: CHANNELS, referenceDistance: 2, distanceRange: [0.25, 20], gainRange: [-60, 12], mapping });
+  }
+  R["spatial.getLayout"] = () => layoutData();
+  R["spatial.setLayout"] = (a) => {
+    let next = copy(spatial);
+    if (a.preset !== undefined && a.speakers === undefined) {
+      if (a.preset === "Auto") next = Object.assign(next, { preset: "Auto", speakers: [] });
+      else if (STANDARD[a.preset]) next = Object.assign(next, { preset: a.preset, speakers: STANDARD[a.preset]() });
+      else refuse("invalid_argument", `unknown layout preset "${a.preset}"`);
+    } else {
+      if (a.preset !== undefined) { if (!PRESETS.includes(a.preset)) refuse("invalid_argument", `unknown layout preset "${a.preset}"`); next.preset = a.preset; }
+      if (a.speakers !== undefined) {
+        const seen = new Set();
+        next.speakers = a.speakers.map((s) => {
+          if (!CHANNELS.includes(s.channel)) refuse("invalid_argument", `unknown speaker channel "${s.channel}"`);
+          if (seen.has(s.channel)) refuse("invalid_argument", `speaker channel ${s.channel} is listed twice`);
+          seen.add(s.channel);
+          const az = +s.azimuth || 0;
+          return { channel: s.channel, azimuth: az - 360 * Math.round(az / 360), elevation: clamp(+s.elevation || 0, -90, 90), distance: clamp(s.distance == null ? 2 : +s.distance, 0.25, 20), gainDb: clamp(+s.gainDb || 0, -60, 12), mute: !!s.mute, solo: !!s.solo };
+        });
+      }
+      if (next.preset === "Custom" && !next.speakers.length) refuse("invalid_argument", "a custom layout needs at least one speaker");
+      const std = STANDARD[next.preset] && STANDARD[next.preset]();
+      if (std) {
+        const same = std.length === next.speakers.length && std.every((p) => next.speakers.some((s) => s.channel === p.channel && Math.abs(s.azimuth - p.azimuth) < 0.01 && Math.abs(s.elevation - p.elevation) < 0.01));
+        if (!same) next.preset = "Custom";
+      }
+    }
+    for (const k of ["airAbsorption", "nearField", "propagationDelay"]) if (typeof a[k] === "boolean") next[k] = a[k];
+    Object.assign(spatial, next);
+    const d = layoutData();
+    emit("spatial.layout", d);
+    return d;
+  };
+  R["spatial.testSpeaker"] = (a) => {
+    const s = spatial.speakers.find((x) => x.channel === a.channel);
+    if (spatial.preset !== "Auto" && (!s || s.mute)) refuse("invalid_argument", `${a.channel} is muted, not soloed or not in this layout`);
+    spatial.speakerTest = spatial.speakerTest === a.channel ? null : a.channel;
+    return layoutData();
+  };
+
+  // -------------------------------------------------------------- hrtf.*
+  const MIT = "Bill Gardner and Keith Martin, \"HRTF Measurements of a KEMAR Dummy-Head Microphone\", MIT Media Lab Perceptual Computing Technical Report #280, 1994.";
+  const SADIE = "C. Armstrong, L. Thresh, D. Murphy and G. Kearney, \"A Perceptual Evaluation of Individual and Non-Individual HRTFs: A Case Study of the SADIE II Database\", Applied Sciences 8(11), 2029, 2018.";
+  const sadie = (id, name, subject) => ({ id, name, source: "SADIE II subject " + subject, dataset: "SADIE II", subject, licence: "Apache-2.0", sourceUrl: "https://zenodo.org/records/12092466", attribution: SADIE, sampleRate: 48000, rings: 18, directions: 276, taps: 192, version: 1, formatVersion: 1, sha256: "(preview)", origin: "bundled" });
+  const profiles = [
+    { id: "mit-kemar", name: "KEMAR dummy head (MIT)", source: "MIT Media Lab, Gardner & Martin, 1994", dataset: "MIT KEMAR (diffuse-field equalized)", subject: "KEMAR", licence: "Free use with citation (MIT Media Lab, 1994)", sourceUrl: "https://sound.media.mit.edu/resources/KEMAR.html", attribution: MIT, sampleRate: 44100, rings: 14, directions: 368, taps: 128, version: 1, formatVersion: 1, sha256: "(preview)", origin: "builtIn" },
+    sadie("sadie-d1", "KEMAR dummy head (SADIE)", "D1"),
+    sadie("sadie-d2", "Neumann KU 100 dummy head", "D2"),
+  ].concat([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map((n) => sadie("sadie-h" + n, "Listener " + n, "H" + n)));
+  let selected = "mit-kemar";
+  let previewPlaying = false;
+  const listData = () => ({ profiles: copy(profiles), selected, earProfile: selected, userFolder: "C:\\Users\\you\\AppData\\Roaming\\Soundstage\\ear-profiles (preview)", liveSwitches: { applied: 0, rejected: 0 } });
+  R["hrtf.list"] = () => listData();
+  R["hrtf.preview"] = (a) => {
+    if (a.stop) previewPlaying = false;
+    else { if (a.profileId) selected = a.profileId; previewPlaying = true; }
+    return { playing: previewPlaying, id: selected };
+  };
+  R["hrtf.validate"] = notInPreview;
+  R["hrtf.import"] = notInPreview;
+  R["hrtf.export"] = notInPreview;
+  R["hrtf.remove"] = notInPreview;
+
+  // ------------------------------------------------------------ fx.* room.*
+  // The same built-in presets as engine/src/dsp/fx/eq.rs.
+  const BUILTIN = {
+    Flat: [], "Bass boost": [["LowShelf", 105, 6, 0.7]], "Bass cut": [["LowShelf", 105, -6, 0.7]],
+    Vocal: [["Peaking", 250, -2, 1], ["Peaking", 1000, 1, 0.8], ["Peaking", 3000, 3, 1]],
+    "Treble boost": [["HighShelf", 8000, 5, 0.7]], "Treble cut": [["HighShelf", 8000, -5, 0.7]],
+    "Loudness lite": [["LowShelf", 90, 4, 0.7], ["HighShelf", 10000, 3, 0.7]],
+    Warm: [["LowShelf", 200, 2, 0.7], ["HighShelf", 6000, -2, 0.7]], Bright: [["Peaking", 250, -1.5, 1], ["HighShelf", 4000, 3, 0.7]],
+  };
+  const GRAPHIC = [31, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+  const defaults = () => ({
+    enabled: true,
+    eq: { enabled: false, mode: "Parametric", preset: "Flat", bands: [], graphicGains: Array(10).fill(0), preampDb: 0, autoPreamp: true },
+    bass: { enabled: false, crossoverHz: 80 }, crossfeed: { enabled: false, cutoffHz: 700, feedDb: 4.5 },
+    widthPercent: 100, balance: 0, mono: false,
+    loudness: { enabled: false, targetLufs: -16, maxGainDb: 9, maxCutDb: 12 },
+    compressor: { enabled: false, thresholdDb: -18, ratio: 3, kneeDb: 6, attackMs: 10, releaseMs: 150, makeupDb: 0, linked: true },
+    limiter: { enabled: false, ceilingDb: -1, lookaheadMs: 2, releaseMs: 80 },
+  });
+  let processing = defaults();
+  const userPresets = {};
+  const ROOM_PRESETS = ["Neutral", "Classic", "Studio", "Living room", "Cinema", "Concert hall", "Small room", "Large room", "Custom"];
+  const ROOM_VALUES = {
+    Studio: [6, -3, 0.5, 0.3, 0.12, 0.5, 0.6, 0.8, 1], "Living room": [7, -2, 0.6, 0.5, 0.15, 0.6, 0.4, 0.9, 1.3], Cinema: [22, -4, 0.5, 1, 0.18, 0.5, 0.45, 1, 1.5],
+    "Concert hall": [35, -6, 0.6, 2.2, 0.25, 0.35, 0.2, 1, 2], "Small room": [4, -1, 0.7, 0.35, 0.14, 0.4, 0.3, 0.7, 1], "Large room": [14, -3, 0.6, 0.9, 0.18, 0.45, 0.3, 0.9, 1.5],
+  };
+  const roomKeys = ["sizeM", "earlyLevelDb", "reflectionIntensity", "rt60S", "wet", "damping", "absorption", "stereoWidth", "distanceM"];
+  const room = { preset: "Classic", irEnabled: false, irPath: null };
+  ROOM_VALUES.Studio.forEach((v, i) => { room[roomKeys[i]] = v; });
+  let compare = false;
+  let spectrumTimer = null;
+
+  // Response of RBJ cookbook biquads, for the preview's curve only (the app shows the
+  // engine's own designed curve).
+  function bandDb(b, f, fs) {
+    const A = Math.pow(10, b.gainDb / 40), w0 = (2 * Math.PI * b.freq) / fs, cw = Math.cos(w0), al = Math.sin(w0) / (2 * b.q);
+    let c;
+    switch (b.kind) {
+      case "LowShelf": { const s = 2 * Math.sqrt(A) * al; c = [A * ((A + 1) - (A - 1) * cw + s), 2 * A * ((A - 1) - (A + 1) * cw), A * ((A + 1) - (A - 1) * cw - s), (A + 1) + (A - 1) * cw + s, -2 * ((A - 1) + (A + 1) * cw), (A + 1) + (A - 1) * cw - s]; break; }
+      case "HighShelf": { const s = 2 * Math.sqrt(A) * al; c = [A * ((A + 1) + (A - 1) * cw + s), -2 * A * ((A - 1) + (A + 1) * cw), A * ((A + 1) + (A - 1) * cw - s), (A + 1) - (A - 1) * cw + s, 2 * ((A - 1) - (A + 1) * cw), (A + 1) - (A - 1) * cw - s]; break; }
+      case "LowPass": c = [(1 - cw) / 2, 1 - cw, (1 - cw) / 2, 1 + al, -2 * cw, 1 - al]; break;
+      case "HighPass": c = [(1 + cw) / 2, -(1 + cw), (1 + cw) / 2, 1 + al, -2 * cw, 1 - al]; break;
+      case "Notch": c = [1, -2 * cw, 1, 1 + al, -2 * cw, 1 - al]; break;
+      case "BandPass": c = [al, 0, -al, 1 + al, -2 * cw, 1 - al]; break;
+      default: c = [1 + al * A, -2 * cw, 1 - al * A, 1 + al / A, -2 * cw, 1 - al / A];
+    }
+    const w = (2 * Math.PI * f) / fs;
+    const re = (k) => c[k] + c[k + 1] * Math.cos(w) + c[k + 2] * Math.cos(2 * w);
+    const im = (k) => -(c[k + 1] * Math.sin(w) + c[k + 2] * Math.sin(2 * w));
+    return 10 * Math.log10((re(0) ** 2 + im(0) ** 2) / (re(3) ** 2 + im(3) ** 2));
+  }
+  function fxData() {
+    const eq = processing.eq;
+    const active = eq.mode === "Graphic" ? GRAPHIC.map((f, i) => ({ enabled: true, kind: "Peaking", freq: f, gainDb: eq.graphicGains[i] || 0, q: Math.SQRT2 })) : eq.bands.filter((b) => b.enabled);
+    const freqs = Array.from({ length: 96 }, (_, i) => 20 * Math.pow(1000, i / 95));
+    const raw = freqs.map((f) => active.reduce((s, b) => s + bandDb(b, f, 48000), 0));
+    const auto = eq.autoPreamp ? -Math.max(0, ...raw) : 0;
+    const db = raw.map((v) => Math.round((v + auto + eq.preampDb) * 100) / 100);
+    return {
+      config: copy(processing), builtinPresets: Object.keys(BUILTIN), userPresets: Object.keys(userPresets), graphicFreqs: GRAPHIC,
+      eqCurve: { freqs, db, autoPreampDb: Math.round(auto * 100) / 100, note: "designed response at 48 kHz (preview)" },
+      running: !!spectrumTimer, meters: spectrumTimer ? meters() : null, spectrumOn: !!spectrumTimer,
+      spectrumFreqs: Array.from({ length: 64 }, (_, i) => Math.round(20 * Math.pow(1000, (i + 0.5) / 64))),
+      room: { config: copy(room), presets: ROOM_PRESETS, mode: room.preset === "Neutral" || room.preset === "Classic" ? "off" : "modelled", compare, builtinRoomActive: room.preset === "Classic", ir: null, irError: null },
+      error: null, notice: null,
+    };
+  }
+  let t0 = performance.now();
+  function meters() {
+    const t = (performance.now() - t0) / 1000;
+    const c = processing.compressor, l = processing.limiter;
+    return { compressorGrDb: c.enabled ? -Math.max(0, 3 + 2 * Math.sin(t * 1.7)) : 0, limiterGrDb: l.enabled ? -Math.max(0, Math.sin(t * 2.3)) : 0, safetyGrDb: 0, agcGainDb: processing.loudness.enabled ? 2.5 : 0, inputLufs: -19.5 + Math.sin(t), outputLufs: -16.2 + Math.sin(t) * 0.5, outputMomentaryLufs: -15.8, clipEvents: 0, addedLatencyMs: l.enabled ? l.lookaheadMs : 0 };
+  }
+  function merge(base, patch) {
+    for (const [k, v] of Object.entries(patch)) {
+      if (v && typeof v === "object" && !Array.isArray(v) && base[k] && typeof base[k] === "object" && !Array.isArray(base[k])) merge(base[k], v);
+      else base[k] = copy(v);
+    }
+  }
+  function loadPreset(name) {
+    const u = userPresets[name];
+    if (u) { Object.assign(processing.eq, copy(u), { preset: name }); return; }
+    const b = BUILTIN[name];
+    if (!b) refuse("invalid_argument", "unknown EQ preset: " + name);
+    Object.assign(processing.eq, { mode: "Parametric", preset: name, preampDb: 0, bands: b.map(([kind, freq, gainDb, q]) => ({ enabled: true, kind, freq, gainDb, q })), enabled: true });
+  }
+  R["fx.get"] = () => fxData();
+  R["room.get"] = () => fxData();
+  R["fx.set"] = (a) => {
+    const p = copy(a.config || {});
+    delete p.userPresets;
+    const e = p.eq;
+    const load = e && typeof e.preset === "string" && !["bands", "graphicGains", "mode", "preampDb"].some((k) => k in e) ? e.preset : null;
+    merge(processing, p);
+    if (load) loadPreset(load);
+    return fxData();
+  };
+  R["fx.reset"] = () => { processing = defaults(); return fxData(); };
+  R["fx.savePreset"] = (a) => {
+    const name = String(a.name || "").trim();
+    if (!name) refuse("invalid_argument", "the name is empty");
+    if (BUILTIN[name]) refuse("invalid_argument", `"${name}" is a built-in preset name`);
+    const eq = processing.eq;
+    userPresets[name] = { mode: eq.mode, bands: copy(eq.bands), graphicGains: copy(eq.graphicGains), preampDb: eq.preampDb };
+    eq.preset = name;
+    return fxData();
+  };
+  R["fx.deletePreset"] = (a) => {
+    if (!userPresets[a.name]) refuse("invalid_argument", `no saved preset called "${a.name}"`);
+    delete userPresets[a.name];
+    if (processing.eq.preset === a.name) processing.eq.preset = "Custom";
+    return fxData();
+  };
+  R["fx.presets"] = () => fxData();
+  R["fx.import"] = notInPreview;
+  R["fx.export"] = notInPreview;
+  R["fx.spectrum"] = (a) => {
+    clearInterval(spectrumTimer);
+    spectrumTimer = null;
+    if (a.on) {
+      spectrumTimer = setInterval(() => {
+        const t = (performance.now() - t0) / 1000;
+        const db = Array.from({ length: 64 }, (_, i) => -28 - i * 0.45 - 6 * Math.abs(Math.sin(t * 2 + i * 0.4)) - Math.random() * 3);
+        emit("spectrum", { sampleRate: 48000, db, meters: meters() });
+      }, 66);
+    }
+    return fxData();
+  };
+  R["room.set"] = (a) => {
+    const p = copy(a.config || {});
+    delete p.irPath;
+    if (p.preset !== undefined) {
+      const name = ROOM_PRESETS.find((x) => x.toLowerCase() === String(p.preset).toLowerCase());
+      if (!name) refuse("invalid_argument", "unknown room preset: " + p.preset);
+      if (name !== room.preset && ROOM_VALUES[name]) ROOM_VALUES[name].forEach((v, i) => { room[roomKeys[i]] = v; });
+      room.preset = name;
+      delete p.preset;
+    }
+    Object.assign(room, p);
+    return fxData();
+  };
+  R["room.compare"] = (a) => { compare = !!a.on; return fxData(); };
+  R["room.importIr"] = notInPreview;
+  R["room.clearIr"] = () => fxData();
+})();
