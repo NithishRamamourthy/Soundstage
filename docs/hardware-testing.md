@@ -64,7 +64,7 @@ for any failure.
 | D1 | During playback, change the virtual device from stereo to 7.1 in the Sound control panel. | The engine restarts with the new layout (channel meters change). |
 | D2 | During playback, change the headphones' or virtual device's default format (sample rate). | Playback continues or restarts by itself; note any error text. |
 | D3 | Disable and re-enable the virtual device. | Error shown, then resume; or note what is needed. |
-| D4 | Plug in another output (USB or HDMI) and make it the Windows default during playback. | Note what happens (there are no device-change notifications at v0.5.0). |
+| D4 | Plug in another output (USB or HDMI) and make it the Windows default during playback. | Note what happens (from v0.6.0 the engine listens for device changes; check that it follows them). |
 | D5 | With **Switch the Windows output for me** off, follow the hint to choose the virtual device manually. | Works; turning Spatial audio off leaves the Windows output alone. |
 
 ### E. Endurance and power

@@ -151,9 +151,8 @@ The defaults reproduce the previous tuning where it was time-based (15 ms output
 smoothing, 100 ms horizon, 12 s auto-center); the per-sample smoothing is now a One-Euro
 filter tuned to pass a 2.5 rad/s turn nearly unfiltered, as the old filter did.
 
-The classic C# engine does not know this block. When it saves settings it writes only
-the keys it knows, so switching to the classic engine and changing a setting there resets
-`TrackingConfig` to defaults.
+The classic C# engine does not use this block, but it keeps it when it saves settings, so
+switching engines does not reset `TrackingConfig`.
 
 ## Protocol
 

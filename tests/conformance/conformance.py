@@ -651,6 +651,26 @@ def drive(sb, which, res):
     return out
 
 
+def classic_keeps_rust_keys(sb, res):
+    """Settings only the Rust engine knows must survive a save by the classic engine."""
+    rust_only = {"Spatial": {"Preset": "7.1", "AirAbsorption": False}, "TrackingConfig": {"Sensitivity": 1.5},
+                 "Buffering": {"QueueMs": 12.0}, "SomeFutureKey": [1, 2, 3]}
+    seed = dict(SEED)
+    seed.update(rust_only)
+    sb.write_settings(seed)
+    eng = sb.engine("classic")
+    try:
+        first_state(eng)
+        eng.state_after({"cmd": "setSetting", "key": "latency", "value": 1}, lambda s: num_eq(s["settings"]["latency"], 1))
+        eng.stop("shutdown")
+    finally:
+        eng.kill()
+    saved = sb.read_settings()
+    lost = sorted(k for k, v in rust_only.items() if saved.get(k) != v)
+    res.add("contract", "settings: the classic engine keeps keys it does not know when it saves",
+            not lost and num_eq(saved.get("Latency"), 1), f"lost or changed: {lost}")
+
+
 def handoff(sb, writer, reader, res):
     """settings.json written by one engine must read back identically in the other."""
     sb.write_settings(SEED)
@@ -662,7 +682,8 @@ def handoff(sb, writer, reader, res):
         first_state(eng)
         for k, v in values.items():
             eng.state_after({"cmd": "setSetting", "key": k, "value": v}, lambda s, k=k, v=v: num_eq(s["settings"][k], v))
-        written = eng.barrier()["settings"]
+        # Only the keys both engines know; the Rust engine reports more settings.
+        written = {k: v for k, v in eng.barrier()["settings"].items() if k in values}
         eng.stop("shutdown")
     finally:
         eng.kill()
@@ -687,8 +708,11 @@ def compare_protocol(rust, classic, res):
                 f"rust {rust['first'].get(k)} / classic {classic['first'].get(k)}")
     res.add("contract", "protocol: engine names", rust["first"].get("engine") == "rust" and classic["first"].get("engine") == "classic",
             f"rust {rust['first'].get('engine')} / classic {classic['first'].get('engine')}")
+    # The Rust engine adds library metadata (dataset, licence, origin) to each entry.
+    def profile_keys(lst):
+        return [(p.get("id"), p.get("name"), p.get("source")) for p in (lst or [])]
     res.add("contract", "protocol: identical ear profile list (ids, names, sources, order)",
-            rust["first"].get("earProfiles") == classic["first"].get("earProfiles"),
+            profile_keys(rust["first"].get("earProfiles")) == profile_keys(classic["first"].get("earProfiles")),
             f"rust {len(rust['first'].get('earProfiles') or [])} / classic {len(classic['first'].get('earProfiles') or [])} entries")
     for key in ("statusText", "statusKind", "sourceHint", "sourceLayoutText", "noVirtualDevice", "canSetUpSurround"):
         res.add("parity", f"protocol: idle {key} matches", rust["first"].get(key) == classic["first"].get(key),
@@ -720,7 +744,7 @@ def compare_protocol(rust, classic, res):
             f"differ: {[(k, rf[k], cf[k]) for k in differ]}")
     extra = sorted(set(rf) - set(cf))
     if extra:
-        print(f"                 note: rust-only settings.json keys: {extra} (the classic engine drops unknown keys when it saves)")
+        print(f"                 note: rust-only settings.json keys: {extra} (the classic engine keeps them when it saves; checked below)")
 
     for desc, _, _ in KNOWN:
         a, b = rust["known"].get(desc), classic["known"].get(desc)
@@ -792,6 +816,7 @@ def main():
                 compare_protocol(rust, classic, res)
                 handoff(sb, "rust", "classic", res)
                 handoff(sb, "classic", "rust", res)
+                classic_keeps_rust_keys(sb, res)
         finally:
             sb.cleanup()
 

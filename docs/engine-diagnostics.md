@@ -236,8 +236,7 @@ buffer fill reported by `GetCurrentPadding`, and Bluetooth.
 ```
 
 Older files without it load with these defaults. The classic C# engine ignores the key
-when reading but does not keep it when it saves settings, so after the classic engine
-saves, custom buffering returns to the mode's sizes.
+but keeps it when it saves settings.
 
 ## Known limitations
 
