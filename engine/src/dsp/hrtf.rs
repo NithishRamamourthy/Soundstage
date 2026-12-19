@@ -57,7 +57,6 @@ const TAIL_GAIN: f32 = 0.10;
 pub struct ProfileBundle {
     pub(crate) set: Arc<HrtfSet>,
     pub(crate) timbre: TimbreMatch,
-    pub id: String,
 }
 
 impl ProfileBundle {
@@ -66,7 +65,7 @@ impl ProfileBundle {
     pub fn prepare(id: &str, sample_rate: u32, layout: &SpeakerLayout, resolved: &ResolvedLayout) -> Result<ProfileBundle, String> {
         let set = HrtfSet::for_profile(id, sample_rate)?;
         let timbre = timbre_for(&set, layout, resolved, sample_rate);
-        Ok(ProfileBundle { set, timbre, id: id.to_string() })
+        Ok(ProfileBundle { set, timbre })
     }
 
     pub fn taps(&self) -> usize {
@@ -336,11 +335,6 @@ impl HrtfBinaural {
         let initial = r.resolved;
         r.apply_layout(&initial);
         Ok(r)
-    }
-
-    /// Length of the ear responses in use, in samples.
-    pub fn taps(&self) -> usize {
-        self.taps
     }
 
     /// Takes a new layout: positions, gains, distance cues. Allocation-free.

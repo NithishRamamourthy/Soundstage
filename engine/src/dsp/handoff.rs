@@ -80,11 +80,6 @@ impl<T: Send> Mailbox<T> {
             Err(_) => Err(unsafe { Box::from_raw(raw) }),
         }
     }
-
-    /// Whether a post is waiting.
-    pub fn has_pending(&self) -> bool {
-        !self.pending.load(Ordering::Acquire).is_null()
-    }
 }
 
 impl<T: Send> Drop for Mailbox<T> {
