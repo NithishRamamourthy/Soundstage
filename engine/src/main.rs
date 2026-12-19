@@ -9,6 +9,8 @@
 // window and reads stdout and stderr through pipes.
 
 #![cfg_attr(not(windows), allow(dead_code))]
+// The app's state event is one large json! literal.
+#![recursion_limit = "256"]
 
 mod bt;
 mod devices;
@@ -18,6 +20,7 @@ mod engine;
 mod fault;
 mod pcm;
 mod pose;
+mod recovery;
 mod remap;
 mod resample;
 mod ring;
