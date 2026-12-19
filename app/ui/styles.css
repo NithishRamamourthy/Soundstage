@@ -684,10 +684,17 @@ details.more > summary::-webkit-details-marker { display: none; }
 .btn-row { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 ::selection { background: rgba(96, 165, 250, .35); }
 
+.conn-pill { max-width: 260px; min-width: 0; }
+#connText { overflow: hidden; text-overflow: ellipsis; }
+.update-pill { min-width: 0; white-space: nowrap; }
+#updateText { overflow: hidden; text-overflow: ellipsis; }
+
 /* narrow windows */
 @media (max-width: 1040px) {
   .page { padding-right: 20px; }
   .search { width: min(260px, 30vw); }
+  .brand-name { display: none; }
+  .conn-pill, .update-pill { max-width: 190px; }
 }
 @media (max-width: 900px) {
   .search-kbd { display: none; }
