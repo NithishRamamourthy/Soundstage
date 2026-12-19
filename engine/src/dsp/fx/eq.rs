@@ -323,10 +323,13 @@ pub fn from_file_json(text: &str) -> Result<EqPreset, String> {
 }
 
 /// Runs an `EqDesign` on interleaved stereo. A new design crossfades from the old one
-/// over 20 ms (both run during the fade), so changing a band never clicks or zips.
+/// over 20 ms (both run during the fade), so changing a band never clicks or zips. A
+/// design that arrives during a fade waits for it to finish (only the newest is kept), so
+/// dragging a control never cuts a fade short.
 pub struct EqProcessor {
     cur: EqDesign,
     prev: EqDesign,
+    pending: Option<EqDesign>,
     st: [[State; MAX_BANDS]; 2],
     st_prev: [[State; MAX_BANDS]; 2],
     fade: usize,
@@ -338,6 +341,7 @@ impl EqProcessor {
         EqProcessor {
             cur: EqDesign::IDENTITY,
             prev: EqDesign::IDENTITY,
+            pending: None,
             st: [[State::default(); MAX_BANDS]; 2],
             st_prev: [[State::default(); MAX_BANDS]; 2],
             fade: 0,
@@ -346,9 +350,17 @@ impl EqProcessor {
     }
 
     pub fn set(&mut self, d: &EqDesign) {
+        if self.fade > 0 {
+            self.pending = if *d == self.cur { None } else { Some(*d) };
+            return;
+        }
         if *d == self.cur {
             return;
         }
+        self.start(d);
+    }
+
+    fn start(&mut self, d: &EqDesign) {
         self.prev = self.cur;
         self.st_prev = self.st;
         self.cur = *d;
@@ -357,7 +369,7 @@ impl EqProcessor {
 
     /// Nothing to do: flat and not fading.
     pub fn is_idle(&self) -> bool {
-        self.fade == 0 && self.cur.is_identity()
+        self.fade == 0 && self.pending.is_none() && self.cur.is_identity()
     }
 
     pub fn process(&mut self, buf: &mut [f32], frames: usize) {
@@ -383,6 +395,11 @@ impl EqProcessor {
             }
             if self.fade > 0 {
                 self.fade -= 1;
+                if self.fade == 0 {
+                    if let Some(next) = self.pending.take() {
+                        self.start(&next);
+                    }
+                }
             }
         }
         for s in self.st.iter_mut().flatten() {
@@ -419,6 +436,18 @@ mod tests {
         // no sample-to-sample jump bigger than the signal itself allows during the fade
         let max_step = buf.windows(4).map(|w| (w[2] - w[0]).abs()).fold(0f32, f32::max);
         assert!(max_step < 0.05, "{}", max_step);
+        // changes during a fade wait for it; only the newest is kept
+        let mut c2 = c.clone();
+        c2.bands[0].gain_db = 3.0;
+        p.set(&c2.design(fs)); // the last fade has finished: starts at once
+        p.set(&c.design(fs)); // during the fade: waits
+        assert_eq!(p.pending, Some(c.design(fs)));
+        p.set(&c2.design(fs)); // the one already fading in: nothing waits
+        assert!(p.pending.is_none());
+        let mut buf = input.clone();
+        p.process(&mut buf, 100); // fade still running
+        p.set(&EqDesign::IDENTITY);
+        assert_eq!(p.pending, Some(EqDesign::IDENTITY));
         // back to flat crossfades and then goes idle
         p.set(&EqDesign::IDENTITY);
         let mut buf = input.clone();

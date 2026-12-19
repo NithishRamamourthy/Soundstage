@@ -226,6 +226,9 @@ pub fn state_json(fx: &FxHandle, processing: &ProcessingConfig, room_cfg: &RoomC
 /// Handles one `fx.` or `room.` command and emits the resulting state.
 pub fn handle(fx: &FxHandle, processing: &mut ProcessingConfig, room_cfg: &mut RoomConfig, a: &Args) -> Outcome {
     let cmd = a.cmd();
+    // settings.json may have been edited by hand: bring it into range first
+    processing.sanitize();
+    room_cfg.sanitize();
     let mut out = Outcome::default();
     let mut notice: Option<String> = None;
     let result: Result<(), String> = match cmd.as_str() {
