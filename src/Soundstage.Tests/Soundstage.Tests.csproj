@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Unit tests for the platform-independent parts of the classic engine (speaker layouts,
+       head-frame maths, the head model and measured-HRIR renderers, HRIR sets, ear profiles,
+       head pose smoothing, timbre match). They run on Linux and Windows with `dotnet test`.
+
+       Soundstage.Engine keeps its renderers internal and has no InternalsVisibleTo, so the
+       engine's source files are compiled into this test assembly instead of referenced. The
+       tests therefore exercise exactly the shipped source, with the same language settings
+       (Nullable and ImplicitUsings off) as Soundstage.Engine.csproj. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Soundstage.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Soundstage.Engine\*.cs" Link="Engine\%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\Soundstage.Engine\Assets\mit_kemar_diffuse.hrir" LogicalName="Soundstage.Engine.Assets.mit_kemar_diffuse.hrir" Link="Engine\Assets\mit_kemar_diffuse.hrir" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+
+</Project>
