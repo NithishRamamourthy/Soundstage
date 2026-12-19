@@ -380,7 +380,19 @@
             <div class="callout warn" id="hotkeyConflict" hidden>Another app is already using one of these shortcuts, so that one will not work here.</div>
           </div>
 
-          <div class="card about" style="--i:2">
+          <div class="card" style="--i:2">
+            <div class="card-head"><h2>Audio engine</h2><span class="pill-soft" id="engineRunning">—</span></div>
+            <div class="row column">
+              <div class="segmented small two" id="engineSeg">
+                <span class="seg-thumb"></span>
+                <button data-engine="0">New (Rust)</button>
+                <button data-engine="1">Classic (C#)</button>
+              </div>
+              <div class="row-sub" id="engineHint">The new engine reads head tracking itself, with no separate tracker program. The classic engine is the earlier one, kept in case the new one gives you trouble.</div>
+            </div>
+          </div>
+
+          <div class="card about" style="--i:3">
             <img src="logo.svg" alt="" class="about-logo">
             <div>
               <div class="about-name">Soundstage <span id="aboutVersion"></span></div>

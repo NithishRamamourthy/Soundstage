@@ -23,3 +23,6 @@ app/src-tauri/target/
 app/src-tauri/gen/
 app/src-tauri/binaries/*
 !app/src-tauri/binaries/.gitkeep
+
+# Rust engine build output.
+engine/target/

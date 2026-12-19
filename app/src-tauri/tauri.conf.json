@@ -32,7 +32,7 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
-    "externalBin": ["binaries/soundstage-engine"],
+    "externalBin": ["binaries/soundstage-engine", "binaries/soundstage-engine-classic"],
     "resources": {
       "../../src/Soundstage.Engine/Assets/sony-head-tracker.LICENSE.txt": "sony-head-tracker.LICENSE.txt",
       "../../LICENSE": "LICENSE.txt",
