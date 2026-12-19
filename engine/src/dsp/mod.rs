@@ -2,6 +2,7 @@
 //! two renderers (a mathematical head model and measured ear responses) and the tone match.
 
 pub mod fft;
+pub mod fx;
 pub mod hrtf;
 pub mod hrtf_set;
 pub mod simple;
