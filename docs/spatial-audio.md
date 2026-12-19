@@ -278,10 +278,9 @@ Convolution, one channel at 48 kHz, CPU ms per second of audio:
 
 - No hardware testing: nothing here has been run on Windows audio devices or with
   headphones. Windows code paths compile (`cargo check --target x86_64-pc-windows-msvc`).
-- The classic C# engine ignores `Spatial`, and when it saves settings.json it rewrites the
-  file from its own settings class, which drops unknown keys: running the classic engine
-  resets the layout to Auto. Fixing that needs `[JsonExtensionData]` on the C#
-  `AppSettings` (outside this change).
+- The classic C# engine ignores `Spatial` (it always uses the source's own layout), but
+  it keeps the key when it saves settings.json, so switching engines does not reset the
+  layout.
 - Air absorption and near-field values are approximations (see the table), not
   measurements; propagation delay is physical but off by default.
 - Head-model layout support needs the one-line `make_renderer` change described above.

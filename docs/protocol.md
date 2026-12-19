@@ -184,6 +184,21 @@ this engine understands. Export writes only into a folder that exists, and repla
 
 After every profile change except `list`, a `profiles` event carries the new list.
 
+### Feature commands (Rust engine only)
+
+These groups are documented in full with their own subsystem. The classic engine answers
+each with `unknown_command`; check `capabilities` in `engineInfo` before using them.
+
+| Prefix | Capabilities | Commands | Events | Reference |
+|---|---|---|---|---|
+| `audio.` | `audio.diagnostics`, `audio.recovery`, `audio.buffering`, `audio.formats` | `audio.diagnostics` (reply carries the snapshot), `audio.retry`, `audio.setBuffering` | `diagnostics` | [engine-diagnostics.md](engine-diagnostics.md) |
+| `tracking.` | `tracking.diagnostics`, `tracking.config` | `tracking.snapshot`, `tracking.recenter`, `tracking.setConfig` | `tracking` | [head-tracking.md](head-tracking.md) |
+| `spatial.`, `hrtf.` | `spatial.layouts`, `spatial.liveSwitch`, `hrtf.library` | `spatial.getLayout`, `spatial.setLayout`, `spatial.testSpeaker`, `hrtf.list`, `hrtf.validate`, `hrtf.import`, `hrtf.export`, `hrtf.remove`, `hrtf.preview` | `spatial.layout`, `spatial.error`, `hrtf.*` | [spatial-audio.md](spatial-audio.md), [hrtf-library.md](hrtf-library.md) |
+| `fx.`, `room.` | `fx.chain`, `fx.spectrum`, `room.acoustics`, `room.impulseResponse` | `fx.get`, `fx.set`, `fx.reset`, `fx.presets`, `fx.savePreset`, `fx.deletePreset`, `fx.import`, `fx.export`, `fx.spectrum`, `room.get`, `room.set`, `room.compare`, `room.importIr`, `room.clearIr` | `fx`, `fxPresets`, `spectrum` | [dsp-and-room.md](dsp-and-room.md) |
+
+With an `id`, a refused feature command replies `invalid_argument` with the reason, and an
+unknown name under one of these prefixes replies `unknown_command`.
+
 ## Events
 
 ### `state`

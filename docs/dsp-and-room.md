@@ -242,10 +242,9 @@ Two new keys, both optional (missing keys use defaults), PascalCase like the res
 
 No existing key is renamed or removed; `RoomPercent` keeps its meaning.
 
-Known limitation: the classic C# engine does not know these keys, and System.Text.Json
-drops unknown properties when it saves. If the user runs the classic engine and changes a
-setting there, `Processing` and `Room` return to their defaults. (The C# engine was not
-changed on this branch.)
+The classic C# engine does not use these keys, but it keeps them when it saves settings
+(it preserves keys it does not know; see docs/configuration.md), so switching engines does
+not reset them. The classic engine has no processing chain or room stage.
 
 ## Protocol
 
