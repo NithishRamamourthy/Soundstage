@@ -117,7 +117,9 @@
     const previewBadge = preview ? h("span", { class: "pill-soft spk-preview", title: "Browser preview: made-up data, not the engine" }, "Preview") : null;
     const canvas = h("canvas", { class: "spk-canvas", tabindex: "0", role: "application", "aria-label": "3D speaker view. Drag a speaker to move it, Shift and drag to change its height, drag empty space to turn the view, scroll to zoom. With a speaker selected: arrow keys move it, Page Up and Page Down change its height." });
     const ctx = canvas.getContext("2d");
-    const poseLine = h("div", { class: "pose spk-pose" });
+    const poseVals = [0, 1, 2].map(() => h("span", { class: "v", text: "–" }));
+    const poseLine = h("div", { class: "pose spk-pose", "aria-label": "Head orientation from the tracker" },
+      ["Yaw", "Pitch", "Roll"].map((k, i) => h("span", null, h("span", { class: "k", text: k }), poseVals[i])));
     const emptyNote = h("div", { class: "spk-empty", hidden: true });
     const chips = h("div", { class: "spk-chips", role: "toolbar", "aria-label": "Speakers" });
     const presetSeg = h("div", { class: "spk-presets", role: "radiogroup", "aria-label": "Layout preset", "data-search": "speaker-presets" });
@@ -940,10 +942,7 @@
       liveBadge.textContent = running ? (s.tracked ? "Live · head tracked" : "Live") : "Not playing";
       liveBadge.classList.toggle("live", running);
       pose = running ? { yaw: +s.yaw || 0, pitch: +s.pitch || 0, roll: +s.roll || 0 } : { yaw: 0, pitch: 0, roll: 0 };
-      poseLine.textContent = "";
-      for (const [k, v] of [["Yaw", pose.yaw], ["Pitch", pose.pitch], ["Roll", pose.roll]]) {
-        poseLine.append(h("span", null, h("span", { class: "k", text: k }), h("span", { class: "v", text: running ? fmt(v, 0) + "°" : "–" })));
-      }
+      poseVals.forEach((span, i) => { span.textContent = running ? fmt([pose.yaw, pose.pitch, pose.roll][i], 0) + "°" : "–"; });
       if (running && Array.isArray(s.peaks)) {
         const map = layout && layout.mapping && layout.mapping.length === s.peaks.length ? layout.mapping.map((m) => m.name) : null;
         const st = api.state();
