@@ -35,6 +35,8 @@ sealed class AppService
         _engine.Render.Room = (float)(Math.Clamp(_settings.RoomPercent, 0, 100) / 100.0);
         _engine.Render.MatchDirect = _settings.MatchDirect;
         ApplyPoseSettings();
+        // A settings file that could not be read is shown, not silently replaced.
+        _error = AppSettings.TakeLoadIssue();
 
         _engine.StateChanged += () => Post(OnEngineStateChanged);
         // Capture which session faulted while still on the engine thread: by the time the
@@ -58,6 +60,8 @@ sealed class AppService
             catch (Exception ex)
             {
                 Protocol.Log("command failed: " + ex);
+                Protocol.RecordError(ErrorCode.Internal, ex.Message);
+                Protocol.MarkFailed(ex.Message);
                 Protocol.Emit("error", new { message = "Something went wrong: " + ex.Message });
             }
         }
@@ -125,14 +129,117 @@ sealed class AppService
                 break;
             }
             case "shutdown": Post(Shutdown); break;
-            default: Protocol.Log("unknown command: " + cmd); break;
+            default: Protocol.Log("unknown command: " + cmd); Protocol.MarkUnknownCommand(); break;
         }
     }
+
+    /// <summary>Protocol 2 entry point, called on the stdin thread for every app command
+    /// (not headphone commands) once it has been parsed and checked. Commands not answered
+    /// here go through Handle as before; a job queued right after theirs then answers the
+    /// request id, so the reply reflects the finished command. <paramref name="done"/> runs
+    /// once the last job of the command has run.</summary>
+    public void HandleRequest(Args a, Responder r, Action done)
+    {
+        string cmd = a.Cmd;
+        switch (cmd)
+        {
+            case "hello":
+            {
+                string? client = a.Str("client");
+                int clientProtocol = (int)Math.Max(0, a.Num("protocol", 1));
+                Enqueue(() =>
+                {
+                    EmitState();
+                    Headphones.EmitState();
+                    var info = EngineInfo(client, clientProtocol);
+                    Protocol.Emit("engineInfo", info);
+                    r.Ok(info);
+                }, r, done);
+                return;
+            }
+            case "shutdown":
+                Enqueue(() => { r.Ok(new { }); Shutdown(); }, r, done);
+                return;
+        }
+        if (cmd.StartsWith("profile.", StringComparison.Ordinal))
+        {
+            done();
+            r.Err(ErrorCode.Unsupported, "Profiles need the new audio engine; the classic engine does not support them.");
+            return;
+        }
+        Handle(a);
+        if (Protocol.TakeUnknownCommand())
+        {
+            done();
+            if (r.HasId) r.Err(ErrorCode.UnknownCommand, "unknown command: " + cmd);
+            return;
+        }
+        // Read the arguments now: the parsed message is gone once this returns.
+        string? device = a.Str("id");
+        string? key = a.Str("key");
+        Enqueue(() => r.Finish(() => FinishRequest(cmd, device, key)), r, done);
+    }
+
+    /// <summary>Queues a job that answers a request. If the queue is closed (shutting down)
+    /// or the job throws, the request still gets its one reply.</summary>
+    void Enqueue(Action job, Responder r, Action done)
+    {
+        bool added;
+        try
+        {
+            _queue.Add(() =>
+            {
+                try { job(); }
+                catch (Exception ex) { r.Err(ErrorCode.Internal, "The command failed: " + ex.Message); throw; }
+                finally { done(); }
+            });
+            added = true;
+        }
+        catch (InvalidOperationException) { added = false; }
+        if (!added)
+        {
+            done();
+            r.Err(ErrorCode.Internal, "The command did not finish (the engine is shutting down).");
+        }
+    }
+
+    /// <summary>The reply to a command Handle has just carried out, read from the state it left.</summary>
+    object? FinishRequest(string cmd, string? device, string? key)
+    {
+        if (Protocol.TakeFailed() is { } failed) throw new CommandException(ErrorCode.Internal, "The command failed: " + failed);
+        if (Protocol.TakeRejected() is { } reason) throw new CommandException(ErrorCode.InvalidArgument, reason);
+        switch (cmd)
+        {
+            case "selectOutput":
+                if (_output?.Id != device) throw new CommandException(ErrorCode.DeviceNotFound, "That audio device is not available.");
+                return new { outputId = device };
+            case "selectSource":
+                if (_source?.Id != device) throw new CommandException(ErrorCode.DeviceNotFound, "That audio device is not available.");
+                return new { sourceId = device };
+            case "setSetting": return new { key };
+            case "setSpatial": case "toggleSpatial": case "testSound": return new { isOn = _isOn, testing = _testing, error = _error };
+            case "directCompare": return new { on = _directCompare };
+            default: return new { };
+        }
+    }
+
+    /// <summary>What hello answers with, and the engineInfo event.</summary>
+    static object EngineInfo(string? client, int clientProtocol) => new
+    {
+        protocol = Protocol.Version,
+        minProtocol = Protocol.MinVersion,
+        engine = "classic",
+        version = UpdateCheck.Current.ToString(3),
+        capabilities = Protocol.Capabilities,
+        schemaVersion = AppSettings.CurrentSchema,
+        client,
+        clientProtocol,
+    };
 
     /// <summary>Switches to another ear profile; a running engine restarts with it.</summary>
     void SetEarProfile(string id)
     {
-        if (EarProfiles.Find(id) == null) { Protocol.Log("unknown ear profile: " + id); EmitState(); return; }
+        if (EarProfiles.Find(id) == null) { Protocol.MarkRejected("unknown ear profile: " + id); Protocol.Log("unknown ear profile: " + id); EmitState(); return; }
         if (_settings.EarProfile != id)
         {
             _settings.EarProfile = id;
@@ -180,7 +287,7 @@ sealed class AppService
             case "closeToTray": _settings.CloseToTray = flag; break;
             case "hotkeys": _settings.Hotkeys = flag; break;
             case "checkForUpdates": _settings.CheckForUpdates = flag; break;
-            default: Protocol.Log("unknown setting: " + key); return;
+            default: Protocol.MarkRejected("unknown setting: " + key); Protocol.Log("unknown setting: " + key); return;
         }
         _settings.Save();
         EmitState();
