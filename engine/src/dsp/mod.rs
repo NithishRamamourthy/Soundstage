@@ -3,10 +3,13 @@
 
 pub mod convolve;
 pub mod fft;
+pub mod fx;
 pub mod handoff;
 pub mod hrtf;
 pub mod hrtf_library;
 pub mod hrtf_set;
+pub mod ir;
+pub mod room;
 pub mod layouts;
 pub mod sha256;
 pub mod simple;

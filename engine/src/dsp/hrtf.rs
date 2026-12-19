@@ -737,46 +737,14 @@ pub(crate) mod tests {
     use super::*;
     use crate::dsp::layouts::{SpatialConfig, SpeakerConfig};
     use crate::dsp::{FixedHead, Rng};
-    use std::alloc::{GlobalAlloc, Layout, System};
-    use std::cell::Cell;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    // Counts heap allocations made by the current thread while `COUNTING` is set.
-    struct Counting;
-    thread_local! {
-        static COUNTING: Cell<bool> = const { Cell::new(false) };
-        static ALLOCS: Cell<usize> = const { Cell::new(0) };
-    }
-    unsafe impl GlobalAlloc for Counting {
-        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-            if COUNTING.with(|c| c.get()) {
-                ALLOCS.with(|a| a.set(a.get() + 1));
-            }
-            System.alloc(l)
-        }
-        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-            if COUNTING.with(|c| c.get()) {
-                ALLOCS.with(|a| a.set(a.get() + 1));
-            }
-            System.dealloc(p, l)
-        }
-        unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
-            if COUNTING.with(|c| c.get()) {
-                ALLOCS.with(|a| a.set(a.get() + 1));
-            }
-            System.realloc(p, l, n)
-        }
-    }
-    #[global_allocator]
-    static GLOBAL: Counting = Counting;
-
-    /// Heap operations (allocations and frees) `f` makes on this thread.
+    /// Heap operations (allocations and frees) `f` makes on this thread, counted by the
+    /// crate's one test allocator (dsp/fx/chain.rs `alloc_probe`).
     pub(crate) fn heap_ops<R>(f: impl FnOnce() -> R) -> (R, usize) {
-        ALLOCS.with(|a| a.set(0));
-        COUNTING.with(|c| c.set(true));
+        let before = crate::dsp::fx::chain::alloc_probe::ops();
         let r = f();
-        COUNTING.with(|c| c.set(false));
-        (r, ALLOCS.with(|a| a.get()))
+        (r, (crate::dsp::fx::chain::alloc_probe::ops() - before) as usize)
     }
 
     /// A head turning at a constant rate (degrees per second of audio).
