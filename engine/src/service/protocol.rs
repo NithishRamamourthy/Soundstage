@@ -44,6 +44,8 @@ const CAPABILITIES: &[&str] = &[
     "audio.recovery",
     "audio.buffering",
     "audio.formats",
+    "tracking.diagnostics",
+    "tracking.config",
 ];
 
 pub fn capabilities() -> Vec<&'static str> {
@@ -487,6 +489,8 @@ fn spec(cmd: &str) -> Option<Spec> {
         "hp.switch" => &[("slot", Num, true), ("on", Bool, true)],
         "audio.diagnostics" | "audio.retry" => &[],
         "audio.setBuffering" => &[("queueMs", Num, false), ("maxQueueMs", Num, false), ("outputMs", Num, false), ("adaptive", Bool, false)],
+        "tracking.recenter" | "tracking.snapshot" => &[],
+        "tracking.setConfig" => &[("mode", Str, false), ("sensitivity", Num, false), ("smoothing", Num, false), ("predictionStrength", Num, false), ("invertYaw", Bool, false), ("invertPitch", Bool, false), ("invertRoll", Bool, false), ("pitchEnabled", Bool, false), ("rollEnabled", Bool, false)],
         "profile.list" => &[],
         "profile.create" => &[("name", Str, true), ("from", Str, false)],
         "profile.apply" | "profile.delete" | "profile.saveCurrent" => &[("name", Str, true)],
