@@ -8,6 +8,15 @@ Checks:
      Ids the scripts create themselves (el.id = "x") count as existing.
   2. index.html has no duplicate ids.
   3. Every local <script src> and <link href> in index.html points at a file that exists.
+  4. Page modules (pages/<name>.js, loaded by shell.js): the name is one of the reserved
+     section names, the file registers window.SoundstagePages["<name>"] with mount and
+     unmount, and it looks up no ids except the ones it creates itself (pages build their
+     own DOM and must not reach into the shell's). pages/preview-data.js must only act in
+     the browser preview (it checks Bridge.preview).
+  5. Page stylesheets (pages/<name>.css): every selector starts with .pg-<name>, the class
+     the shell gives the page's container, or with a class the file declares on a line
+     "/* check-ui: also .some-class */" (for elements a page adds outside its container,
+     such as a dialog on <body>).
 
 It does not run the scripts: syntax is checked separately with `node --check`.
 Exit code 0 when everything passes, 1 otherwise.
@@ -70,6 +79,89 @@ def literal_ids(js):
     return found
 
 
+# The section names shell.js looks for (its MODULES list).
+RESERVED_PAGES = ["dashboard", "speakers", "tracking", "eq", "mixer", "room", "devices", "hrtf", "calibration", "diagnostics", "profiles"]
+REGISTER = re.compile(r"""SoundstagePages\[\s*(?:(["'])([\w-]+)\1|NAME)\s*\]\s*=""")
+NAME_CONST = re.compile(r"""const\s+NAME\s*=\s*(["'])([\w-]+)\1""")
+ALSO = re.compile(r"check-ui:\s*also\s+((?:\.[\w-]+[\s,]*)+)")
+
+
+def css_selectors(css):
+    """Top-level selectors of a stylesheet (inside @media too, not inside @keyframes)."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    out = []
+    depth = 0
+    buf = ""
+    stack = []
+    for ch in css:
+        if ch == "{":
+            head = buf.strip()
+            if head.startswith("@"):
+                stack.append(head.split()[0])
+            else:
+                if not any(a in ("@keyframes", "@-webkit-keyframes", "@font-face") for a in stack):
+                    out.extend(x.strip() for x in head.split(",") if x.strip())
+                stack.append("rule")
+            depth += 1
+            buf = ""
+        elif ch == "}":
+            depth -= 1
+            if stack:
+                stack.pop()
+            buf = ""
+        elif ch == ";" and (not stack or stack[-1] != "rule"):
+            buf = ""
+        else:
+            buf += ch
+    return out
+
+
+def check_pages(root, problems):
+    pages_dir = os.path.join(root, "pages")
+    if not os.path.isdir(pages_dir):
+        return 0
+    count = 0
+    for name in sorted(os.listdir(pages_dir)):
+        path = os.path.join(pages_dir, name)
+        stem, ext = os.path.splitext(name)
+        if ext == ".js":
+            with open(path, encoding="utf-8") as f:
+                js = f.read()
+            if stem == "preview-data":
+                if "preview" not in js or "Bridge" not in js:
+                    problems.append("pages/preview-data.js: must check window.Bridge.preview before doing anything")
+                continue
+            count += 1
+            if stem not in RESERVED_PAGES:
+                problems.append(f"pages/{name}: \"{stem}\" is not a section shell.js loads ({', '.join(RESERVED_PAGES)})")
+            names = [m.group(2) for m in REGISTER.finditer(js) if m.group(2)]
+            const = NAME_CONST.search(js)
+            if const and any(m.group(2) is None for m in REGISTER.finditer(js)):
+                names.append(const.group(2))
+            if not names:
+                problems.append(f"pages/{name}: does not register window.SoundstagePages[\"{stem}\"]")
+            elif any(n != stem for n in names):
+                problems.append(f"pages/{name}: registers {names}, expected \"{stem}\"")
+            for fn in ("mount", "unmount"):
+                if not re.search(r"\b" + fn + r"\s*(\(|:)", js):
+                    problems.append(f"pages/{name}: has no {fn}()")
+            own = set(m.group(2) for m in ASSIGNED_ID.finditer(js))
+            for ident, lineno in literal_ids(js):
+                if ident not in own:
+                    problems.append(f"pages/{name}:{lineno}: looks up \"{ident}\", which it does not create (pages build their own DOM)")
+        elif ext == ".css":
+            with open(path, encoding="utf-8") as f:
+                css = f.read()
+            allowed = [".pg-" + stem]
+            for m in ALSO.finditer(css):
+                allowed.extend(re.findall(r"\.[\w-]+", m.group(1)))
+            for sel in css_selectors(css):
+                head = re.split(r"[\s>+~:\[]", sel, maxsplit=1)[0]
+                if not any(head == a or head.startswith(a + ".") for a in allowed):
+                    problems.append(f"pages/{name}: selector \"{sel}\" is not scoped under {' or '.join(allowed)}")
+    return count
+
+
 def main():
     root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "ui")
     root = os.path.abspath(root)
@@ -111,7 +203,9 @@ def main():
             elif ident not in ids and ident not in created:
                 problems.append(f"{name}:{lineno}: no element with id \"{ident}\" in index.html")
 
-    print(f"check-ui: {len(ids)} ids in index.html, {checked} lookups in {len(scripts)} scripts, {len(page.refs)} local references")
+    modules = check_pages(root, problems)
+
+    print(f"check-ui: {len(ids)} ids in index.html, {checked} lookups in {len(scripts)} scripts, {len(page.refs)} local references, {modules} page modules")
     for p in problems:
         print("  " + p)
     if problems:
