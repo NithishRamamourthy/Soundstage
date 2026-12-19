@@ -389,6 +389,8 @@ select option { background: #11141a; }
   position: relative; display: grid; grid-template-columns: repeat(3, 1fr); padding: 4px; margin-bottom: 8px;
   border-radius: 13px; background: rgba(0, 0, 0, .3); border: 1px solid var(--line);
 }
+.segmented.small { margin-bottom: 0; }
+.segmented.small button { height: 32px; font-size: 13px; }
 .segmented button { position: relative; z-index: 1; height: 38px; border: 0; background: transparent; color: var(--text-3); font-weight: 500; cursor: pointer; transition: color .25s; border-radius: 10px; }
 .segmented button.active { color: var(--text); }
 .segmented button:disabled { cursor: default; }

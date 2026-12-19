@@ -165,7 +165,7 @@
             <div class="channels" id="channels"></div>
             <div class="stats">
               <div><span class="k">Head tracker</span><span class="v" id="trackerText">—</span></div>
-              <div><span class="k">Buffer</span><span class="v" id="bufferText">—</span></div>
+              <div><span class="k">Delay added</span><span class="v" id="bufferText">—</span></div>
               <div><span class="k">Dropouts</span><span class="v" id="dropoutText">—</span></div>
             </div>
           </div>
@@ -179,6 +179,16 @@
             <div class="row">
               <div class="row-text"><div class="row-title">Match direct sound</div><div class="row-sub">Keeps tone and level close to plain playback.</div></div>
               <label class="switch"><input type="checkbox" data-setting="matchDirect" data-needs="measuredModel"><span></span></label>
+            </div>
+            <div class="row column">
+              <div class="row-line"><div class="row-title">Delay</div><div class="value-pill" id="delayText">—</div></div>
+              <div class="segmented small" id="latencySeg">
+                <span class="seg-thumb"></span>
+                <button data-latency="0">Lowest</button>
+                <button data-latency="1">Balanced</button>
+                <button data-latency="2">Safest</button>
+              </div>
+              <div class="row-sub" id="latencyHint">Lowest keeps the least audio queued. If your PC can't keep up, it adds a little by itself.</div>
             </div>
             <div class="row column">
               <div class="row-line"><div class="row-title">Room</div><div class="value-pill" id="roomText">15%</div></div>

@@ -23,6 +23,8 @@ public sealed class AppSettings
     public bool SpatialOn { get; set; }
     /// <summary>What Windows was playing to before Soundstage redirected it.</summary>
     public string? PreviousOutputId { get; set; }
+    /// <summary>0 lowest delay, 1 balanced, 2 safest (see Engine.LatencyMode).</summary>
+    public int Latency { get; set; }
     /// <summary>Check GitHub for a newer release at startup.</summary>
     public bool CheckForUpdates { get; set; } = true;
 

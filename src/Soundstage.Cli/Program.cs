@@ -41,6 +41,11 @@ namespace Soundstage.Cli
                     Console.WriteLine("Packed " + count + " measurements into " + args[i + 2]);
                     return 0;
                 }
+                else if (a == "--latency" && i + 1 < args.Length)
+                {
+                    string v = args[++i].ToLowerInvariant();
+                    opt.Latency = v == "safest" ? LatencyMode.Safest : v == "balanced" ? LatencyMode.Balanced : LatencyMode.Lowest;
+                }
                 else if (a == "--feed-test") opt.FeedTest = true;
                 else if (a == "--feed-channel" && i + 1 < args.Length) opt.FeedChannel = int.Parse(args[++i], Inv);
                 else if (a == "--demo-az" && i + 1 < args.Length) opt.DemoAzimuth = double.Parse(args[++i], Inv);

@@ -161,6 +161,7 @@ namespace Soundstage.Engine
         public const uint DEVICE_STATE_ACTIVE = 1;
         public const uint CLSCTX_ALL = 23;
         public const uint STREAMFLAGS_LOOPBACK = 0x00020000;
+        public const uint STREAMFLAGS_EVENTCALLBACK = 0x00040000;
         public const uint BUFFERFLAGS_SILENT = 0x2;
 
         public static Guid IID_IAudioClient = new Guid("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2");
@@ -181,6 +182,31 @@ namespace Soundstage.Engine
 
         [DllImport("winmm.dll")]
         public static extern uint timeEndPeriod(uint ms);
+
+        [DllImport("avrt.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr AvSetMmThreadCharacteristicsW(string taskName, ref uint taskIndex);
+
+        [DllImport("avrt.dll", SetLastError = true)]
+        static extern bool AvRevertMmThreadCharacteristics(IntPtr handle);
+
+        /// <summary>Asks the Multimedia Class Scheduler to run the calling thread as a
+        /// "Pro Audio" thread, so other work on the PC cannot starve it and cause dropouts.
+        /// Returns a handle for RevertProAudio, or IntPtr.Zero if Windows declined.</summary>
+        public static IntPtr EnterProAudio()
+        {
+            try
+            {
+                uint index = 0;
+                return AvSetMmThreadCharacteristicsW("Pro Audio", ref index);
+            }
+            catch (Exception) { return IntPtr.Zero; }
+        }
+
+        public static void RevertProAudio(IntPtr handle)
+        {
+            if (handle == IntPtr.Zero) return;
+            try { AvRevertMmThreadCharacteristics(handle); } catch (Exception) { }
+        }
 
         public static void Check(int hr, string what)
         {
@@ -242,13 +268,23 @@ namespace Soundstage.Engine
         /// <summary>Initializes a shared-mode stream using the endpoint's own mix format.</summary>
         public static WaveFormat InitShared(IAudioClient client, bool loopback, long hnsBuffer)
         {
+            return InitShared(client, loopback, hnsBuffer, IntPtr.Zero);
+        }
+
+        /// <summary>As InitShared, and when <paramref name="eventHandle"/> is set, asks Windows
+        /// to signal that event each time audio is ready, so the caller can wake at once
+        /// instead of polling. Throws if the driver refuses; callers fall back to polling.</summary>
+        public static WaveFormat InitShared(IAudioClient client, bool loopback, long hnsBuffer, IntPtr eventHandle)
+        {
             IntPtr pFormat;
             Check(client.GetMixFormat(out pFormat), "GetMixFormat");
             try
             {
                 WaveFormat fmt = WaveFormat.FromPointer(pFormat);
-                Check(client.Initialize(0, loopback ? STREAMFLAGS_LOOPBACK : 0, hnsBuffer, 0, pFormat, IntPtr.Zero),
-                      "IAudioClient.Initialize");
+                uint flags = loopback ? STREAMFLAGS_LOOPBACK : 0;
+                if (eventHandle != IntPtr.Zero) flags |= STREAMFLAGS_EVENTCALLBACK;
+                Check(client.Initialize(0, flags, hnsBuffer, 0, pFormat, IntPtr.Zero), "IAudioClient.Initialize");
+                if (eventHandle != IntPtr.Zero) Check(client.SetEventHandle(eventHandle), "SetEventHandle");
                 return fmt;
             }
             finally

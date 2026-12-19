@@ -45,6 +45,11 @@ and a virtual playback device for apps to play into (see below).
   (MIT KEMAR dummy head).
 - Adjustable room simulation, motion prediction, recentre, per-speaker test
   sounds.
+- Low delay: about 30 ms between your apps and the headphones on the Lowest
+  setting (before Bluetooth, which adds its own). The engine wakes as soon as
+  Windows hands over audio, runs its audio threads at Windows' "Pro Audio"
+  priority, and if your PC can't keep up it holds a little more audio by itself.
+  Balanced and Safest keep more queued.
 - Automatically makes the virtual device the Windows output while spatial audio
   is on, and puts back the output you had before when you turn it off.
 
