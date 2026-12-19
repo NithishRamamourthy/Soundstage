@@ -11,12 +11,14 @@ use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
 /// What the caller has to do after a command.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outcome {
     /// Settings changed: save them.
     pub save: bool,
     /// The room changed: re-apply the built-in room amount (`room::builtin_room_amount`).
     pub room_changed: bool,
+    /// Why the command was refused, if it was.
+    pub error: Option<String>,
 }
 
 fn recase(k: &str, to_pascal: bool) -> String {
@@ -297,6 +299,7 @@ pub fn handle(fx: &FxHandle, processing: &mut ProcessingConfig, room_cfg: &mut R
         log(&format!("{}: {}", cmd, e));
     }
     emit("fx", state_json(fx, processing, room_cfg, result.as_ref().err().map(|s| s.as_str()), notice.as_deref()));
+    out.error = result.err();
     out
 }
 

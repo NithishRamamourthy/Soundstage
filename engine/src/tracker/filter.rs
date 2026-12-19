@@ -16,6 +16,15 @@ pub struct FilterConfig {
     pub axes: AxisMapping,
 }
 
+impl FilterConfig {
+    /// The configuration the engine's tracker uses: drift correction and axis mapping as
+    /// by default, but no smoothing here, because the head pose runs its own adaptive
+    /// (One-Euro) filter and smoothing twice would only add delay.
+    pub fn unsmoothed() -> Self {
+        FilterConfig { smoothing: 1.0, ..FilterConfig::default() }
+    }
+}
+
 impl Default for FilterConfig {
     fn default() -> Self {
         FilterConfig {
@@ -56,6 +65,12 @@ impl OrientationFilter {
 
     /// Returns the head orientation for a sample, as Euler angles in degrees.
     pub fn process(&mut self, sample: &MotionSample) -> Euler {
+        quaternion_to_euler(self.process_quaternions(sample).1)
+    }
+
+    /// Returns (the sensor orientation after axis mapping, the filtered, centred and
+    /// drift-corrected head orientation) as unit quaternions.
+    pub fn process_quaternions(&mut self, sample: &MotionSample) -> (Quaternion, Quaternion) {
         let rotation = remap(sample.rotation_vector, &self.config.axes);
         // Missing angular velocity counts as zero for the still-detection heuristic, so an
         // orientation-only device simply goes without drift correction.
@@ -93,6 +108,37 @@ impl OrientationFilter {
             self.drift = rotation_vector_to_quaternion(self.integrated_drift);
         }
         let orientation = multiply(conjugate(self.drift), multiply(conjugate(self.center), self.filtered));
-        quaternion_to_euler(orientation)
+        (raw, orientation)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(v: Vec3, t: f64) -> MotionSample {
+        MotionSample { rotation_vector: v, angular_velocity: Some(Vec3::default()), received_at: t }
+    }
+
+    #[test]
+    fn unsmoothed_filter_follows_immediately_and_centres_on_the_first_sample() {
+        let mut f = OrientationFilter::new(FilterConfig::unsmoothed());
+        let (raw0, first) = f.process_quaternions(&sample(Vec3::new(0.0, 0.0, 0.3), 0.0));
+        assert!(angle_between(first, Quaternion::default()) < 1e-9);
+        assert!((angle_between(raw0, Quaternion::default()) - 0.3).abs() < 1e-9);
+        let (_, next) = f.process_quaternions(&sample(Vec3::new(0.0, 0.0, 0.5), 0.01));
+        // Sensor Z maps to Z with the sign inverted by the default axes.
+        assert!((angle_between(next, Quaternion::default()) - 0.2).abs() < 1e-9);
+        let e = f.process(&sample(Vec3::new(0.0, 0.0, 0.5), 0.02));
+        assert!((e.yaw.abs() - 0.2f64.to_degrees()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn default_filter_smooths_slow_motion() {
+        let mut f = OrientationFilter::new(FilterConfig::default());
+        f.process_quaternions(&sample(Vec3::default(), 0.0));
+        let (_, q) = f.process_quaternions(&sample(Vec3::new(0.0, 0.0, 0.5), 0.01));
+        let moved = angle_between(q, Quaternion::default());
+        assert!(moved > 0.0 && moved < 0.5 * 0.5, "{}", moved);
     }
 }

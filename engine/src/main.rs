@@ -9,11 +9,20 @@
 // window and reads stdout and stderr through pipes.
 
 #![cfg_attr(not(windows), allow(dead_code))]
+// The app's state event is one large json! literal.
+#![recursion_limit = "256"]
 
 mod bt;
+mod devices;
+mod diag;
 mod dsp;
 mod engine;
+mod fault;
+mod pcm;
 mod pose;
+mod recovery;
+mod remap;
+mod resample;
 mod ring;
 mod selftest;
 mod service;
@@ -28,6 +37,8 @@ fn main() {
     let has = |flag: &str| args.iter().any(|a| a == flag);
     let code = if has("--selftest") {
         selftest::run()
+    } else if has("--bench") {
+        selftest::bench()
     } else if has("--version") {
         println!("{}", service::update::current());
         0

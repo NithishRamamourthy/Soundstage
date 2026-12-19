@@ -2,8 +2,14 @@
 //! interaural time delay, a head-shadow filter and a few pinna echoes per speaker and ear.
 //! The cues are recomputed from the head pose every CONTROL_BLOCK samples and ramped per
 //! sample, so head movement never clicks.
+//!
+//! Built with `with_settings`, it also follows the speaker layout published in
+//! `RenderSettings::spatial` (positions, gain, mute, solo and the 1/r distance level;
+//! the measured renderer's other distance cues are not modelled here), picking up live
+//! changes between control blocks without allocating.
 
-use super::{limit, to_head_frame, HeadProvider, Renderer, SpeakerLayout};
+use super::layouts::{self, ChannelMap, ResolvedLayout};
+use super::{limit, to_head_frame, HeadProvider, RenderSettings, Renderer, SpeakerLayout};
 use std::f64::consts::PI;
 use std::sync::Arc;
 
@@ -42,6 +48,13 @@ pub struct SimpleBinaural {
     tap_gain: [f64; TAPS],
     primed: bool,
     block_left: usize,
+    /// Layout following (with_settings): the channel map, the live state, and per-channel
+    /// gains ramped per control block.
+    spatial: Option<(ChannelMap, Arc<RenderSettings>)>,
+    ch_gain: Vec<f32>,
+    ch_gain_inc: Vec<f32>,
+    ch_gain_end: Vec<f32>,
+    ch_gain_target: Vec<f32>,
     pub speaker_gain: f64,
     pub lfe_gain: f64,
     pub pinna_amount: f64,
@@ -71,13 +84,59 @@ impl SimpleBinaural {
             tap_gain: [0.0; TAPS],
             primed: false,
             block_left: 0,
+            spatial: None,
+            ch_gain: vec![1.0; n],
+            ch_gain_inc: vec![0.0; n],
+            ch_gain_end: vec![1.0; n],
+            ch_gain_target: vec![1.0; n],
             speaker_gain: 0.6,
             lfe_gain: 0.5,
             pinna_amount: 0.5,
         }
     }
 
+    /// The head model following the layout published in `settings.spatial`.
+    pub fn with_settings(sample_rate: u32, layout: SpeakerLayout, head: Arc<dyn HeadProvider>, settings: Arc<RenderSettings>) -> Self {
+        let map = ChannelMap::new(&layout);
+        let mut r = SimpleBinaural::new(sample_rate, layout, head);
+        // Start from the current layout; anything posted earlier is older than it.
+        settings.spatial.layouts.clear_pending();
+        let current = settings.spatial.current_layout();
+        r.spatial = Some((map, settings));
+        r.apply_layout(&current);
+        r
+    }
+
+    fn apply_layout(&mut self, resolved: &ResolvedLayout) {
+        let Some((map, _)) = self.spatial.as_ref() else { return };
+        for ch in 0..self.n.min(map.channels()) {
+            let p = map.place(ch, resolved);
+            self.layout.azimuth[ch] = p.azimuth;
+            self.layout.elevation[ch] = p.elevation;
+            self.ch_gain_target[ch] = (p.gain * layouts::distance_gain(p.distance)) as f32;
+        }
+    }
+
     fn update_targets(&mut self, snap: bool) {
+        let settings = self.spatial.as_ref().map(|(_, s)| s.clone());
+        if let Some(settings) = settings {
+            if let Some(r) = settings.spatial.layouts.take() {
+                self.apply_layout(&r);
+                let _ = settings.spatial.layouts.retire(r);
+            }
+        }
+        let inv_block = 1.0 / CONTROL_BLOCK as f32;
+        for ch in 0..self.n {
+            let target = self.ch_gain_target[ch];
+            if snap {
+                self.ch_gain[ch] = target;
+                self.ch_gain_inc[ch] = 0.0;
+            } else {
+                self.ch_gain[ch] = self.ch_gain_end[ch];
+                self.ch_gain_inc[ch] = (target - self.ch_gain[ch]) * inv_block;
+            }
+            self.ch_gain_end[ch] = target;
+        }
         let (yaw, pitch, roll) = self.head.get_pose(CONTROL_BLOCK as f64 / self.sr);
         let beta = 2.0 * SPEED_OF_SOUND / HEAD_RADIUS;
         let fs2 = 2.0 * self.sr;
@@ -160,7 +219,9 @@ impl Renderer for SimpleBinaural {
             let (mut out_l, mut out_r) = (0.0f64, 0.0f64);
             let base = f * n;
             for sp in 0..n {
-                let x = input[base + sp];
+                let g = self.ch_gain[sp];
+                self.ch_gain[sp] = g + self.ch_gain_inc[sp];
+                let x = input[base + sp] * g;
                 if self.layout.is_lfe[sp] {
                     out_l += (x * lfe_gain) as f64;
                     out_r += (x * lfe_gain) as f64;
@@ -203,5 +264,47 @@ impl Renderer for SimpleBinaural {
             output[f * 2] = limit(out_l as f32);
             output[f * 2 + 1] = limit(out_r as f32);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dsp::layouts::SpatialConfig;
+    use crate::dsp::{FixedHead, Rng};
+
+    fn ild(out: &[f32]) -> f64 {
+        let e = |ear: usize| out.chunks(2).skip(500).map(|s| (s[ear] as f64).powi(2)).sum::<f64>().max(1e-30);
+        10.0 * (e(1) / e(0)).log10()
+    }
+
+    #[test]
+    fn follows_the_layout_live() {
+        let settings = Arc::new(RenderSettings::default());
+        let mut r = SimpleBinaural::with_settings(48000, SpeakerLayout::from_mask(2, 0x3), Arc::new(FixedHead::default()), settings.clone());
+        let mut rng = Rng::new(2);
+        let input: Vec<f32> = (0..9600).flat_map(|_| [(rng.signed() * 0.3) as f32, 0.0]).collect();
+        let mut out = vec![0f32; 9600];
+        r.process(&input[..9600], 4800, &mut out);
+        assert!(ild(&out) < -3.0, "FL on the left");
+        let mut c = SpatialConfig::for_preset("Stereo").unwrap();
+        c.speakers[0].azimuth = 70.0;
+        settings.spatial.publish_layout(c.clone().validated().unwrap().resolve());
+        r.process(&input[9600..], 4800, &mut out);
+        assert!(ild(&out) > 3.0, "FL moved right");
+        c.speakers[0].mute = true;
+        settings.spatial.publish_layout(c.validated().unwrap().resolve());
+        r.process(&input[..9600], 4800, &mut out);
+        let tail: f64 = out[4000..].iter().map(|v| (*v as f64).powi(2)).sum();
+        assert!(tail < 1e-12);
+        settings.spatial.collect();
+    }
+
+    #[test]
+    fn plain_constructor_is_unchanged() {
+        // new() ignores layouts: unity channel gains, the mask's positions.
+        let r = SimpleBinaural::new(48000, SpeakerLayout::from_mask(2, 0x3), Arc::new(FixedHead::default()));
+        assert!(r.spatial.is_none() && r.ch_gain.iter().all(|&g| g == 1.0));
+        assert_eq!(r.layout.azimuth, vec![-30.0, 30.0]);
     }
 }
