@@ -5,12 +5,17 @@
 //! restarts it if it dies, switches when the setting changes, falls back to the classic
 //! engine if the new one keeps failing, forwards messages to the window and keeps the
 //! latest state for the tray menu.
+//!
+//! On start it says `hello` with protocol 2 and records the engine's `engineInfo`
+//! (protocol version and capabilities), which the window reads from the snapshot. Replies
+//! to the window's own requests are forwarded as engine://reply; requests whose id starts
+//! with "shell-" are this module's and are not forwarded. See docs/protocol.md.
 
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -61,6 +66,10 @@ struct Inner {
     stdin: Option<ChildStdin>,
     state: Option<Value>,
     headphones: Option<Value>,
+    /// The running engine's `engineInfo` (protocol, capabilities), once it has sent one.
+    info: Option<Value>,
+    /// The latest `health` event.
+    health: Option<Value>,
     restarts: Vec<Instant>,
     /// The engine running now (or last started).
     kind: Kind,
@@ -153,6 +162,9 @@ impl Engine {
             inner.child = Some(child);
             inner.kind = kind;
             inner.started_at = Some(Instant::now());
+            // A different (or restarted) engine: forget what the last one said about itself.
+            inner.info = None;
+            inner.health = None;
         }
         self.said_bye.store(false, Ordering::SeqCst);
 
@@ -174,8 +186,14 @@ impl Engine {
             });
         }
 
-        // Ask for the full picture straight away.
-        self.send(&serde_json::json!({ "cmd": "hello" }));
+        // Ask for the full picture straight away, and say which protocol this app speaks.
+        static HELLO: AtomicU64 = AtomicU64::new(1);
+        self.send(&serde_json::json!({
+            "cmd": "hello",
+            "protocol": 2,
+            "client": concat!("soundstage-app ", env!("CARGO_PKG_VERSION")),
+            "id": format!("{}hello-{}", crate::ipc::SHELL_ID_PREFIX, HELLO.fetch_add(1, Ordering::Relaxed)),
+        }));
     }
 
     fn dispatch(&self, app: &AppHandle, msg: &Value, hook: StateHook) {
@@ -198,6 +216,30 @@ impl Engine {
             }
             "error" | "fatal" => {
                 let _ = app.emit("engine://error", data);
+            }
+            "engineInfo" => {
+                self.lock().info = Some(data.clone());
+                let _ = app.emit("engine://info", data);
+            }
+            "health" => {
+                self.lock().health = Some(data.clone());
+                let _ = app.emit("engine://health", data);
+            }
+            "reply" => {
+                let own = data.get("id").and_then(Value::as_str).map(|id| id.starts_with(crate::ipc::SHELL_ID_PREFIX)).unwrap_or(false);
+                if !own {
+                    let _ = app.emit("engine://reply", data);
+                } else if data.get("ok") == Some(&Value::Bool(false)) {
+                    // The shell's own request failed; say so rather than drop it.
+                    let message = data.pointer("/error/message").and_then(Value::as_str).unwrap_or("The engine refused a request.");
+                    let _ = app.emit("engine://error", serde_json::json!({ "message": message }));
+                }
+            }
+            "profiles" => {
+                let _ = app.emit("engine://profiles", data);
+            }
+            "protocolError" => {
+                let _ = app.emit("engine://protocol-error", data);
             }
             "bye" => self.said_bye.store(true, Ordering::SeqCst),
             _ => {}
@@ -348,6 +390,9 @@ impl Engine {
             "state": inner.state,
             "headphones": inner.headphones,
             "forcedClassic": inner.forced_classic,
+            "engineInfo": inner.info,
+            "capabilities": crate::ipc::capabilities_of(inner.info.as_ref()),
+            "health": inner.health,
         })
     }
 

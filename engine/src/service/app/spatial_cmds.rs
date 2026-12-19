@@ -77,12 +77,16 @@ impl AppService {
                     self.emit_layout();
                     self.emit_state();
                 }
-                Err(e) => emit("spatial.error", json!({ "cmd": cmd, "message": e })),
+                Err(e) => {
+                    emit("spatial.error", json!({ "cmd": cmd, "message": e }));
+                    super::protocol::mark_rejected(e);
+                }
             },
             "spatial.testSpeaker" => {
                 let channel = a.str("channel").unwrap_or_default();
                 if let Err(e) = self.test_speaker(&channel) {
                     emit("spatial.error", json!({ "cmd": cmd, "message": e }));
+                    super::protocol::mark_rejected(e);
                 }
             }
             "hrtf.list" => self.emit_profiles(),
@@ -90,7 +94,10 @@ impl AppService {
                 let path = a.str("path").unwrap_or_default();
                 match hrtf_library::validate_file(&path) {
                     Ok(v) => emit("hrtf.validated", json!({ "path": path, "ok": true, "pack": hrtf_library::pack_json(&v) })),
-                    Err(e) => emit("hrtf.validated", json!({ "path": path, "ok": false, "error": e })),
+                    Err(e) => {
+                        emit("hrtf.validated", json!({ "path": path, "ok": false, "error": e.clone() }));
+                        super::protocol::mark_rejected(e);
+                    }
                 }
             }
             "hrtf.import" => {
@@ -113,14 +120,20 @@ impl AppService {
                         self.emit_profiles();
                         self.emit_state();
                     }
-                    Err(e) => emit("hrtf.imported", json!({ "ok": false, "path": path, "error": e })),
+                    Err(e) => {
+                        emit("hrtf.imported", json!({ "ok": false, "path": path, "error": e.clone() }));
+                        super::protocol::mark_rejected(e);
+                    }
                 }
             }
             "hrtf.export" => {
                 let (id, path) = (a.str("id").unwrap_or_default(), a.str("path").unwrap_or_default());
                 match hrtf_library::export(&id, &path, a.bool_or("overwrite", false)) {
                     Ok((p, dest)) => emit("hrtf.exported", json!({ "ok": true, "id": p.id, "path": dest.to_string_lossy(), "profile": p.to_json() })),
-                    Err(e) => emit("hrtf.exported", json!({ "ok": false, "id": id, "path": path, "error": e })),
+                    Err(e) => {
+                        emit("hrtf.exported", json!({ "ok": false, "id": id, "path": path, "error": e.clone() }));
+                        super::protocol::mark_rejected(e);
+                    }
                 }
             }
             "hrtf.remove" => {
@@ -134,7 +147,10 @@ impl AppService {
                         self.emit_profiles();
                         self.emit_state();
                     }
-                    Err(e) => emit("hrtf.removed", json!({ "ok": false, "id": id, "error": e })),
+                    Err(e) => {
+                        emit("hrtf.removed", json!({ "ok": false, "id": id, "error": e.clone() }));
+                        super::protocol::mark_rejected(e);
+                    }
                 }
             }
             "hrtf.preview" => {
