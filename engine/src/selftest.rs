@@ -431,3 +431,140 @@ fn check(t: &mut Tally, name: &str, layout: SpeakerLayout, channel: usize, yaw: 
     };
     println!("{:<38}{:>8.1}{:>16}        {}  {}", name, ild, best_lag, expect, t.check(ok));
 }
+
+// ------------------------------------------------------------------ benchmark
+
+/// `--bench`: processing time per second of audio for each renderer, layout and sample
+/// rate, and direct versus partitioned convolution. Measured on this machine; the
+/// numbers depend on the CPU and are recorded in docs/spatial-audio.md.
+pub fn bench() -> i32 {
+    println!("Soundstage engine benchmark (release build, one thread, best of 3 runs)");
+    println!("CPU ms per second of audio (and % of one core)");
+    let layouts: [(&str, usize, u32); 3] = [("stereo", 2, 0x3), ("5.1", 6, 0x3F), ("7.1", 8, 0x63F)];
+    let rates = [44100u32, 48000, 96000];
+    println!("{:<34}{:>16}{:>16}{:>16}", "renderer / layout", "44.1 kHz", "48 kHz", "96 kHz");
+    for (label, measured, room) in [("head model", false, 0.0f32), ("measured", true, 0.0), ("measured + room", true, 0.15)] {
+        for &(name, ch, mask) in &layouts {
+            let mut row = format!("{:<34}", format!("{} / {}", label, name));
+            for &sr in &rates {
+                let ms = bench_renderer(measured, room, sr, SpeakerLayout::from_mask(ch, mask));
+                row.push_str(&format!("{:>16}", format!("{:.2} ({:.2}%)", ms, ms / 10.0)));
+            }
+            println!("{}", row);
+        }
+    }
+    println!();
+    println!("convolution, one channel, CPU ms per second of audio at 48 kHz");
+    println!("{:<18}{:>14}{:>22}{:>22}", "filter taps", "direct", "partitioned b=32", "partitioned b=256");
+    for &taps in &[112usize, 512, 4096, 24000] {
+        let d = bench_direct(taps);
+        let p32 = bench_partitioned(taps, 32);
+        let p256 = bench_partitioned(taps, 256);
+        println!("{:<18}{:>14.2}{:>22.2}{:>22.2}", taps, d, p32, p256);
+    }
+    // A head-tracked HRIR changes every control block (32 samples at 48 kHz), so a
+    // partitioned convolver would have to re-transform its filter every block.
+    let hrir = bench_partitioned_updating(112, 32);
+    println!("{:<18}{:>14.2}{:>22.2}{:>22}", "112, new filter", bench_direct(112), hrir, "-");
+    println!("(\"new filter\": the response is replaced every 32-sample block, as head tracking does)");
+    0
+}
+
+fn best_of<F: FnMut()>(mut f: F) -> f64 {
+    f(); // warm up
+    let mut best = f64::MAX;
+    for _ in 0..3 {
+        let start = Instant::now();
+        f();
+        best = best.min(start.elapsed().as_secs_f64());
+    }
+    best
+}
+
+/// CPU milliseconds per second of audio.
+fn bench_renderer(measured: bool, room: f32, sr: u32, layout: SpeakerLayout) -> f64 {
+    const SECONDS: usize = 2;
+    let ch = layout.count();
+    let frames = sr as usize * SECONDS;
+    let head: Arc<dyn HeadProvider> = Arc::new(FixedHead { yaw: 10.0 });
+    let mut dsp: Box<dyn Renderer> = if measured {
+        let settings = Arc::new(RenderSettings::with_room(room));
+        Box::new(HrtfBinaural::new(sr, layout, head, settings).expect("built-in ear responses must load"))
+    } else {
+        Box::new(SimpleBinaural::new(sr, layout, head))
+    };
+    let mut rng = Rng::new(3);
+    let input: Vec<f32> = (0..frames * ch).map(|_| (rng.signed() * 0.1) as f32).collect();
+    let mut output = vec![0f32; frames * 2];
+    // Feed the audio in 10 ms packets, as WASAPI capture does.
+    let packet = sr as usize / 100;
+    let secs = best_of(|| {
+        let mut done = 0;
+        while done < frames {
+            let n = packet.min(frames - done);
+            dsp.process(&input[done * ch..(done + n) * ch], n, &mut output[done * 2..(done + n) * 2]);
+            done += n;
+        }
+    });
+    1000.0 * secs / SECONDS as f64
+}
+
+fn bench_direct(taps: usize) -> f64 {
+    const SR: usize = 48000;
+    let mut rng = Rng::new(5);
+    let h: Vec<f32> = (0..taps).map(|_| (rng.signed() * 0.1) as f32).collect();
+    let x: Vec<f32> = (0..SR + taps).map(|_| (rng.signed() * 0.1) as f32).collect();
+    let mut sink = 0f32;
+    let secs = best_of(|| {
+        for n in 0..SR {
+            let w = &x[n..n + taps];
+            let mut acc = [0f32; 8];
+            let chunks = taps / 8;
+            for c in 0..chunks {
+                for l in 0..8 {
+                    acc[l] += h[c * 8 + l] * w[c * 8 + l];
+                }
+            }
+            sink += acc.iter().sum::<f32>();
+        }
+    });
+    std::hint::black_box(sink);
+    1000.0 * secs
+}
+
+fn bench_partitioned_updating(taps: usize, block: usize) -> f64 {
+    use crate::dsp::convolve::PartitionedConvolver;
+    const SR: usize = 48000;
+    let mut rng = Rng::new(5);
+    let filters: Vec<Vec<f32>> = (0..4).map(|_| (0..taps).map(|_| (rng.signed() * 0.1) as f32).collect()).collect();
+    let x: Vec<f32> = (0..SR).map(|_| (rng.signed() * 0.1) as f32).collect();
+    let mut y = vec![0f32; SR];
+    let mut c = PartitionedConvolver::new(&filters[0], block);
+    let secs = best_of(|| {
+        for (i, chunk) in (0..SR / block).enumerate() {
+            c.set_ir(&filters[i % 4]);
+            let r = chunk * block..(chunk + 1) * block;
+            c.process(&x[r.clone()], &mut y[r]);
+        }
+    });
+    std::hint::black_box(&y);
+    1000.0 * secs
+}
+
+fn bench_partitioned(taps: usize, block: usize) -> f64 {
+    use crate::dsp::convolve::PartitionedConvolver;
+    const SR: usize = 48000;
+    let mut rng = Rng::new(5);
+    let h: Vec<f32> = (0..taps).map(|_| (rng.signed() * 0.1) as f32).collect();
+    let x: Vec<f32> = (0..SR).map(|_| (rng.signed() * 0.1) as f32).collect();
+    let mut y = vec![0f32; SR];
+    let mut c = PartitionedConvolver::new(&h, block);
+    let secs = best_of(|| {
+        for chunk in 0..SR / 480 {
+            let r = chunk * 480..(chunk + 1) * 480;
+            c.process(&x[r.clone()], &mut y[r]);
+        }
+    });
+    std::hint::black_box(&y);
+    1000.0 * secs
+}
