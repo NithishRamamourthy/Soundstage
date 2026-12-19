@@ -3,7 +3,8 @@
 //! command thread, in order, so two clicks (or a click and a shortcut) never race.
 
 use super::headphones::HeadphonesService;
-use super::protocol::{emit, log, Args};
+use super::profiles;
+use super::protocol::{self, emit, log, Args, CmdError, Code, Responder};
 use super::settings::AppSettings;
 use super::update;
 use crate::dsp::SpeakerLayout;
@@ -88,7 +89,8 @@ impl AppService {
             is_fixing: false,
             refreshing: false,
             tracker_missing: false,
-            error: None,
+            // A settings file that could not be read is shown, not silently replaced.
+            error: super::settings::take_load_issue(),
             status_text: "Off".into(),
             status_kind: "idle",
             resume_failures: 0,
@@ -119,6 +121,7 @@ impl AppService {
             if let Err(e) = result {
                 let msg = e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned()).unwrap_or_else(|| "unknown error".into());
                 log(&format!("command failed: {}", msg));
+                protocol::record_error("internal", &msg);
                 emit("error", json!({ "message": format!("Something went wrong: {}", msg) }));
             }
         }
@@ -233,14 +236,211 @@ impl AppService {
                 }
             }
             "shutdown" => poster.post(|s| s.shutdown()),
-            other => log(&format!("unknown command: {}", other)),
+            other => {
+                log(&format!("unknown command: {}", other));
+                protocol::mark_unknown_command();
+            }
         }
+    }
+
+    /// Protocol 2 entry point, called on the stdin thread for every app command (not
+    /// headphone commands) once it has been parsed and checked. Commands this function
+    /// does not answer itself go through `handle` as before; a job queued right after
+    /// theirs then answers the request id, so the reply reflects the finished command.
+    pub fn handle_request(poster: &Poster, headphones: &HeadphonesService, a: Args, r: Responder, guard: super::PendingGuard) {
+        let cmd = a.cmd();
+        match cmd.as_str() {
+            "hello" => {
+                let client = a.str("client");
+                let client_protocol = a.num("protocol").map(|v| v.max(0.0) as u32).unwrap_or(1);
+                poster.post(move |s| {
+                    let _pending = guard;
+                    s.emit_state();
+                    s.headphones.emit_state();
+                    let info = engine_info(client, client_protocol);
+                    emit("engineInfo", info.clone());
+                    r.ok(info);
+                });
+            }
+            c if c.starts_with("profile.") => poster.post(move |s| {
+                let _pending = guard;
+                let result = s.profile_command(&a);
+                r.finish(result);
+            }),
+            "shutdown" => poster.post(move |s| {
+                drop(guard);
+                r.ok(json!({}));
+                s.shutdown();
+            }),
+            _ => {
+                Self::handle(poster, headphones, a.clone());
+                if protocol::take_unknown_command() {
+                    if r.has_id() {
+                        r.err(CmdError::new(Code::UnknownCommand, format!("unknown command: {}", cmd)));
+                    }
+                    return;
+                }
+                poster.post(move |s| {
+                    let _pending = guard;
+                    let result = s.finish_request(&a);
+                    r.finish(result);
+                });
+            }
+        }
+    }
+
+    /// The reply to a command `handle` has just carried out, read from the state it left.
+    fn finish_request(&mut self, a: &Args) -> Result<Value, CmdError> {
+        if let Some(reason) = protocol::take_rejected() {
+            return Err(CmdError::invalid(reason));
+        }
+        match a.cmd().as_str() {
+            "selectOutput" => {
+                let want = a.str("id");
+                if self.output.as_ref().map(|d| d.id.clone()) != want {
+                    return Err(CmdError::new(Code::DeviceNotFound, "That audio device is not available."));
+                }
+                Ok(json!({ "outputId": want }))
+            }
+            "selectSource" => {
+                let want = a.str("id");
+                if self.source.as_ref().map(|d| d.id.clone()) != want {
+                    return Err(CmdError::new(Code::DeviceNotFound, "That audio device is not available."));
+                }
+                Ok(json!({ "sourceId": want }))
+            }
+            "setSetting" => Ok(json!({ "key": a.str("key") })),
+            "setSpatial" | "toggleSpatial" | "testSound" => Ok(json!({ "isOn": self.is_on, "testing": self.testing, "error": self.error })),
+            "directCompare" => Ok(json!({ "on": self.direct_compare })),
+            _ => Ok(json!({})),
+        }
+    }
+
+    // ---------------------------------------------------------------- profiles
+
+    fn profile_command(&mut self, a: &Args) -> Result<Value, CmdError> {
+        let store = profiles::Store::open_default()?;
+        let name = a.str("name").unwrap_or_default();
+        let new_name = a.str("newName").unwrap_or_default();
+        let result = match a.cmd().as_str() {
+            "profile.list" => return self.profile_list(&store),
+            "profile.create" => {
+                let base = if a.str("from").as_deref() == Some("default") { AppSettings::default() } else { self.settings.clone() };
+                json!({ "name": store.create(&name, &profiles::snapshot(&base))? })
+            }
+            "profile.saveCurrent" => {
+                let (stored, created) = store.save(&name, &profiles::snapshot(&self.settings))?;
+                json!({ "name": stored, "created": created })
+            }
+            "profile.apply" => {
+                let (stored, map) = store.read(&name)?;
+                let mut result = self.apply_profile(&map)?;
+                self.settings.active_profile = Some(stored.clone());
+                self.settings.save();
+                self.emit_state();
+                result["name"] = json!(stored);
+                result
+            }
+            "profile.delete" => {
+                let stored = store.delete(&name)?;
+                if self.settings.active_profile.as_deref().map(|n| n.eq_ignore_ascii_case(&stored)).unwrap_or(false) {
+                    self.settings.active_profile = None;
+                    self.settings.save();
+                }
+                json!({ "name": stored })
+            }
+            "profile.duplicate" => json!({ "name": store.duplicate(&name, &new_name)? }),
+            "profile.rename" => {
+                let (old, new) = store.rename(&name, &new_name)?;
+                if self.settings.active_profile.as_deref() == Some(old.as_str()) {
+                    self.settings.active_profile = Some(new.clone());
+                    self.settings.save();
+                }
+                json!({ "name": new, "from": old })
+            }
+            "profile.import" => {
+                let path = a.str("path").unwrap_or_default();
+                json!({ "name": store.import(&path, a.str("name").as_deref(), a.bool_or("overwrite", false))? })
+            }
+            "profile.export" => {
+                let path = a.str("path").unwrap_or_default();
+                let (stored, written) = store.export(&name, &path, a.bool_or("overwrite", false))?;
+                json!({ "name": stored, "path": written.to_string_lossy() })
+            }
+            other => return Err(CmdError::new(Code::UnknownCommand, format!("unknown command: {}", other))),
+        };
+        if let Ok(list) = self.profile_list(&store) {
+            emit("profiles", list);
+        }
+        Ok(result)
+    }
+
+    fn profile_list(&self, store: &profiles::Store) -> Result<Value, CmdError> {
+        let active = self.settings.active_profile.clone();
+        let names = store.list()?;
+        let list: Vec<Value> = names.iter().map(|n| json!({ "name": n, "active": active.as_deref() == Some(n.as_str()) })).collect();
+        Ok(json!({ "profiles": list, "active": active }))
+    }
+
+    /// Puts a profile's settings into effect through the same paths as the individual
+    /// setting commands, restarting a running session only if something that needs a
+    /// restart changed. A device the profile names that is not connected now, or an ear
+    /// profile this build lacks, keeps the current choice and is listed in "notes".
+    fn apply_profile(&mut self, map: &serde_json::Map<String, Value>) -> Result<Value, CmdError> {
+        let mut next = profiles::merged(&self.settings, map)?;
+        let mut notes: Vec<String> = Vec::new();
+        let present = |id: &Option<String>| id.as_ref().map(|id| self.devices.iter().any(|d| &d.id == id)).unwrap_or(false);
+        if next.output_id != self.settings.output_id && !present(&next.output_id) {
+            notes.push("The profile's headphones are not connected, so the current ones were kept.".into());
+            next.output_id = self.settings.output_id.clone();
+        }
+        if next.source_id != self.settings.source_id && (!present(&next.source_id) || next.source_id == next.output_id) {
+            notes.push("The profile's capture device is not available, so the current one was kept.".into());
+            next.source_id = self.settings.source_id.clone();
+        }
+        if !crate::dsp::hrtf_set::profiles().iter().any(|p| p.id == next.ear_profile) {
+            notes.push(format!("The ear profile \"{}\" is not available, so the current one was kept.", next.ear_profile));
+            next.ear_profile = self.settings.ear_profile.clone();
+        }
+        // The same ranges the individual setting commands allow.
+        next.room_percent = next.room_percent.round().clamp(0.0, 100.0);
+        next.prediction_ms = next.prediction_ms.round().clamp(0.0, 250.0);
+        next.latency = next.latency.clamp(0, 2);
+        next.engine = next.engine.clamp(0, 1);
+
+        let changed = profiles::changed_keys(&self.settings, &next);
+        let needs_restart = changed.iter().any(|k| !profiles::LIVE_KEYS.contains(&k.as_str()));
+        let route = next.auto_switch_output && !self.settings.auto_switch_output;
+        let output_changed = next.output_id != self.settings.output_id;
+        let source_changed = next.source_id != self.settings.source_id;
+        self.settings = next;
+        if output_changed {
+            self.output = self.devices.iter().find(|d| Some(&d.id) == self.settings.output_id.as_ref()).cloned();
+        }
+        if source_changed {
+            self.source = self.devices.iter().find(|d| Some(&d.id) == self.settings.source_id.as_ref()).cloned();
+        }
+        self.engine.render.set_room((self.settings.room_percent / 100.0) as f32);
+        self.engine.render.set_match_direct(self.settings.match_direct);
+        self.apply_pose_settings();
+        if route && self.is_on {
+            self.route_output_to_source();
+        }
+        let restarted = needs_restart && (self.is_on || self.testing);
+        if needs_restart {
+            self.restart_if_running();
+        }
+        if !self.engine.is_running() {
+            self.update_idle_status();
+        }
+        Ok(json!({ "changed": changed, "restarted": restarted, "notes": notes }))
     }
 
     /// Switches to another ear profile; a running engine restarts with it.
     fn set_ear_profile(&mut self, id: &str) {
         let list = crate::dsp::hrtf_set::profiles();
         if !list.iter().any(|p| p.id == id) {
+            protocol::mark_rejected(format!("unknown ear profile: {}", id));
             log(&format!("unknown ear profile: {}", id));
             self.emit_state();
             return;
@@ -298,6 +498,7 @@ impl AppService {
             "hotkeys" => self.settings.hotkeys = flag,
             "checkForUpdates" => self.settings.check_for_updates = flag,
             _ => {
+                protocol::mark_rejected(format!("unknown setting: {}", key));
                 log(&format!("unknown setting: {}", key));
                 return;
             }
@@ -735,6 +936,20 @@ impl AppService {
             Some(s) => format!("In Windows sound settings, choose “{}” as the output device. Soundstage sends the spatial mix to your headphones.", s.name),
         }
     }
+}
+
+/// What `hello` answers with, and the `engineInfo` event.
+fn engine_info(client: Option<String>, client_protocol: u32) -> Value {
+    json!({
+        "protocol": protocol::PROTOCOL,
+        "minProtocol": protocol::MIN_PROTOCOL,
+        "engine": "rust",
+        "version": update::current(),
+        "capabilities": protocol::capabilities(),
+        "schemaVersion": super::settings::SCHEMA_VERSION,
+        "client": client,
+        "clientProtocol": client_protocol,
+    })
 }
 
 fn source_layout_text(s: Option<&DeviceInfo>) -> String {
