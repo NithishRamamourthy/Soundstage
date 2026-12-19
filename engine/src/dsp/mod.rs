@@ -1,6 +1,7 @@
 //! Turning speaker channels into two ears: the speaker layout, the head-pose source, the
 //! two renderers (a mathematical head model and measured ear responses) and the tone match.
 
+pub mod convolve;
 pub mod fft;
 pub mod hrtf;
 pub mod hrtf_set;
