@@ -552,6 +552,8 @@ impl Mixer {
     /// Five times a second on the command thread. Scans only when something needs it.
     pub fn tick(&mut self, cfg: &mut MixerConfig, ctx: &Context) -> Outcome {
         let now = Instant::now();
+        // Settings can change outside the mixer's own commands (a profile was applied).
+        self.sources.set_wanted(process_loopback_supported() && wants_any(cfg));
         let subscribed = self.sub.active(now);
         let separating = self.captures.iter().any(Option::is_some) || !self.lingering.is_empty() || (ctx.live && self.sources.wanted());
         let watching = self.solo.is_some() || (self.scanned_at.is_none() && !cfg.restore.is_empty()) || separating;
