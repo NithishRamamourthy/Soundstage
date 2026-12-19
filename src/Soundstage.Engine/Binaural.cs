@@ -18,7 +18,8 @@ namespace Soundstage.Engine
 
     sealed class FixedHead : IHeadProvider
     {
-        public double Yaw, Pitch, Roll;
+        // Tests set Yaw; Pitch and Roll stay level unless a test needs them.
+        public double Yaw, Pitch = 0, Roll = 0;
         public void GetPose(double dt, out double yaw, out double pitch, out double roll)
         {
             yaw = Yaw; pitch = Pitch; roll = Roll;

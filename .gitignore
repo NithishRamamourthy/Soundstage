@@ -9,10 +9,17 @@ dist/
 publish/
 *.msi
 
-# Third-party binaries are downloaded, not committed (see README).
-third_party/
+# The bundled sony-head-tracker.exe (src/Soundstage.Engine/Assets) is committed on
+# purpose; see NOTICE.md. Nothing else third-party is.
 
 # Scratch
 *.log
 snap-*.png
 shot-*.png
+
+# Tauri app: dependencies, build output and the engine copied in by the build.
+app/node_modules/
+app/src-tauri/target/
+app/src-tauri/gen/
+app/src-tauri/binaries/*
+!app/src-tauri/binaries/.gitkeep

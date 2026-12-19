@@ -54,7 +54,8 @@ namespace Soundstage.Engine
         IntPtr _socket = InvalidSocket;
         Thread _reader;
         volatile bool _closed;
-        readonly object _sendLock = new object();
+        readonly object _sendLock = new object();    // one command (send + wait for ACK) at a time
+        readonly object _writeLock = new object();   // one frame on the socket at a time
         readonly AutoResetEvent _ackEvent = new AutoResetEvent(false);
         byte _sequence;
 
@@ -104,7 +105,7 @@ namespace Soundstage.Engine
                 if (!IsOpen) return false;
                 byte[] frame = Encode(type, _sequence, payload);
                 _ackEvent.Reset();
-                if (send(_socket, frame, frame.Length, 0) != frame.Length) return false;
+                if (!Write(frame)) return false;
                 // The acknowledgement carries the next sequence number we must use; the
                 // reader adopts it. Replies can arrive before the ACK, so they are
                 // delivered independently of this wait.
@@ -206,9 +207,36 @@ namespace Soundstage.Engine
             }
             // Every command must be acknowledged with the complement of its sequence number.
             byte[] ack = Encode(TypeAck, (byte)(1 - m.Sequence), new byte[0]);
-            send(_socket, ack, ack.Length, 0);
+            Write(ack);
             Action<SonyMessage> h = Received;
             if (h != null) h(m);
+        }
+
+        /// <summary>Writes one whole frame. The reader thread sends ACKs while a command may be
+        /// going out on another thread; the lock keeps the two frames from interleaving.</summary>
+        bool Write(byte[] frame)
+        {
+            lock (_writeLock)
+            {
+                IntPtr s = _socket;
+                if (s == InvalidSocket) return false;
+                int sent = 0;
+                while (sent < frame.Length)
+                {
+                    byte[] rest = sent == 0 ? frame : SubArray(frame, sent);
+                    int n = send(s, rest, rest.Length, 0);
+                    if (n <= 0) return false;
+                    sent += n;
+                }
+                return true;
+            }
+        }
+
+        static byte[] SubArray(byte[] a, int start)
+        {
+            byte[] r = new byte[a.Length - start];
+            Array.Copy(a, start, r, 0, r.Length);
+            return r;
         }
 
         public void Dispose()
