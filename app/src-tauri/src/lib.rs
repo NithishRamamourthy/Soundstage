@@ -46,6 +46,33 @@ fn shortcuts() -> [(Shortcut, &'static str); 3] {
     ]
 }
 
+/// Keeps the window inside the screen's usable area. On a small laptop screen at 125% or
+/// 150% display scaling, the default 1180x780 window is taller than the space above the
+/// taskbar, which cuts off the bottom of every page.
+fn fit_to_work_area(w: &tauri::WebviewWindow) {
+    let monitor = match w.current_monitor() {
+        Ok(Some(m)) => m,
+        _ => match w.primary_monitor() {
+            Ok(Some(m)) => m,
+            _ => return,
+        },
+    };
+    let area = monitor.work_area();
+    let margin = (16.0 * monitor.scale_factor()).round() as u32;
+    let max_w = area.size.width.saturating_sub(margin * 2);
+    let max_h = area.size.height.saturating_sub(margin * 2);
+    let Ok(size) = w.outer_size() else { return };
+    if max_w == 0 || max_h == 0 || (size.width <= max_w && size.height <= max_h) {
+        return;
+    }
+    let width = size.width.min(max_w);
+    let height = size.height.min(max_h);
+    let _ = w.set_size(tauri::PhysicalSize::new(width, height));
+    let x = area.position.x + ((area.size.width - width) / 2) as i32;
+    let y = area.position.y + ((area.size.height - height) / 2) as i32;
+    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -298,6 +325,9 @@ pub fn run() {
             quit_app
         ])
         .setup(|app| {
+            if let Some(w) = app.get_webview_window("main") {
+                fit_to_work_area(&w);
+            }
             build_tray(app.handle())?;
             app.state::<Engine>().start(app.handle(), on_engine_message);
             Ok(())
