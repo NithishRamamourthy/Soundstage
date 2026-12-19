@@ -1,0 +1,131 @@
+# Hardware testing procedure
+
+The automated tests run without audio devices, Bluetooth or a head-tracking sensor. This
+procedure covers what they cannot. **As of 19 December 2026 none of these tests has been run
+by the project**; every result below reads "not yet run". Fill in a copy of the results
+table for each run and keep it with the release it tested (for example in the pull request
+or release notes).
+
+Record for every run: date, Soundstage version (Settings page or `soundstage-engine.exe
+--version`), engine (Rust or classic), Windows version and build (`winver`), PC model and
+CPU, Bluetooth adapter, headphone model and firmware (Headphones page), codec in use, virtual
+device (VB-CABLE, Steam Streaming Speakers, ...), its format (channels, sample rate), and the
+delay mode. Attach `%LocalAppData%\io.github.nithishramamourthy.soundstage\logs\engine.log`
+for any failure.
+
+## Setup
+
+1. Install with `Soundstage-Setup.exe` (or unzip the portable build) on Windows 11 x64.
+2. Install a virtual playback device (see [installation.md](installation.md)).
+3. Pair the headphones in Windows Settings > Bluetooth & devices and connect them.
+4. Start Soundstage, choose the headphones and the virtual device, leave **Switch the Windows
+   output for me** on unless a test says otherwise.
+
+## Tests
+
+### A. Audio path
+
+| Id | Steps | Pass when |
+|---|---|---|
+| A1 | Turn on Spatial audio, play stereo music to the virtual device. | Sound in the headphones; status "On · head tracking active"; the Windows output became the virtual device. |
+| A2 | Turn Spatial audio off. | Windows output returns to the device used before (or the headphones). |
+| A3 | Press **Play test sound** with a stereo source, then set the virtual device to 7.1 (Set up surround) and press it again. | Stereo: noise straight ahead. 7.1: bursts visit each speaker in turn, from the expected direction. |
+| A4 | Toggle **Direct** (direct compare) while music plays. | Switches between the spatial mix and plain stereo without clicks; levels similar with Match direct sound on. |
+| A5 | Step through every ear profile while the test sound plays. | Each loads without a gap longer than a restart; no error. |
+| A6 | Set room to 0 %, 50 %, 100 %. | Audible change, no clicks or level jumps. |
+| A7 | For each delay mode, measure the delay from the virtual device to the headphones' wired-equivalent (loopback recording or a clap test) and note the **Delay added** value the app shows. | Record measured and reported values; the app's value is the engine's own estimate of its queue, not including Bluetooth. |
+
+### B. Head tracking
+
+| Id | Steps | Pass when |
+|---|---|---|
+| B1 | With Spatial audio on, turn your head 90 degrees left and right. | The scene stays fixed in the room; the head view follows; the Head tracker row shows about 25 updates/s or more. |
+| B2 | Press **Recentre** (or Ctrl+Alt+R) facing a new direction. | That direction becomes front. |
+| B3 | Leave the head turned 30 degrees for 30 s with **Auto recentre** on, then off. | On: front drifts slowly toward the head. Off: no drift beyond the sensor's own. |
+| B4 | **Motion prediction** 0 ms vs 100 ms vs 250 ms with quick head turns. | Note perceived lag and overshoot. |
+| B5 | Restart Windows with the headphones paired; if the head view does not move, press **Fix tracker**. | One administrator prompt; tracking resumes. Declining the prompt shows "The tracker repair needs administrator permission, and Windows did not get it." |
+
+### C. Bluetooth and headphone controls
+
+| Id | Steps | Pass when |
+|---|---|---|
+| C1 | Open the Headphones page. | Model, firmware, battery and codec shown. |
+| C2 | Switch noise cancelling / ambient / off, move ambient level, toggle focus on voice and auto ambient. | Headphones change accordingly; the page follows changes made on the headphones themselves. |
+| C3 | Pick EQ presets and move bands. | Audible change; values survive reopening the page. |
+| C4 | Toggle speak-to-chat, DSEE, pause when taken off, the listed switches; change auto power off, connection priority and volume. | Each takes effect; no "The headphones did not accept that change." |
+| C5 | Power off from the app. | Confirmation asked; headphones power off. |
+| C6 | Turn the headphones off and on again during playback (and walk out of range and back). | Status shows the disconnect; Spatial audio stops and Windows output is restored; within about 5-10 s of reconnecting, audio and controls resume by themselves (resume gives up after 3 failed attempts, so note if it does). |
+| C7 | Repeat C6 with the headphones connected to a phone as well (multipoint). | Note behaviour; multipoint switching is not implemented. |
+
+### D. Windows audio device changes
+
+| Id | Steps | Pass when |
+|---|---|---|
+| D1 | During playback, change the virtual device from stereo to 7.1 in the Sound control panel. | The engine restarts with the new layout (channel meters change). |
+| D2 | During playback, change the headphones' or virtual device's default format (sample rate). | Playback continues or restarts by itself; note any error text. |
+| D3 | Disable and re-enable the virtual device. | Error shown, then resume; or note what is needed. |
+| D4 | Plug in another output (USB or HDMI) and make it the Windows default during playback. | Note what happens (there are no device-change notifications at v0.5.0). |
+| D5 | With **Switch the Windows output for me** off, follow the hint to choose the virtual device manually. | Works; turning Spatial audio off leaves the Windows output alone. |
+
+### E. Endurance and power
+
+| Id | Steps | Pass when |
+|---|---|---|
+| E1 | Play for 2 hours with Lowest delay. | No audible dropouts, or record the **Dropouts** count shown and whether **Delay added** grew. Note CPU in Task Manager. |
+| E2 | Sleep the PC during playback, wake it. | Soundstage recovers (or shows a clear error); Windows output is a real device. |
+| E3 | Hibernate / restart with Spatial audio left on. | On next start with autostart, spatial audio resumes when the headphones connect. |
+| E4 | Kill `soundstage-engine.exe` in Task Manager twice within 20 s. | The app restarts it, then switches to the classic engine with a message. |
+| E5 | Switch engines in Settings while playing. | The other engine takes over; settings unchanged. |
+
+### F. Install
+
+| Id | Steps | Pass when |
+|---|---|---|
+| F1 | Install on a clean Windows 11 user account. | No administrator prompt; Start Menu shortcut; SmartScreen warning expected (unsigned). |
+| F2 | Upgrade over the previous release. | Settings kept. |
+| F3 | Uninstall. | App removed; `%AppData%\Soundstage\settings.json` kept. |
+| F4 | Portable zip from a folder with spaces in its path. | Runs; both engines found; ear profiles listed (21). |
+
+## Models
+
+Run the whole procedure on the WH-1000XM6 (the model the code was written against). For any
+other Sony model, run at least A1, B1, B5, C1-C6 and E1 and add a row to
+[compatibility.md](compatibility.md).
+
+## Results template
+
+| Id | WH-1000XM6, Rust engine | WH-1000XM6, classic engine | Other model: ______ | Notes |
+|---|---|---|---|---|
+| A1 | not yet run | not yet run | not yet run | |
+| A2 | not yet run | not yet run | not yet run | |
+| A3 | not yet run | not yet run | not yet run | |
+| A4 | not yet run | not yet run | not yet run | |
+| A5 | not yet run | not yet run | not yet run | |
+| A6 | not yet run | not yet run | not yet run | |
+| A7 | not yet run | not yet run | not yet run | measured: ___ ms, reported: ___ ms |
+| B1 | not yet run | not yet run | not yet run | |
+| B2 | not yet run | not yet run | not yet run | |
+| B3 | not yet run | not yet run | not yet run | |
+| B4 | not yet run | not yet run | not yet run | |
+| B5 | not yet run | not yet run | not yet run | |
+| C1 | not yet run | not yet run | not yet run | |
+| C2 | not yet run | not yet run | not yet run | |
+| C3 | not yet run | not yet run | not yet run | |
+| C4 | not yet run | not yet run | not yet run | |
+| C5 | not yet run | not yet run | not yet run | |
+| C6 | not yet run | not yet run | not yet run | |
+| C7 | not yet run | not yet run | not yet run | |
+| D1 | not yet run | not yet run | not yet run | |
+| D2 | not yet run | not yet run | not yet run | |
+| D3 | not yet run | not yet run | not yet run | |
+| D4 | not yet run | not yet run | not yet run | |
+| D5 | not yet run | not yet run | not yet run | |
+| E1 | not yet run | not yet run | not yet run | underruns: ___ |
+| E2 | not yet run | not yet run | not yet run | |
+| E3 | not yet run | not yet run | not yet run | |
+| E4 | not yet run | n/a | n/a | |
+| E5 | not yet run | not yet run | n/a | |
+| F1 | not yet run | n/a | n/a | |
+| F2 | not yet run | n/a | n/a | |
+| F3 | not yet run | n/a | n/a | |
+| F4 | not yet run | n/a | n/a | |
