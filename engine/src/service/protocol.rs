@@ -55,10 +55,17 @@ const CAPABILITIES: &[&str] = &[
     "fx.spectrum",
     "room.acoustics",
     "room.impulseResponse",
+    "mixer.sessions",
+    "mixer.groups",
 ];
 
 pub fn capabilities() -> Vec<&'static str> {
-    CAPABILITIES.to_vec()
+    let mut c = CAPABILITIES.to_vec();
+    // Depends on the Windows build, so it is decided at run time.
+    if crate::mixer::process_loopback_supported() {
+        c.push("mixer.processLoopback");
+    }
+    c
 }
 
 static OUT: Mutex<()> = Mutex::new(());
@@ -519,6 +526,15 @@ fn spec(cmd: &str) -> Option<Spec> {
         "profile.duplicate" | "profile.rename" => &[("name", Str, true), ("newName", Str, true)],
         "profile.import" => &[("path", Str, true), ("name", Str, false), ("overwrite", Bool, false)],
         "profile.export" => &[("name", Str, true), ("path", Str, true), ("overwrite", Bool, false)],
+        "mixer.list" => &[],
+        "mixer.subscribe" => &[("on", Bool, true)],
+        "mixer.setVolume" => &[("pid", Num, false), ("sessionKey", Str, false), ("volume", Num, true)],
+        "mixer.setMute" => &[("pid", Num, false), ("sessionKey", Str, false), ("mute", Bool, true)],
+        "mixer.setSolo" => &[("pid", Num, true), ("on", Bool, true)],
+        "mixer.setApp" => &[("exe", Str, true), ("reset", Bool, false), ("mute", Bool, false)],
+        "mixer.setGroup" => &[("name", Str, true), ("newName", Str, false), ("azimuth", Num, false), ("elevation", Num, false), ("distance", Num, false), ("gainDb", Num, false), ("width", Num, false), ("spatialise", Bool, false)],
+        "mixer.removeGroup" => &[("name", Str, true)],
+        "mixer.setRule" => &[("exe", Str, true), ("group", Str, true)],
         _ => return None,
     })
 }

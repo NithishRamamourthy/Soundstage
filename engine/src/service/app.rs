@@ -22,6 +22,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod mixer_cmds;
 mod spatial_cmds;
 
 /// The spatial.* and hrtf.* commands (see app/spatial_cmds.rs).
@@ -79,6 +80,10 @@ pub struct AppService {
     speaker_test: Option<u32>,
     /// The speaker the next test session should use.
     speaker_test_next: Option<u32>,
+    /// Per-app mixer and routing (see mixer/ and app/mixer_cmds.rs).
+    mixer: crate::mixer::Mixer,
+    /// The reply for the `mixer.*` command just run.
+    mixer_reply: Option<Result<Value, CmdError>>,
 }
 
 fn contains_ci(hay: &str, needle: &str) -> bool {
@@ -98,7 +103,9 @@ impl AppService {
             EngineEvent::Log(m) => log(&m),
         });
         let engine = Arc::new(EngineHost::new(events));
-        let settings = AppSettings::load();
+        let mut settings = AppSettings::load();
+        settings.mixer.sanitize();
+        let mixer = crate::mixer::Mixer::new(engine.app_sources.clone(), &settings.mixer);
         let fx = crate::dsp::fx::FxHandle::new(&settings.processing, &settings.room);
         let app = AppService {
             engine,
@@ -132,6 +139,8 @@ impl AppService {
             fx,
             speaker_test: None,
             speaker_test_next: None,
+            mixer,
+            mixer_reply: None,
         };
         app.engine.render.set_room((app.settings.room_percent.clamp(0.0, 100.0) / 100.0) as f32);
         app.engine.render.set_match_direct(app.settings.match_direct);
@@ -200,6 +209,8 @@ impl AppService {
         let p = self.poster.clone();
         self.every(Duration::from_millis(1000), move || p.post(|a| a.diagnostics_tick()));
         let p = self.poster.clone();
+        self.every(Duration::from_millis(200), move || p.post(|a| a.mixer_tick()));
+        let p = self.poster.clone();
         match DeviceWatcher::start(Arc::new(move |e| p.post(move |a| a.on_device_event(e)))) {
             Ok(w) => self.watcher = Some(w),
             Err(e) => log(&format!("device notifications unavailable: {}", e)),
@@ -244,6 +255,15 @@ impl AppService {
                 return;
             }
             poster.post(move |s| s.handle_fx(&a));
+            return;
+        }
+        if cmd.starts_with("mixer.") {
+            if !crate::mixer::COMMANDS.contains(&cmd.as_str()) {
+                protocol::mark_unknown_command();
+                log(&format!("unknown command: {}", cmd));
+                return;
+            }
+            poster.post(move |s| s.handle_mixer(&a));
             return;
         }
         if cmd.starts_with("tracking.") {
@@ -419,6 +439,7 @@ impl AppService {
             "hrtf.preview" => Ok(json!({ "playing": self.testing, "id": self.settings.ear_profile })),
             c if c.starts_with("fx.") || c.starts_with("room.") => Ok(crate::dsp::fx::control::state_json(&self.fx, &self.settings.processing, &self.settings.room, None, None)),
             "tracking.setConfig" => Ok(json!({ "trackingConfig": self.settings.tracking_config.sanitized().to_json() })),
+            c if c.starts_with("mixer.") => self.mixer_reply.take().unwrap_or_else(|| Ok(json!({}))),
             _ => Ok(json!({})),
         }
     }
@@ -495,6 +516,9 @@ impl AppService {
     /// profile this build lacks, keeps the current choice and is listed in "notes".
     fn apply_profile(&mut self, map: &serde_json::Map<String, Value>) -> Result<Value, CmdError> {
         let mut next = profiles::merged(&self.settings, map)?;
+        // A solo's pending undo list is the moment's state, not part of a profile.
+        next.mixer.restore = self.settings.mixer.restore.clone();
+        next.mixer.sanitize();
         let mut notes: Vec<String> = Vec::new();
         let present = |id: &Option<String>| id.as_ref().map(|id| self.devices.iter().any(|d| &d.id == id)).unwrap_or(false);
         if next.output_id != self.settings.output_id && !present(&next.output_id) {
@@ -1180,6 +1204,8 @@ impl AppService {
     fn shutdown(&mut self) {
         self.timers_stop.store(true, Ordering::SeqCst);
         self.headphones.shutdown();
+        // Undo a solo's mutes and stop separate app captures.
+        self.mixer.shutdown(&mut self.settings.mixer);
         // Leave Windows playing to a real device, not to a capture device nobody reads
         // (also while waiting to restart after a fault).
         if self.is_on || self.recovery.is_recovering() {
