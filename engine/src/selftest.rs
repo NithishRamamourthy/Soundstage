@@ -47,6 +47,7 @@ pub fn run() -> i32 {
     layouts(&mut t);
     convolution(&mut t);
     ear_profiles(&mut t);
+    processing(&mut t);
     profile_library(&mut t);
     if t.failures == 0 {
         println!("PASS");
@@ -443,6 +444,13 @@ fn check(t: &mut Tally, name: &str, layout: SpeakerLayout, channel: usize, yaw: 
     println!("{:<38}{:>8.1}{:>16}        {}  {}", name, ild, best_lag, expect, t.check(ok));
 }
 
+/// The processing chain after the renderer (dsp/fx): bypass, safety limiter, wrapper.
+fn processing(t: &mut Tally) {
+    println!("== processing chain ==");
+    for (name, ok) in crate::dsp::fx::selftest() {
+        println!("{}   {}", name, t.check(ok));
+    }
+}
 /// Speaker layouts: 7.1.4 height speakers land on the right side and above, a preset
 /// silences the channels it has no speaker for, and a live layout change and ear
 /// profile swap reach a running renderer.

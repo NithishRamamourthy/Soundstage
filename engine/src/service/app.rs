@@ -27,6 +27,9 @@ mod spatial_cmds;
 /// The spatial.* and hrtf.* commands (see app/spatial_cmds.rs).
 const SPATIAL_COMMANDS: &[&str] = &["spatial.getLayout", "spatial.setLayout", "spatial.testSpeaker", "hrtf.list", "hrtf.validate", "hrtf.import", "hrtf.export", "hrtf.remove", "hrtf.preview"];
 
+/// The fx.* and room.* commands (see dsp/fx/control.rs).
+const FX_COMMANDS: &[&str] = &["fx.get", "fx.set", "fx.reset", "fx.presets", "fx.savePreset", "fx.deletePreset", "fx.import", "fx.export", "fx.spectrum", "room.get", "room.set", "room.compare", "room.importIr", "room.clearIr"];
+
 pub type Job = Box<dyn FnOnce(&mut AppService) + Send>;
 
 #[derive(Clone)]
@@ -70,6 +73,8 @@ pub struct AppService {
     tracking: Arc<AtomicBool>,
     timers_stop: Arc<AtomicBool>,
     done: bool,
+    /// Control side of the processing chain and room stage (dsp/fx, dsp/room).
+    fx: crate::dsp::fx::FxHandle,
     /// The speaker the test sound is playing from (a channel-mask bit), if any.
     speaker_test: Option<u32>,
     /// The speaker the next test session should use.
@@ -94,6 +99,7 @@ impl AppService {
         });
         let engine = Arc::new(EngineHost::new(events));
         let settings = AppSettings::load();
+        let fx = crate::dsp::fx::FxHandle::new(&settings.processing, &settings.room);
         let app = AppService {
             engine,
             settings,
@@ -123,11 +129,14 @@ impl AppService {
             tracking: Arc::new(AtomicBool::new(true)),
             timers_stop: Arc::new(AtomicBool::new(false)),
             done: false,
+            fx,
             speaker_test: None,
             speaker_test_next: None,
         };
         app.engine.render.set_room((app.settings.room_percent.clamp(0.0, 100.0) / 100.0) as f32);
         app.engine.render.set_match_direct(app.settings.match_direct);
+        app.engine.set_fx(app.fx.clone());
+        app.apply_builtin_room();
         app.engine.render.spatial.publish_layout(app.settings.spatial.clone().validated().unwrap_or_default().resolve());
         app.apply_pose_settings();
         (app, rx)
@@ -226,6 +235,15 @@ impl AppService {
         let cmd = a.cmd();
         if cmd.starts_with("hp.") {
             headphones.handle(&a);
+            return;
+        }
+        if cmd.starts_with("fx.") || cmd.starts_with("room.") {
+            if !FX_COMMANDS.contains(&cmd.as_str()) {
+                protocol::mark_unknown_command();
+                log(&format!("unknown command: {}", cmd));
+                return;
+            }
+            poster.post(move |s| s.handle_fx(&a));
             return;
         }
         if cmd.starts_with("tracking.") {
@@ -398,6 +416,7 @@ impl AppService {
             "spatial.getLayout" | "spatial.setLayout" => Ok(self.spatial_state()),
             "hrtf.list" | "hrtf.import" | "hrtf.remove" => Ok(json!({ "earProfile": self.settings.ear_profile, "earProfiles": crate::dsp::hrtf_set::profiles().iter().map(|p| p.summary_json()).collect::<Vec<_>>() })),
             "hrtf.preview" => Ok(json!({ "playing": self.testing, "id": self.settings.ear_profile })),
+            c if c.starts_with("fx.") || c.starts_with("room.") => Ok(crate::dsp::fx::control::state_json(&self.fx, &self.settings.processing, &self.settings.room, None, None)),
             "tracking.setConfig" => Ok(json!({ "trackingConfig": self.settings.tracking_config.sanitized().to_json() })),
             _ => Ok(json!({})),
         }
@@ -507,9 +526,14 @@ impl AppService {
         if source_changed {
             self.source = self.devices.iter().find(|d| Some(&d.id) == self.settings.source_id.as_ref()).cloned();
         }
-        self.engine.render.set_room((self.settings.room_percent / 100.0) as f32);
         self.engine.render.set_match_direct(self.settings.match_direct);
         self.apply_pose_settings();
+        // Processing chain, room stage and speaker layout apply live.
+        self.settings.processing.sanitize();
+        self.settings.room.sanitize();
+        self.fx.update(&self.settings.processing, &self.settings.room);
+        self.apply_builtin_room();
+        self.publish_spatial();
         if route && self.is_on {
             self.route_output_to_source();
         }
@@ -555,6 +579,7 @@ impl AppService {
             "roomPercent" => {
                 self.settings.room_percent = number.unwrap_or(15.0).round().clamp(0.0, 100.0);
                 self.engine.render.set_room((self.settings.room_percent / 100.0) as f32);
+                self.apply_builtin_room();
             }
             "tracking" => {
                 self.settings.tracking = flag;
@@ -594,6 +619,27 @@ impl AppService {
         }
         self.settings.save();
         self.emit_state();
+    }
+
+    /// The built-in room plays only with the "Classic" room preset; any other room preset
+    /// or an impulse response uses the processing chain's room stage instead.
+    fn apply_builtin_room(&self) {
+        let amount = crate::dsp::room::builtin_room_amount(&self.settings.room, self.settings.room_percent, self.fx.ir_loaded());
+        self.engine.render.set_room(amount);
+    }
+
+    /// Runs an `fx.` or `room.` command (see dsp/fx/control.rs and docs/dsp-and-room.md).
+    fn handle_fx(&mut self, a: &Args) {
+        let out = crate::dsp::fx::control::handle(&self.fx, &mut self.settings.processing, &mut self.settings.room, a);
+        if out.room_changed {
+            self.apply_builtin_room();
+        }
+        if out.save {
+            self.settings.save();
+        }
+        if let Some(e) = out.error {
+            protocol::mark_rejected(e);
+        }
     }
 
     /// Head tracking commands (see docs/head-tracking.md).

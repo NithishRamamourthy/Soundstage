@@ -49,6 +49,10 @@ const CAPABILITIES: &[&str] = &[
     "spatial.layouts",
     "spatial.liveSwitch",
     "hrtf.library",
+    "fx.chain",
+    "fx.spectrum",
+    "room.acoustics",
+    "room.impulseResponse",
 ];
 
 pub fn capabilities() -> Vec<&'static str> {
@@ -502,6 +506,10 @@ fn spec(cmd: &str) -> Option<Spec> {
         "hrtf.export" => &[("id", Str, true), ("path", Str, true), ("overwrite", Bool, false)],
         "hrtf.remove" => &[("id", Str, true)],
         "hrtf.preview" => &[("id", Str, false), ("stop", Bool, false)],
+        "fx.get" | "fx.reset" | "fx.presets" | "room.get" | "room.clearIr" => &[],
+        "fx.savePreset" | "fx.deletePreset" => &[("name", Str, true)],
+        "fx.import" | "fx.export" | "room.importIr" => &[("path", Str, true)],
+        "fx.spectrum" | "room.compare" => &[("on", Bool, true)],
         "profile.list" => &[],
         "profile.create" => &[("name", Str, true), ("from", Str, false)],
         "profile.apply" | "profile.delete" | "profile.saveCurrent" => &[("name", Str, true)],
