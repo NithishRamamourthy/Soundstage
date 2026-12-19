@@ -14,6 +14,7 @@ mod bt;
 mod dsp;
 mod engine;
 mod pose;
+mod resample;
 mod ring;
 mod selftest;
 mod service;
