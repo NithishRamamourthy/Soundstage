@@ -7,8 +7,12 @@ use super::profiles;
 use super::protocol::{self, emit, log, Args, CmdError, Code, Responder};
 use super::settings::AppSettings;
 use super::update;
+use crate::devices::{DeviceEvent, DeviceWatcher};
+use crate::diag::{unix_ms, EngineState, ErrorRecord, Monitor};
 use crate::dsp::SpeakerLayout;
 use crate::engine::{EngineEvent, EngineHost, EngineOptions};
+use crate::fault::{default_message, Fault, FaultReason, Side};
+use crate::recovery::{Decision, Recovery};
 use crate::ring::LatencyMode;
 use crate::wasapi::{self, layout_name, DeviceInfo};
 use serde_json::{json, Value};
@@ -47,8 +51,15 @@ pub struct AppService {
     error: Option<String>,
     status_text: String,
     status_kind: &'static str,
-    resume_failures: u32,
     faults_this_session: u32,
+    /// When to restart live audio after it stopped by itself, and its history.
+    recovery: Recovery,
+    /// Diagnostics: rolled-up audio counters, error and device-event history.
+    monitor: Monitor,
+    /// Windows device notifications (None if they could not be registered).
+    watcher: Option<DeviceWatcher>,
+    /// When each device last reported a format change.
+    format_changes: HashMap<String, Instant>,
     update: Option<(String, String)>,
     pub headphones: HeadphonesService,
     tracking: Arc<AtomicBool>,
@@ -69,7 +80,7 @@ impl AppService {
             EngineEvent::StateChanged => p2.post(|a| a.on_engine_state_changed()),
             // Remember which session faulted: by the time the command thread handles it, a
             // new session may already be running.
-            EngineEvent::Faulted { session, message } => p2.post(move |a| a.on_engine_faulted(session, message)),
+            EngineEvent::Faulted { session, fault } => p2.post(move |a| a.on_engine_faulted(session, fault)),
             EngineEvent::Log(m) => log(&m),
         });
         let engine = Arc::new(EngineHost::new(events));
@@ -93,8 +104,11 @@ impl AppService {
             error: super::settings::take_load_issue(),
             status_text: "Off".into(),
             status_kind: "idle",
-            resume_failures: 0,
             faults_this_session: 0,
+            recovery: Recovery::default(),
+            monitor: Monitor::default(),
+            watcher: None,
+            format_changes: HashMap::new(),
             update: None,
             headphones: HeadphonesService::new(),
             tracking: Arc::new(AtomicBool::new(true)),
@@ -149,10 +163,23 @@ impl AppService {
         }
         let p = self.poster.clone();
         self.every(Duration::from_millis(200), move || p.post(|a| a.update_running_status()));
+        // Restarts after a fault are timed here (and triggered at once by device
+        // notifications); diagnostics roll up once a second.
         let p = self.poster.clone();
-        self.every(Duration::from_millis(4000), move || p.post(|a| a.try_resume()));
+        self.every(Duration::from_millis(250), move || p.post(|a| a.recovery_tick()));
+        let p = self.poster.clone();
+        self.every(Duration::from_millis(1000), move || p.post(|a| a.diagnostics_tick()));
+        let p = self.poster.clone();
+        match DeviceWatcher::start(Arc::new(move |e| p.post(move |a| a.on_device_event(e)))) {
+            Ok(w) => self.watcher = Some(w),
+            Err(e) => log(&format!("device notifications unavailable: {}", e)),
+        }
         if self.settings.spatial_on && self.output.is_some() && self.source.is_some() {
             self.set_spatial(true);
+        } else if self.settings.spatial_on {
+            // Left on last time, but a device is missing: wait for it.
+            let reason = if self.output.is_none() { FaultReason::OutputMissing } else { FaultReason::SourceMissing };
+            self.recovery.on_fault(Instant::now(), reason);
         }
         self.emit_state();
         self.headphones.start();
@@ -235,6 +262,15 @@ impl AppService {
                 } else {
                     poster.post(move |s| s.set_setting(&key, flag, number));
                 }
+            }
+            "audio.diagnostics" => poster.post(|s| s.emit_diagnostics()),
+            "audio.retry" => poster.post(|s| s.retry_now()),
+            "audio.setBuffering" => {
+                let queue = a.num("queueMs");
+                let max_queue = a.num("maxQueueMs");
+                let output = a.num("outputMs");
+                let adaptive = a.0.get("adaptive").and_then(Value::as_bool);
+                poster.post(move |s| s.set_buffering(queue, max_queue, output, adaptive));
             }
             "shutdown" => poster.post(|s| s.shutdown()),
             other => {
@@ -552,8 +588,10 @@ impl AppService {
     fn apply_devices(&mut self, found: Vec<DeviceInfo>) {
         let channels_before = self.source.as_ref().map(|s| s.channels).unwrap_or(0);
         let source_before = self.source.as_ref().map(|s| s.id.clone());
-        let out_id = self.output.as_ref().map(|d| d.id.clone()).or_else(|| self.settings.output_id.clone());
-        let src_id = self.source.as_ref().map(|d| d.id.clone()).or_else(|| self.settings.source_id.clone());
+        // The user's saved choice wins, so the chosen devices are picked again when they
+        // come back after a stand-in was used.
+        let out_id = self.settings.output_id.clone().or_else(|| self.output.as_ref().map(|d| d.id.clone()));
+        let src_id = self.settings.source_id.clone().or_else(|| self.source.as_ref().map(|d| d.id.clone()));
         self.devices = found;
         let by_name = |needle: &str| self.devices.iter().find(|d| contains_ci(&d.name, needle)).cloned();
         let output = self
@@ -618,6 +656,9 @@ impl AppService {
     /// Turns live spatial audio on or off. Turning it on always replaces whatever is
     /// playing, the test sound included.
     fn set_spatial(&mut self, on: bool) {
+        // The user decides now: any pending automatic restart is over.
+        let was_recovering = self.recovery.is_recovering();
+        self.recovery.cancel(Instant::now());
         if on {
             self.testing = false;
             self.is_on = true;
@@ -632,8 +673,12 @@ impl AppService {
             if !self.testing {
                 self.engine.stop();
             }
-            if was_on {
+            if was_on || self.error.is_some() {
                 self.restore_output();
+            }
+            if was_recovering {
+                // The fault it was recovering from no longer matters once switched off.
+                self.error = None;
             }
             if !self.engine.is_running() {
                 self.update_idle_status();
@@ -648,8 +693,11 @@ impl AppService {
             self.engine.stop();
             self.update_idle_status();
         } else {
-            // The test sound replaces live audio while it plays.
-            if self.is_on {
+            // The test sound replaces live audio while it plays (or while it waits to be
+            // restarted after a fault).
+            let was_live = self.is_on || self.recovery.is_recovering();
+            self.recovery.cancel(Instant::now());
+            if was_live {
                 self.is_on = false;
                 self.settings.spatial_on = false;
                 self.settings.save();
@@ -687,15 +735,16 @@ impl AppService {
             simple_model: !self.settings.measured_model,
             ear_profile: self.settings.ear_profile.clone(),
             latency: LatencyMode::from_index(self.settings.latency as i64),
+            buffering: self.settings.buffering.clone(),
             demo_mask,
             ..Default::default()
         };
         if options.output_id.is_none() {
-            self.fail("Choose your headphones first.");
+            self.fail_or_wait("Choose your headphones first.", FaultReason::OutputMissing);
             return;
         }
         if !self.testing && options.source_id.is_none() {
-            self.fail("Choose a device to capture first.");
+            self.fail_or_wait("Choose a device to capture first.", FaultReason::SourceMissing);
             return;
         }
         self.set_status("Starting…", "idle");
@@ -715,13 +764,18 @@ impl AppService {
     }
 
     fn on_engine_state_changed(&mut self) {
+        if self.engine.is_running() && self.recovery.is_recovering() {
+            self.recovery.on_running(Instant::now());
+            self.error = None;
+            log("recovery: audio is running again");
+        }
         if !self.engine.is_running() && self.error.is_none() && !self.is_on && !self.testing {
             self.update_idle_status();
         }
         self.emit_state();
     }
 
-    fn on_engine_faulted(&mut self, session: u64, message: String) {
+    fn on_engine_faulted(&mut self, session: u64, mut fault: Fault) {
         if session != self.engine.session() {
             return; // an old session ending; not news
         }
@@ -729,7 +783,195 @@ impl AppService {
         if self.faults_this_session > 1 {
             return;
         }
-        self.fail(&message);
+        // Changing a device's format in Windows invalidates its stream; name the real cause.
+        if fault.reason == FaultReason::DeviceInvalidated && self.format_changed_recently(fault.side) {
+            fault.reason = FaultReason::FormatChanged;
+            fault.message = default_message(fault.reason, fault.side);
+        }
+        log(&format!("engine fault: {} ({}, {})", fault.message, fault.reason.code(), fault.side.code()));
+        self.monitor.record_error(ErrorRecord {
+            at_unix_ms: unix_ms(),
+            session,
+            reason: fault.reason.code(),
+            side: fault.side.code(),
+            message: fault.message.clone(),
+            hresult: fault.hresult,
+        });
+        if self.is_on && self.settings.spatial_on && !self.testing {
+            // Live audio stopped by itself: decide when to bring it back.
+            let decision = self.recovery.on_fault(Instant::now(), fault.reason);
+            self.apply_decision(decision, &fault.message);
+        } else {
+            self.fail(&fault.message);
+        }
+    }
+
+    /// A device is missing when starting: live audio waits for it (it resumes when the
+    /// device appears); the test sound just reports it.
+    fn fail_or_wait(&mut self, message: &str, reason: FaultReason) {
+        if self.is_on && self.settings.spatial_on && !self.testing {
+            let decision = self.recovery.on_fault(Instant::now(), reason);
+            self.apply_decision(decision, message);
+        } else {
+            self.fail(message);
+        }
+    }
+
+    /// Acts on what the recovery logic decided after a fault or a failed restart.
+    fn apply_decision(&mut self, decision: Decision, message: &str) {
+        match decision {
+            Decision::RetryAt(_) => {
+                // Windows stays pointed at the capture device for now, so audio comes back
+                // through the headphones the moment the session does.
+                self.is_on = false;
+                self.error = Some(message.to_string());
+                self.set_status("Reconnecting…", "warn");
+                self.emit_state();
+            }
+            Decision::GiveUp | Decision::Stop => {
+                // Long outage, or one the user has to fix: give Windows back a real
+                // device. spatial_on stays set, so it still resumes when the device returns.
+                self.is_on = true; // so fail() restores the Windows output
+                self.fail(message);
+            }
+        }
+    }
+
+    fn format_changed_recently(&self, side: Side) -> bool {
+        let id = match side {
+            Side::Output => self.output.as_ref().map(|d| d.id.clone()).or_else(|| self.settings.output_id.clone()),
+            Side::Source => self.source.as_ref().map(|d| d.id.clone()).or_else(|| self.settings.source_id.clone()),
+            Side::Engine => None,
+        };
+        id.and_then(|id| self.format_changes.get(&id)).map(|t| t.elapsed() < Duration::from_secs(3)).unwrap_or(false)
+    }
+
+    /// Four times a second: starts a restart when one is due. Never loops tightly: the
+    /// recovery logic spaces attempts at least half a second apart (unless a device
+    /// notification says the device is back).
+    fn recovery_tick(&mut self) {
+        let now = Instant::now();
+        self.recovery.tick(now);
+        if !self.recovery.due(now) {
+            return;
+        }
+        if !self.settings.spatial_on || self.testing || self.is_on {
+            self.recovery.cancel(now);
+            return;
+        }
+        self.recovery.on_attempt(now);
+        self.refresh_devices_now(false);
+        let missing = if self.output.is_none() {
+            Some(FaultReason::OutputMissing)
+        } else if self.source.is_none() {
+            Some(FaultReason::SourceMissing)
+        } else {
+            None
+        };
+        if let Some(reason) = missing {
+            let decision = self.recovery.on_fault(now, reason);
+            // After a fault, say what is missing now. Waiting since startup (left on last
+            // time, devices not there yet) stays quiet: the idle status already says so,
+            // and the device's return still resumes it after timed retries end.
+            if self.error.is_some() {
+                let message = default_message(reason, if reason == FaultReason::OutputMissing { Side::Output } else { Side::Source });
+                self.apply_decision(decision, &message);
+            }
+            return;
+        }
+        log("recovery: restarting audio");
+        self.is_on = true;
+        self.start_session();
+        self.emit_state();
+    }
+
+    /// The user asked to try again now (also after automatic retries gave up).
+    fn retry_now(&mut self) {
+        if !self.settings.spatial_on || self.testing || self.engine.is_running() {
+            return;
+        }
+        self.recovery.manual_retry(Instant::now());
+        self.recovery_tick();
+    }
+
+    fn on_device_event(&mut self, e: DeviceEvent) {
+        self.monitor.record_device_event(e.to_json());
+        if let DeviceEvent::FormatChanged { id } = &e {
+            self.format_changes.insert(id.clone(), Instant::now());
+        }
+        // Keep the device list current (names, channel counts, devices coming and going).
+        self.refresh_devices(false);
+        let ids = [
+            self.output.as_ref().map(|d| d.id.clone()).or_else(|| self.settings.output_id.clone()),
+            self.source.as_ref().map(|d| d.id.clone()).or_else(|| self.settings.source_id.clone()),
+        ];
+        if ids.iter().flatten().any(|id| e.takes_away(id)) {
+            log(&format!("device {}: {}", e.kind(), e.id().unwrap_or("")));
+        }
+        let back = ids.iter().flatten().any(|id| e.brings_back(id));
+        if back && self.settings.spatial_on && !self.is_on && !self.testing && self.recovery.on_device_back(Instant::now()) {
+            log(&format!("recovery: device {} ({}), trying now", e.kind(), e.id().unwrap_or("")));
+            self.recovery_tick();
+        }
+    }
+
+    fn set_buffering(&mut self, queue: Option<f64>, max_queue: Option<f64>, output: Option<f64>, adaptive: Option<bool>) {
+        let before = self.settings.buffering.clone();
+        self.settings.buffering.apply(queue, max_queue, output, adaptive);
+        if self.settings.buffering != before {
+            self.settings.save();
+            self.restart_if_running();
+        }
+        self.emit_state();
+    }
+
+    fn engine_state(&self) -> EngineState {
+        if self.engine.is_running() {
+            EngineState::Running
+        } else if self.recovery.is_recovering() {
+            EngineState::Recovering
+        } else if self.error.is_some() {
+            EngineState::Faulted
+        } else if self.is_on || self.testing {
+            EngineState::Starting
+        } else {
+            EngineState::Idle
+        }
+    }
+
+    /// Once a second: rolls the audio counters up and, while audio runs or is being
+    /// brought back, sends a diagnostics snapshot.
+    fn diagnostics_tick(&mut self) {
+        if let Some(v) = self.engine.view() {
+            if v.running {
+                self.monitor.roll(&v);
+            }
+        }
+        if self.engine.is_running() || self.recovery.is_recovering() {
+            self.emit_diagnostics();
+        }
+    }
+
+    fn emit_diagnostics(&self) {
+        let device = |id: Option<String>, name: Option<String>| -> Value {
+            match id {
+                Some(id) => json!({
+                    "id": id,
+                    "name": name.or_else(|| wasapi::device_name(&id)),
+                    "state": wasapi::device_state(&id).map(|s| s.name()).unwrap_or("unknown"),
+                }),
+                None => Value::Null,
+            }
+        };
+        let devices = json!({
+            "output": device(self.output.as_ref().map(|d| d.id.clone()).or_else(|| self.settings.output_id.clone()), self.output.as_ref().map(|d| d.name.clone())),
+            "source": device(self.source.as_ref().map(|d| d.id.clone()).or_else(|| self.settings.source_id.clone()), self.source.as_ref().map(|d| d.name.clone())),
+            "windowsDefaultId": wasapi::default_render_id(),
+            "notifications": self.watcher.is_some(),
+        });
+        let view = self.engine.view();
+        let snap = self.monitor.snapshot(self.engine_state(), view.as_ref(), self.recovery.to_json(Instant::now()), devices);
+        emit("diagnostics", snap);
     }
 
     fn fail(&mut self, message: &str) {
@@ -739,24 +981,9 @@ impl AppService {
             self.is_on = false;
             self.restore_output();
         }
-        self.resume_failures += 1;
         self.error = Some(message.to_string());
         self.set_status("Stopped", "error");
         self.emit_state();
-    }
-
-    fn try_resume(&mut self) {
-        if self.is_on && self.engine.is_running() && self.since_start.elapsed().as_secs_f64() > 10.0 {
-            self.resume_failures = 0;
-        }
-        // Give up after repeated failures so a persistent problem does not loop forever.
-        if !self.settings.spatial_on || self.is_on || self.testing || self.resume_failures >= 3 {
-            return;
-        }
-        self.refresh_devices_now(false);
-        if self.output.is_some() && self.source.is_some() && !self.is_on && !self.testing {
-            self.set_spatial(true);
-        }
     }
 
     fn fix_tracker(&mut self) {
@@ -824,10 +1051,12 @@ impl AppService {
     fn shutdown(&mut self) {
         self.timers_stop.store(true, Ordering::SeqCst);
         self.headphones.shutdown();
-        // Leave Windows playing to a real device, not to a capture device nobody reads.
-        if self.is_on {
+        // Leave Windows playing to a real device, not to a capture device nobody reads
+        // (also while waiting to restart after a fault).
+        if self.is_on || self.recovery.is_recovering() {
             self.restore_output();
         }
+        self.watcher = None;
         self.settings.save();
         self.engine.stop();
         emit("bye", Value::Null);
@@ -891,6 +1120,8 @@ impl AppService {
                 "testing": self.testing,
                 "directCompare": self.direct_compare,
                 "isFixing": self.is_fixing,
+                "engineState": self.engine_state().name(),
+                "recovering": self.recovery.is_recovering(),
                 "trackerMissing": self.tracker_missing,
                 "statusText": self.status_text,
                 "statusKind": self.status_kind,
@@ -921,6 +1152,12 @@ impl AppService {
                     "checkForUpdates": self.settings.check_for_updates,
                     "latency": self.settings.latency.clamp(0, 2),
                     "engine": self.settings.engine.clamp(0, 1),
+                    "buffering": {
+                        "queueMs": self.settings.buffering.queue_ms,
+                        "maxQueueMs": self.settings.buffering.max_queue_ms,
+                        "outputMs": self.settings.buffering.output_ms,
+                        "adaptive": self.settings.buffering.adaptive,
+                    },
                 },
             }),
         );
