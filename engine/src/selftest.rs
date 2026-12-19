@@ -63,7 +63,8 @@ fn renderer(t: &Tally, sr: u32, layout: SpeakerLayout, yaw: f64, room: f32, matc
         settings.set_match_direct(match_direct);
         Box::new(HrtfBinaural::with_profile(&t.profile, sr, layout, head, settings).expect("measured ear responses must load"))
     } else {
-        Box::new(SimpleBinaural::new(sr, layout, head))
+        // With the default (Auto) layout this is the plain head model.
+        Box::new(SimpleBinaural::with_settings(sr, layout, head, Arc::new(RenderSettings::default())))
     }
 }
 
