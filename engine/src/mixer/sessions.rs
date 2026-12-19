@@ -14,6 +14,32 @@
 
 use super::model::SessionInfo;
 
+/// Where the mixer reads and changes sessions: Windows' session interfaces (`Scanner`),
+/// or a stand-in in tests.
+pub trait Backend {
+    /// Lists the sessions on every active playback device.
+    fn scan(&mut self, capture_id: Option<&str>, headphones_id: Option<&str>, own_pid: u32) -> Vec<SessionInfo>;
+    /// Re-reads state, peak, volume and mute of the sessions from the last scan.
+    fn refresh(&self, sessions: &mut [SessionInfo]);
+    fn set_volume(&self, key: &str, volume: f32) -> Result<(), String>;
+    fn set_mute(&self, key: &str, mute: bool) -> Result<(), String>;
+}
+
+impl Backend for Scanner {
+    fn scan(&mut self, capture_id: Option<&str>, headphones_id: Option<&str>, own_pid: u32) -> Vec<SessionInfo> {
+        Scanner::scan(self, capture_id, headphones_id, own_pid)
+    }
+    fn refresh(&self, sessions: &mut [SessionInfo]) {
+        Scanner::refresh(self, sessions)
+    }
+    fn set_volume(&self, key: &str, volume: f32) -> Result<(), String> {
+        Scanner::set_volume(self, key, volume)
+    }
+    fn set_mute(&self, key: &str, mute: bool) -> Result<(), String> {
+        Scanner::set_mute(self, key, mute)
+    }
+}
+
 /// First Windows build with process loopback capture (Windows Server 2022; every
 /// Windows 11 build is later).
 pub const PROCESS_LOOPBACK_MIN_BUILD: u32 = 20348;

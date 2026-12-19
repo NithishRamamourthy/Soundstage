@@ -75,7 +75,7 @@ pub struct Outcome {
 
 pub struct Mixer {
     sources: Arc<AppSources>,
-    scanner: sessions::Scanner,
+    scanner: Box<dyn sessions::Backend>,
     sessions: Vec<SessionInfo>,
     scanned_at: Option<Instant>,
     sub: Subscription,
@@ -87,6 +87,9 @@ pub struct Mixer {
     placed: Vec<Option<SourcePlace>>,
     own_pid: u32,
     restart_asked_for: Option<u64>,
+    /// Session keys seen so far, and those the last scan saw for the first time.
+    seen: std::collections::HashSet<String>,
+    fresh: Vec<String>,
 }
 
 fn wants_any(cfg: &MixerConfig) -> bool {
@@ -114,10 +117,14 @@ fn opt_num(a: &Args, key: &str) -> Result<Option<Option<f64>>, CmdError> {
 
 impl Mixer {
     pub fn new(sources: Arc<AppSources>, cfg: &MixerConfig) -> Mixer {
+        Self::with_backend(sources, cfg, Box::new(sessions::Scanner::new()))
+    }
+
+    pub fn with_backend(sources: Arc<AppSources>, cfg: &MixerConfig, scanner: Box<dyn sessions::Backend>) -> Mixer {
         sources.set_wanted(process_loopback_supported() && wants_any(cfg));
         Mixer {
             sources,
-            scanner: sessions::Scanner::new(),
+            scanner,
             sessions: Vec::new(),
             scanned_at: None,
             sub: Subscription::default(),
@@ -128,12 +135,16 @@ impl Mixer {
             placed: vec![None; MAX_SOURCES],
             own_pid: std::process::id(),
             restart_asked_for: None,
+            seen: Default::default(),
+            fresh: Vec::new(),
         }
     }
 
     fn rescan(&mut self, ctx: &Context) {
         self.sessions = self.scanner.scan(ctx.capture.map(|c| c.0), ctx.headphones.map(|h| h.0), self.own_pid);
         self.scanned_at = Some(Instant::now());
+        self.fresh = self.sessions.iter().filter(|s| !self.seen.contains(&s.key)).map(|s| s.key.clone()).collect();
+        self.seen.extend(self.fresh.iter().cloned());
     }
 
     fn apps(&self) -> Vec<AppEntry> {
@@ -269,8 +280,11 @@ impl Mixer {
         (muted, errors)
     }
 
-    /// Undoes what solos muted, for the sessions present now. Entries whose session is gone
-    /// stay, and are matched again by executable when the app's audio comes back.
+    /// Undoes what solos muted, for the sessions present now. An entry whose session is
+    /// gone stays, and is matched by executable only against a session that appeared
+    /// since the last scan and is already muted: what Windows brings back when it
+    /// remembered the mute (or what is left after a crash), never a mute the user made
+    /// on a session that was already there.
     fn restore_pending(&mut self, cfg: &mut MixerConfig) -> bool {
         if cfg.restore.is_empty() {
             return false;
@@ -281,7 +295,7 @@ impl Mixer {
             let found = self.sessions.iter().find(|s| s.key == r.session && s.state != SessionState::Expired).cloned().or_else(|| {
                 self.sessions
                     .iter()
-                    .find(|s| !r.exe.is_empty() && s.exe.eq_ignore_ascii_case(&r.exe) && s.muted == Some(true) && s.state != SessionState::Expired)
+                    .find(|s| !r.exe.is_empty() && self.fresh.contains(&s.key) && s.exe.eq_ignore_ascii_case(&r.exe) && s.muted == Some(true) && s.state != SessionState::Expired)
                     .cloned()
             });
             match found {
@@ -848,6 +862,151 @@ mod tests {
         // An idle mixer does no work on its tick.
         let out = m.tick(&mut cfg, &c);
         assert!(!out.save && !out.restart);
+    }
+
+    /// Sessions kept in memory; volume and mute changes apply to them.
+    #[derive(Clone, Default)]
+    struct Fake(Arc<std::sync::Mutex<Vec<SessionInfo>>>);
+
+    impl sessions::Backend for Fake {
+        fn scan(&mut self, _c: Option<&str>, _h: Option<&str>, _own: u32) -> Vec<SessionInfo> {
+            self.0.lock().unwrap().clone()
+        }
+        fn refresh(&self, sessions: &mut [SessionInfo]) {
+            let all = self.0.lock().unwrap();
+            for s in sessions.iter_mut() {
+                if let Some(x) = all.iter().find(|x| x.key == s.key) {
+                    *s = x.clone();
+                }
+            }
+        }
+        fn set_volume(&self, key: &str, volume: f32) -> Result<(), String> {
+            let mut all = self.0.lock().unwrap();
+            let s = all.iter_mut().find(|x| x.key == key).ok_or("ended")?;
+            s.volume = Some(volume);
+            Ok(())
+        }
+        fn set_mute(&self, key: &str, mute: bool) -> Result<(), String> {
+            let mut all = self.0.lock().unwrap();
+            let s = all.iter_mut().find(|x| x.key == key).ok_or("ended")?;
+            s.muted = Some(mute);
+            Ok(())
+        }
+    }
+
+    impl Fake {
+        fn muted(&self, key: &str) -> Option<bool> {
+            self.0.lock().unwrap().iter().find(|x| x.key == key).and_then(|s| s.muted)
+        }
+    }
+
+    fn fake_sessions() -> Vec<SessionInfo> {
+        use model::tests::session;
+        use model::DeviceRole::*;
+        let mut own = session("own", std::process::id(), "soundstage-engine", Headphones, SessionState::Active);
+        own.own = true;
+        let mut already = session("m", 4, "player", Capture, SessionState::Active);
+        already.muted = Some(true);
+        vec![
+            session("g1", 10, "game", Capture, SessionState::Active),
+            session("d1", 20, "discord", Capture, SessionState::Active),
+            session("d2", 20, "discord", Headphones, SessionState::Inactive),
+            session("s1", 30, "spotify", Capture, SessionState::Inactive),
+            own,
+            already,
+        ]
+    }
+
+    #[test]
+    fn volume_and_mute_act_on_an_app_or_one_session() {
+        let main = RenderSettings::default();
+        let c = ctx(&main);
+        let fake = Fake(Arc::new(std::sync::Mutex::new(fake_sessions())));
+        let mut m = Mixer::with_backend(Arc::new(AppSources::default()), &MixerConfig::default(), Box::new(fake.clone()));
+        let mut cfg = MixerConfig::default();
+        let out = m.handle(&args(json!({"cmd": "mixer.setVolume", "pid": 20, "volume": 1.7})), &mut cfg, &c).unwrap();
+        assert_eq!(out.result["sessions"], 2, "every session of the app");
+        assert!(fake.0.lock().unwrap().iter().filter(|s| s.pid == 20).all(|s| s.volume == Some(1.0)), "clamped to 0..1");
+        m.handle(&args(json!({"cmd": "mixer.setMute", "sessionKey": "s1", "mute": true})), &mut cfg, &c).unwrap();
+        assert_eq!(fake.muted("s1"), Some(true));
+        assert_eq!(fake.muted("g1"), Some(false));
+        let list = m.handle(&args(json!({"cmd": "mixer.list"})), &mut cfg, &c).unwrap().result;
+        let discord = list["apps"].as_array().unwrap().iter().find(|a| a["pid"] == 20).unwrap().clone();
+        assert_eq!(discord["group"], "Communication");
+        assert_eq!(discord["routing"]["code"], "mainIdle");
+        assert_eq!(discord["volume"], json!(1.0));
+        assert_eq!(discord["sessions"].as_array().unwrap().len(), 2);
+        let own = list["apps"].as_array().unwrap().iter().find(|a| a["own"] == true).unwrap().clone();
+        assert_eq!(own["canSolo"], false);
+        assert_eq!(own["routing"]["code"], "self");
+    }
+
+    #[test]
+    fn solo_mutes_others_and_undoes_exactly_that() {
+        let main = RenderSettings::default();
+        let c = ctx(&main);
+        let fake = Fake(Arc::new(std::sync::Mutex::new(fake_sessions())));
+        let mut m = Mixer::with_backend(Arc::new(AppSources::default()), &MixerConfig::default(), Box::new(fake.clone()));
+        let mut cfg = MixerConfig::default();
+        let out = m.handle(&args(json!({"cmd": "mixer.setSolo", "pid": 10, "on": true})), &mut cfg, &c).unwrap();
+        assert!(out.save, "the undo list is saved before anything else happens");
+        assert_eq!(out.result["muted"], 3);
+        for k in ["d1", "d2", "s1"] {
+            assert_eq!(fake.muted(k), Some(true), "{}", k);
+        }
+        assert_eq!(fake.muted("g1"), Some(false), "the soloed app keeps playing");
+        assert_eq!(fake.muted("own"), Some(false), "Soundstage's own output is never muted");
+        assert_eq!(cfg.restore.len(), 3);
+        // A session that appears during the solo is muted too.
+        fake.0.lock().unwrap().push(model::tests::session("n1", 40, "browser", model::DeviceRole::Capture, SessionState::Active));
+        m.scanned_at = None;
+        m.sub.set(Instant::now(), true);
+        assert!(m.tick(&mut cfg, &c).save);
+        assert_eq!(fake.muted("n1"), Some(true));
+        // The user unmuting one themselves takes it off the undo list.
+        m.handle(&args(json!({"cmd": "mixer.setMute", "sessionKey": "s1", "mute": false})), &mut cfg, &c).unwrap();
+        assert_eq!(cfg.restore.len(), 3);
+        // Unsolo restores what the solo muted, and leaves the session that was muted before.
+        m.handle(&args(json!({"cmd": "mixer.setSolo", "pid": 10, "on": false})), &mut cfg, &c).unwrap();
+        for k in ["d1", "d2", "s1", "n1", "g1"] {
+            assert_eq!(fake.muted(k), Some(false), "{}", k);
+        }
+        assert_eq!(fake.muted("m"), Some(true));
+        assert!(cfg.restore.is_empty());
+        // Soundstage's own output cannot be soloed.
+        assert!(m.handle(&args(json!({"cmd": "mixer.setSolo", "pid": std::process::id(), "on": true})), &mut cfg, &c).is_err());
+    }
+
+    #[test]
+    fn a_solo_left_by_a_crash_is_undone_at_the_next_start() {
+        let main = RenderSettings::default();
+        let c = ctx(&main);
+        let mut list = fake_sessions();
+        list.iter_mut().find(|s| s.key == "d1").unwrap().muted = Some(true);
+        // Spotify came back as a new session, still muted (Windows remembered it).
+        list.retain(|s| s.key != "s1");
+        let mut again = model::tests::session("s9", 31, "spotify", model::DeviceRole::Capture, SessionState::Active);
+        again.muted = Some(true);
+        list.push(again);
+        let fake = Fake(Arc::new(std::sync::Mutex::new(list)));
+        let mut cfg = MixerConfig::default();
+        cfg.restore = vec![
+            RestoreEntry { session: "d1".into(), pid: 20, exe: "discord".into(), was_muted: false },
+            RestoreEntry { session: "s1".into(), pid: 30, exe: "spotify".into(), was_muted: false },
+            RestoreEntry { session: "gone".into(), pid: 50, exe: "closed".into(), was_muted: false },
+        ];
+        let mut m = Mixer::with_backend(Arc::new(AppSources::default()), &cfg, Box::new(fake.clone()));
+        assert!(m.tick(&mut cfg, &c).save);
+        assert_eq!(fake.muted("d1"), Some(false));
+        assert_eq!(fake.muted("s9"), Some(false), "found again by executable");
+        assert_eq!(fake.muted("m"), Some(true), "a mute the user made is left alone");
+        assert_eq!(cfg.restore.len(), 1, "an app that is not back yet stays on the list");
+        // A session that was already there and that the user mutes later is not touched.
+        cfg.restore[0].exe = "player".into();
+        m.scanned_at = None;
+        m.sub.set(Instant::now(), true);
+        m.tick(&mut cfg, &c);
+        assert_eq!(fake.muted("m"), Some(true));
     }
 
     #[test]
