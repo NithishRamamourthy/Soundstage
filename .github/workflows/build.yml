@@ -1,7 +1,7 @@
 name: build
 
-# Builds the engine, runs its self-test, builds the Tauri app and its installer, and
-# uploads them. When main (or a v* tag) has a version in app/package.json that has no
+# Builds both engines (the Rust one and the classic C# one), runs their self-tests,
+# builds the Tauri app and its installer, and uploads them. When main (or a v* tag) has a version in app/package.json that has no
 # GitHub release yet, it also publishes one. To release, raise the version and merge.
 on:
   push:
@@ -39,7 +39,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: app/src-tauri
+          workspaces: |
+            app/src-tauri
+            engine
 
       - name: Check the version is the same everywhere
         id: version
@@ -54,22 +56,30 @@ jobs:
           "VERSION=$pkg" >> $env:GITHUB_ENV
           "version=$pkg" >> $env:GITHUB_OUTPUT
 
-      - name: Build the engine
+      - name: Build the Rust engine
+        run: cargo build --release --locked --manifest-path engine\Cargo.toml
+
+      - name: Run the Rust engine self-test
+        run: engine\target\release\soundstage-engine.exe --selftest
+
+      - name: Build the classic engine
         run: dotnet build Soundstage.slnx -c Release --nologo
 
-      - name: Run the engine self-test
+      - name: Run the classic engine self-test
         run: src\Soundstage.Cli\bin\Release\net10.0-windows\soundstage-cli.exe --selftest
 
-      - name: Publish the engine as one file
+      - name: Publish the classic engine as one file
         run: >
           dotnet publish src\Soundstage.Service\Soundstage.Service.csproj -c Release -r win-x64
           --self-contained true -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
           -o dist\engine --nologo
 
-      - name: Hand the engine to the Tauri build
+      - name: Hand both engines to the Tauri build
         shell: pwsh
-        run: Copy-Item dist\engine\soundstage-engine.exe app\src-tauri\binaries\soundstage-engine-x86_64-pc-windows-msvc.exe
+        run: |
+          Copy-Item engine\target\release\soundstage-engine.exe app\src-tauri\binaries\soundstage-engine-x86_64-pc-windows-msvc.exe
+          Copy-Item dist\engine\soundstage-engine-classic.exe app\src-tauri\binaries\soundstage-engine-classic-x86_64-pc-windows-msvc.exe
 
       - name: Install the Tauri CLI
         working-directory: app
@@ -88,6 +98,7 @@ jobs:
           Copy-Item $setup.FullName dist\out\Soundstage-Setup.exe
           Copy-Item app\src-tauri\target\release\Soundstage.exe dist\portable\
           Copy-Item app\src-tauri\target\release\soundstage-engine.exe dist\portable\
+          Copy-Item app\src-tauri\target\release\soundstage-engine-classic.exe dist\portable\
           Copy-Item LICENSE, NOTICE.md dist\portable\
           Copy-Item src\Soundstage.Engine\Assets\sony-head-tracker.LICENSE.txt dist\portable\
           Compress-Archive -Path dist\portable\* -DestinationPath dist\out\Soundstage-portable.zip

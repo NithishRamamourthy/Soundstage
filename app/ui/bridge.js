@@ -14,7 +14,7 @@ window.Bridge = (() => {
     const win = T.window.getCurrentWindow();
     for (const [event, type] of [
       ["engine://state", "state"], ["engine://headphones", "headphones"], ["engine://status", "status"],
-      ["engine://error", "error"], ["engine://down", "down"], ["app://hotkeys", "hotkeys"],
+      ["engine://error", "error"], ["engine://down", "down"], ["engine://notice", "notice"], ["app://hotkeys", "hotkeys"],
     ]) {
       T.event.listen(event, (e) => fire(type, e.payload));
     }
@@ -48,13 +48,13 @@ window.Bridge = (() => {
     isLfe: [false, false, false, true, false, false, false, false],
   };
   const state = {
-    version: "0.2.0", isOn: false, isRunning: false, testing: false, directCompare: false, isFixing: false,
+    version: "0.4.0", engine: "rust", isOn: false, isRunning: false, testing: false, directCompare: false, isFixing: false,
     trackerMissing: false, statusText: "Off", statusKind: "idle", error: null, devices,
     outputId: "hp", sourceId: "steam", sourceLayoutText: "Set to 7.1 surround.", canSetUpSurround: false,
     noVirtualDevice: false,
     sourceHint: "While spatial audio is on, Soundstage makes “Speakers (Steam Streaming Speakers)” the Windows output and switches back when you turn it off.",
     layout: layout71, update: { version: "0.2.1", url: "https://github.com/NithishRamamourthy/soundstage/releases/latest" },
-    settings: { tracking: true, autoCenter: true, predictionMs: 100, measuredModel: true, roomPercent: 15, matchDirect: true, autoSwitchOutput: true, closeToTray: true, hotkeys: true, checkForUpdates: true, latency: 0 },
+    settings: { tracking: true, autoCenter: true, predictionMs: 100, measuredModel: true, roomPercent: 15, matchDirect: true, autoSwitchOutput: true, closeToTray: true, hotkeys: true, checkForUpdates: true, latency: 0, engine: 0 },
   };
   const hp = {
     connected: true, connecting: false, status: "Connected", model: "WH-1000XM6", firmware: "3.1.5", battery: 82, charging: false, codec: "LDAC",
@@ -93,7 +93,11 @@ window.Bridge = (() => {
       case "testSound":
         state.testing = !state.testing; state.isOn = false; state.isRunning = state.testing;
         state.statusText = state.testing ? "Playing test sound" : "Off"; state.statusKind = state.testing ? "ok" : "idle"; emitState(); break;
-      case "setSetting": state.settings[m.key] = m.value; emitState(); break;
+      case "setSetting":
+        state.settings[m.key] = m.value;
+        if (m.key === "engine") state.engine = m.value === 1 ? "classic" : "rust";
+        emitState();
+        break;
       case "directCompare": state.directCompare = m.on; emitState(); break;
       case "selectOutput": state.outputId = m.id; emitState(); break;
       case "selectSource": state.sourceId = m.id; emitState(); break;
@@ -119,7 +123,7 @@ window.Bridge = (() => {
     preview: true,
     on,
     send,
-    snapshot: () => Promise.resolve({ state: null, headphones: null }),
+    snapshot: () => Promise.resolve({ state: null, headphones: null, forcedClassic: false }),
     ready: () => Promise.resolve(),
     openRelease: (url) => { window.open(url, "_blank"); return Promise.resolve(); },
     openSoundSettings: () => Promise.resolve(),
