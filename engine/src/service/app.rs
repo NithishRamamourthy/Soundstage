@@ -68,7 +68,7 @@ impl AppService {
             EngineEvent::StateChanged => p2.post(|a| a.on_engine_state_changed()),
             // Remember which session faulted: by the time the command thread handles it, a
             // new session may already be running.
-            EngineEvent::Faulted { session, message } => p2.post(move |a| a.on_engine_faulted(session, message)),
+            EngineEvent::Faulted { session, fault } => p2.post(move |a| a.on_engine_faulted(session, fault.message)),
             EngineEvent::Log(m) => log(&m),
         });
         let engine = Arc::new(EngineHost::new(events));
