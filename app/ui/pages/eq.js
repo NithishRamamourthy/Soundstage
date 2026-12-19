@@ -744,7 +744,9 @@
       spectrum = d;
       spectrumAt = performance.now();
       if (d.meters !== undefined) { meters = d.meters; if (fx) fx.running = true; renderMeters(); }
-      specNote.textContent = `Spectrum: chain output, measured (${d.sampleRate ? fmt(d.sampleRate / 1000, 1) + " kHz" : "live"}). Curve: the engine's designed response incl. preamp (48 kHz).`;
+      specNote.textContent = preview
+        ? "Spectrum and curve: made-up browser preview data."
+        : `Spectrum: chain output, measured (${d.sampleRate ? fmt(d.sampleRate / 1000, 1) + " kHz" : "live"}). Curve: the engine's designed response incl. preamp (48 kHz).`;
       dirty = true;
     }
     const specTimer = setInterval(() => {
