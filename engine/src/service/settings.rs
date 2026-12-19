@@ -56,6 +56,12 @@ pub struct AppSettings {
     pub check_for_updates: bool,
     /// Which engine the app starts: 0 this Rust engine, 1 the classic C# engine.
     pub engine: i32,
+    /// Soundstage's own processing chain (Soundstage EQ, dynamics, effects); see dsp/fx.
+    #[serde(default)]
+    pub processing: crate::dsp::fx::ProcessingConfig,
+    /// The room acoustics stage; preset "Classic" keeps the built-in room (RoomPercent).
+    #[serde(default)]
+    pub room: crate::dsp::room::RoomConfig,
 }
 
 impl Default for AppSettings {
@@ -78,6 +84,8 @@ impl Default for AppSettings {
             latency: 0,
             check_for_updates: true,
             engine: 0,
+            processing: Default::default(),
+            room: Default::default(),
         }
     }
 }
