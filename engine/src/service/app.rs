@@ -720,7 +720,7 @@ impl AppService {
                 "sourceHint": self.source_hint(src),
                 "layout": layout.map(|l| json!({ "names": l.names, "azimuth": l.azimuth, "isLfe": l.is_lfe })),
                 "update": self.update.as_ref().map(|(v, u)| json!({ "version": v, "url": u })),
-                "earProfiles": crate::dsp::hrtf_set::profiles().iter().map(|p| p.to_json()).collect::<Vec<_>>(),
+                "earProfiles": crate::dsp::hrtf_set::profiles().iter().map(|p| p.summary_json()).collect::<Vec<_>>(),
                 "spatial": self.spatial_state(),
                 "settings": {
                     "tracking": self.settings.tracking,

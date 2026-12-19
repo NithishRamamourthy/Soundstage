@@ -156,8 +156,9 @@ applied and rejected live switches.
 | `hrtf.remove` | `id` | `hrtf.removed`, then `hrtf.list` and `state` on success |
 | `hrtf.preview` | optional `id` (switch to it first), optional `stop` (bool) | `hrtf.preview`; plays the existing test sound through the selected profile |
 
-Profile objects (in `hrtf.list`, `hrtf.imported`, `hrtf.exported` and the `state` event's
-`earProfiles`, which keeps its old `id`, `name`, `source` fields):
+Profile objects in `hrtf.list`, `hrtf.imported` and `hrtf.exported` (the `state` event's
+`earProfiles` keeps its old `id`, `name`, `source` fields and adds only `dataset`,
+`licence` and `origin`, to stay small):
 
 ```json
 {"id":"sadie-h3","name":"Listener 3","source":"SADIE II subject H3","dataset":"SADIE II",
