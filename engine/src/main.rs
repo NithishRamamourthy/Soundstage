@@ -37,6 +37,8 @@ fn main() {
     let has = |flag: &str| args.iter().any(|a| a == flag);
     let code = if has("--selftest") {
         selftest::run()
+    } else if has("--bench") {
+        selftest::bench()
     } else if has("--version") {
         println!("{}", service::update::current());
         0

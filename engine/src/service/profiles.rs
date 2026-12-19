@@ -376,14 +376,14 @@ mod tests {
     #[test]
     fn snapshots_leave_out_app_only_keys() {
         let mut settings = AppSettings::default();
-        settings.extra.insert("Spatial".into(), json!({ "Width": 0.5 }));
+        settings.extra.insert("FutureFeature".into(), json!({ "Width": 0.5 }));
         settings.active_profile = Some("Gaming".into());
         let snap = snapshot(&settings);
         for k in EXCLUDED {
             assert!(!snap.contains_key(*k), "{} must not be in a profile", k);
         }
         assert!(snap.contains_key("Latency") && snap.contains_key("OutputId") && snap.contains_key("EarProfile") && snap.contains_key("Engine"));
-        assert_eq!(snap.get("Spatial"), Some(&json!({ "Width": 0.5 })), "new nested settings are included automatically");
+        assert_eq!(snap.get("FutureFeature"), Some(&json!({ "Width": 0.5 })), "new nested settings are included automatically");
     }
 
     #[test]
@@ -511,14 +511,14 @@ mod tests {
         let mut current = AppSettings::default();
         current.close_to_tray = false;
         current.active_profile = Some("Old".into());
-        let profile = json!({ "Latency": 2, "RoomPercent": 30, "CloseToTray": true, "Spatial": { "Width": 1 } });
+        let profile = json!({ "Latency": 2, "RoomPercent": 30, "CloseToTray": true, "FutureFeature": { "Width": 1 } });
         let next = merged(&current, profile.as_object().unwrap()).unwrap();
         assert_eq!(next.latency, 2);
         assert_eq!(next.room_percent, 30.0);
         assert!(!next.close_to_tray, "app-only keys never come from a profile");
         assert_eq!(next.active_profile.as_deref(), Some("Old"));
-        assert_eq!(next.extra.get("Spatial"), Some(&json!({ "Width": 1 })));
-        assert_eq!(changed_keys(&current, &next), vec!["Latency", "RoomPercent", "Spatial"]);
+        assert_eq!(next.extra.get("FutureFeature"), Some(&json!({ "Width": 1 })));
+        assert_eq!(changed_keys(&current, &next), vec!["FutureFeature", "Latency", "RoomPercent"]);
         let bad = json!({ "Latency": "x" });
         assert_eq!(merged(&current, bad.as_object().unwrap()).unwrap_err().code, Code::InvalidArgument);
     }

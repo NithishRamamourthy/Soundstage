@@ -7,58 +7,57 @@
 //! limited), and normalise the level. It is applied to both ears equally, so the
 //! interaural cues that place sound outside the head are left alone.
 
+use super::convolve::PartitionedConvolver;
 use super::fft::{fft, Complex};
 use super::hrtf_set::HrtfSet;
 use super::SpeakerLayout;
 use std::f64::consts::PI;
 
+/// Partition size for the correction's convolution. The first partition runs directly in
+/// the time domain, so the partitioned path adds no latency over the plain FIR (whose
+/// own latency is its centre, `taps.len() / 2`). See `--bench` for the measured saving.
+const BLOCK: usize = 64;
+
 pub struct TimbreMatch {
-    /// Symmetric FIR, even length; its centre is the latency.
+    /// Symmetric FIR, even length; its centre is the latency. Empty when the layout has
+    /// no front pair to match against.
     pub taps: Vec<f32>,
-    hist_l: Vec<f32>,
-    hist_r: Vec<f32>,
-    pos: usize,
+    conv_l: Option<PartitionedConvolver>,
+    conv_r: Option<PartitionedConvolver>,
 }
 
 impl TimbreMatch {
-    pub fn reset(&mut self) {
-        self.hist_l.fill(0.0);
-        self.hist_r.fill(0.0);
-        self.pos = 0;
+    fn from_taps(taps: Vec<f32>) -> TimbreMatch {
+        let (conv_l, conv_r) = if taps.is_empty() {
+            (None, None)
+        } else {
+            (Some(PartitionedConvolver::zero_latency(&taps, BLOCK)), Some(PartitionedConvolver::zero_latency(&taps, BLOCK)))
+        };
+        TimbreMatch { taps, conv_l, conv_r }
     }
 
-    /// Filters a stereo block in place.
-    pub fn process(&mut self, left: &mut [f32], right: &mut [f32], frames: usize) {
-        let n = self.taps.len();
-        if n == 0 {
-            return;
+    pub fn reset(&mut self) {
+        if let (Some(l), Some(r)) = (self.conv_l.as_mut(), self.conv_r.as_mut()) {
+            l.reset();
+            r.reset();
         }
-        for i in 0..frames {
-            self.hist_l[self.pos] = left[i];
-            self.hist_r[self.pos] = right[i];
-            let (mut sl, mut sr) = (0f32, 0f32);
-            // Taps run backwards through the history from the newest sample; split the
-            // circular walk into two straight runs so the compiler can vectorise them.
-            let newest = self.pos;
-            let first = newest + 1; // taps[0..first] pair with hist[newest..=0]
-            for k in 0..first.min(n) {
-                let idx = newest - k;
-                let g = self.taps[k];
-                sl += g * self.hist_l[idx];
-                sr += g * self.hist_r[idx];
-            }
-            for k in first..n {
-                let idx = n + newest - k;
-                let g = self.taps[k];
-                sl += g * self.hist_l[idx];
-                sr += g * self.hist_r[idx];
-            }
-            left[i] = sl;
-            right[i] = sr;
-            self.pos += 1;
-            if self.pos == n {
-                self.pos = 0;
-            }
+    }
+
+    /// Filters a stereo block in place. Allocation-free.
+    pub fn process(&mut self, left: &mut [f32], right: &mut [f32], frames: usize) {
+        if let (Some(l), Some(r)) = (self.conv_l.as_mut(), self.conv_r.as_mut()) {
+            l.process_in_place(&mut left[..frames]);
+            r.process_in_place(&mut right[..frames]);
+        }
+    }
+
+    /// Takes over another correction's input history (when both have the same length),
+    /// so that switching to this one mid-stream is seamless apart from the change of
+    /// response itself. Returns false if the shapes differ.
+    pub fn take_state_from(&mut self, other: &TimbreMatch) -> bool {
+        match (self.conv_l.as_mut(), self.conv_r.as_mut(), other.conv_l.as_ref(), other.conv_r.as_ref()) {
+            (Some(l), Some(r), Some(ol), Some(or)) => l.copy_state_from(ol) && r.copy_state_from(or),
+            _ => false,
         }
     }
 
@@ -101,7 +100,7 @@ impl TimbreMatch {
             }
         }
         if used == 0 {
-            return TimbreMatch { taps: Vec::new(), hist_l: Vec::new(), hist_r: Vec::new(), pos: 0 };
+            return TimbreMatch::from_taps(Vec::new());
         }
 
         // What a flat signal looks like after the front pair and the speaker gain. A stereo
@@ -157,7 +156,7 @@ impl TimbreMatch {
         for t in taps.iter_mut() {
             *t = (*t as f64 * gain) as f32;
         }
-        TimbreMatch { hist_l: vec![0.0; taps.len()], hist_r: vec![0.0; taps.len()], taps, pos: 0 }
+        TimbreMatch::from_taps(taps)
     }
 }
 
