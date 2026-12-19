@@ -1,12 +1,18 @@
-//! Soundstage's desktop shell: the window, the tray icon, system-wide shortcuts, start with
-//! Windows and keeping to a single running copy. The audio work happens in the engine
+//! Soundstage's desktop shell: the window, the tray icon, system-wide shortcuts (which the
+//! user can change, see shortcuts.rs), start with Windows and keeping to a single running
+//! copy. The audio work happens in the engine
 //! process (see engine.rs); this side only shows it and sends it commands.
 
 mod engine;
+mod files;
+mod forward;
 mod ipc;
+mod shortcuts;
 
 use engine::Engine;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
@@ -23,10 +29,36 @@ const RELEASES: &str = "https://github.com/NithishRamamourthy/soundstage/release
 #[derive(Default)]
 struct Shell {
     close_to_tray: AtomicBool,
-    hotkeys_on: Mutex<Option<bool>>,
+    hotkeys: Mutex<Hotkeys>,
+    /// Held while shortcuts are being registered, so two changes never interleave. The
+    /// `hotkeys` lock is never held while the plugin registers: registering waits for the
+    /// main thread, which may itself be waiting for `hotkeys` in the shortcut handler.
+    hotkey_apply: Mutex<()>,
     hint_shown: AtomicBool,
     start_hidden: AtomicBool,
     exiting: AtomicBool,
+}
+
+/// The system-wide shortcuts: the user's choice, what is registered now, and which of them
+/// another app (or Windows) already holds.
+#[derive(Default)]
+struct Hotkeys {
+    /// The engine's Hotkeys setting, once a state has said it.
+    enabled: Option<bool>,
+    /// The chosen shortcuts (loaded from shortcuts.json at start, defaults otherwise).
+    set: shortcuts::Set,
+    /// Registered with Windows now: (shortcut, action id).
+    registered: Vec<(Shortcut, &'static str)>,
+    /// Actions whose shortcut could not be registered.
+    conflicts: Vec<&'static str>,
+    /// A problem found when loading shortcuts.json, shown once in Settings.
+    load_problem: Option<String>,
+}
+
+impl Shell {
+    fn hotkeys(&self) -> std::sync::MutexGuard<'_, Hotkeys> {
+        self.hotkeys.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// The tray menu entries whose check marks follow the engine's state.
@@ -38,13 +70,68 @@ struct TrayItems {
     off: CheckMenuItem<tauri::Wry>,
 }
 
-fn shortcuts() -> [(Shortcut, &'static str); 3] {
-    let mods = Some(Modifiers::CONTROL | Modifiers::ALT);
-    [
-        (Shortcut::new(mods, Code::KeyS), "toggleSpatial"),
-        (Shortcut::new(mods, Code::KeyR), "recenter"),
-        (Shortcut::new(mods, Code::KeyN), "hp.toggleNoise"),
-    ]
+/// The global shortcut plugin's form of one of our shortcuts.
+fn to_shortcut(b: &shortcuts::Binding) -> Option<Shortcut> {
+    let mut mods = Modifiers::empty();
+    if b.ctrl {
+        mods |= Modifiers::CONTROL;
+    }
+    if b.alt {
+        mods |= Modifiers::ALT;
+    }
+    if b.shift {
+        mods |= Modifiers::SHIFT;
+    }
+    if b.win {
+        mods |= Modifiers::SUPER;
+    }
+    let code: Code = b.code_name().parse().ok()?;
+    Some(Shortcut::new(Some(mods), code))
+}
+
+/// Where the shell keeps the user's shortcuts: shortcuts.json in the app's config folder.
+fn shortcuts_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("shortcuts.json"))
+}
+
+/// Reads shortcuts.json. A missing file means the defaults; an unreadable or invalid one
+/// also gives the defaults, with the reason (shown in Settings).
+fn load_shortcuts(app: &AppHandle) -> (shortcuts::Set, Option<String>) {
+    let defaults = shortcuts::defaults();
+    let Some(path) = shortcuts_path(app) else { return (defaults, None) };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (defaults, None),
+        Err(e) => return (defaults, Some(format!("Your shortcuts could not be read ({}), so the default ones are in use.", e))),
+    };
+    let entries: Vec<(String, String)> = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}'))
+        .ok()
+        .and_then(|v| v.get("Bindings").and_then(Value::as_object).cloned())
+        .map(|m| m.into_iter().filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string()))).collect())
+        .unwrap_or_default();
+    if entries.is_empty() {
+        return (defaults, Some("Your saved shortcuts were not in a form Soundstage understands, so the default ones are in use.".into()));
+    }
+    let refs: Vec<(&str, &str)> = entries.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    match shortcuts::validate_set(&refs, &defaults) {
+        Ok(set) => (set, None),
+        Err(problems) => {
+            let first = problems.first().map(|(_, m)| m.clone()).unwrap_or_default();
+            (defaults, Some(format!("A saved shortcut was not valid ({}), so the default ones are in use.", first)))
+        }
+    }
+}
+
+fn save_shortcuts(app: &AppHandle, set: &shortcuts::Set) -> Result<(), String> {
+    let path = shortcuts_path(app).ok_or("Soundstage could not find its settings folder.")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
+    }
+    let bindings: serde_json::Map<String, Value> = set.iter().map(|(a, b)| (a.to_string(), json!(b.label()))).collect();
+    let text = serde_json::to_string_pretty(&json!({ "Version": 1, "Bindings": bindings })).map_err(|e| e.to_string())?;
+    // Write a temporary file and move it into place, so a crash never leaves half a file.
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("Could not save your shortcuts: {}", e))
 }
 
 /// Keeps the window inside the screen's usable area. On a small laptop screen at 125% or
@@ -108,33 +195,76 @@ fn on_engine_message(app: &AppHandle, kind: &str, _data: &Value) {
                 .store(settings["closeToTray"].as_bool().unwrap_or(true), Ordering::SeqCst);
             let want = settings["hotkeys"].as_bool().unwrap_or(true);
             let changed = {
-                let mut current = shell.hotkeys_on.lock().unwrap_or_else(|e| e.into_inner());
-                let changed = *current != Some(want);
-                *current = Some(want);
+                let mut hk = shell.hotkeys();
+                let changed = hk.enabled != Some(want);
+                hk.enabled = Some(want);
                 changed
             };
             if changed {
-                apply_hotkeys(app, want);
+                apply_hotkeys(app);
             }
         }
     }
     sync_tray(app);
 }
 
-/// Registers or removes Ctrl+Alt+S / R / N. Tells the window if another app holds one.
-fn apply_hotkeys(app: &AppHandle, on: bool) {
+/// Registers the chosen shortcuts when the Hotkeys setting is on, or removes them when it
+/// is off, and tells the window which ones another app (or Windows) holds.
+fn apply_hotkeys(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    let _serial = shell.hotkey_apply.lock().unwrap_or_else(|e| e.into_inner());
+    let (old, set, on) = {
+        let mut hk = shell.hotkeys();
+        (std::mem::take(&mut hk.registered), hk.set.clone(), hk.enabled.unwrap_or(false))
+    };
+    let (registered, conflicts) = register_set(app, &old, &set, on);
+    let out = {
+        let mut hk = shell.hotkeys();
+        hk.registered = registered;
+        hk.conflicts = conflicts;
+        hotkeys_json(&hk)
+    };
+    let _ = app.emit("app://hotkeys", out);
+}
+
+/// Unregisters `old`, then registers `set` (when `on`). Returns what got registered and
+/// the actions whose shortcut could not be.
+fn register_set(
+    app: &AppHandle,
+    old: &[(Shortcut, &'static str)],
+    set: &shortcuts::Set,
+    on: bool,
+) -> (Vec<(Shortcut, &'static str)>, Vec<&'static str>) {
     let gs = app.global_shortcut();
-    let mut conflict = false;
-    for (shortcut, _) in shortcuts() {
-        if on {
-            if !gs.is_registered(shortcut) && gs.register(shortcut).is_err() {
-                conflict = true;
-            }
-        } else if gs.is_registered(shortcut) {
-            let _ = gs.unregister(shortcut);
+    for (shortcut, _) in old {
+        if gs.is_registered(*shortcut) {
+            let _ = gs.unregister(*shortcut);
         }
     }
-    let _ = app.emit("app://hotkeys", json!({ "conflict": conflict }));
+    let mut registered = Vec::new();
+    let mut conflicts = Vec::new();
+    if on {
+        for (action, binding) in set {
+            match to_shortcut(binding) {
+                Some(shortcut) if gs.register(shortcut).is_ok() => registered.push((shortcut, *action)),
+                _ => conflicts.push(*action),
+            }
+        }
+    }
+    (registered, conflicts)
+}
+
+/// What the window shows about the shortcuts (get_shortcuts and the app://hotkeys event).
+fn hotkeys_json(hk: &Hotkeys) -> Value {
+    let labels = |set: &shortcuts::Set| -> serde_json::Map<String, Value> { set.iter().map(|(a, b)| (a.to_string(), json!(b.label()))).collect() };
+    json!({
+        "enabled": hk.enabled.unwrap_or(false),
+        "bindings": labels(&hk.set),
+        "defaults": labels(&shortcuts::defaults()),
+        "conflict": !hk.conflicts.is_empty(),
+        "conflicts": hk.conflicts,
+        "loadProblem": hk.load_problem,
+    })
 }
 
 fn sync_tray(app: &AppHandle) {
@@ -278,6 +408,106 @@ fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
     Ok(launcher.is_enabled().unwrap_or(enabled))
 }
 
+/// The shortcuts, their defaults, and which ones another app holds.
+#[tauri::command]
+fn get_shortcuts(shell: tauri::State<'_, Shell>) -> Value {
+    hotkeys_json(&shell.hotkeys())
+}
+
+/// Changes shortcuts (action id to text such as "Ctrl+Alt+S"; actions left out keep
+/// theirs). Checks the rules (shortcuts.rs), registers the new set straight away when
+/// shortcuts are on, and saves it. If Windows refuses a new shortcut because another app
+/// holds it, nothing changes and the error names it.
+#[tauri::command]
+fn set_shortcuts(app: AppHandle, bindings: BTreeMap<String, String>) -> Result<Value, String> {
+    if bindings.len() > shortcuts::ACTIONS.len() {
+        return Err("Too many shortcuts.".into());
+    }
+    let shell = app.state::<Shell>();
+    let _serial = shell.hotkey_apply.lock().unwrap_or_else(|e| e.into_inner());
+    let entries: Vec<(&str, &str)> = bindings.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let (old_set, old_conflicts, old_registered, on) = {
+        let mut hk = shell.hotkeys();
+        (hk.set.clone(), hk.conflicts.clone(), std::mem::take(&mut hk.registered), hk.enabled.unwrap_or(false))
+    };
+    let set = match shortcuts::validate_set(&entries, &old_set) {
+        Ok(set) => set,
+        Err(problems) => {
+            shell.hotkeys().registered = old_registered;
+            return Err(problems.into_iter().map(|(_, m)| m).collect::<Vec<_>>().join(" "));
+        }
+    };
+    let (registered, conflicts) = register_set(&app, &old_registered, &set, on);
+    // A changed shortcut that Windows refuses belongs to another app: put the old set back
+    // rather than leave an action without its shortcut. (One that was refused before and
+    // did not change does not block the others.)
+    let binding = |s: &shortcuts::Set, a: &str| s.iter().find(|(x, _)| *x == a).map(|(_, b)| b.clone());
+    let newly_refused: Vec<&'static str> =
+        conflicts.iter().copied().filter(|a| binding(&set, a) != binding(&old_set, a) || !old_conflicts.contains(a)).collect();
+    let failure = if !newly_refused.is_empty() {
+        let names: Vec<String> = newly_refused.iter().filter_map(|a| binding(&set, a)).map(|b| b.label()).collect();
+        Some(format!("{} is already in use by another app or by Windows, so your shortcuts were not changed.", names.join(" and ")))
+    } else {
+        save_shortcuts(&app, &set).err()
+    };
+    if let Some(message) = failure {
+        let (back, back_conflicts) = register_set(&app, &registered, &old_set, on);
+        let mut hk = shell.hotkeys();
+        hk.registered = back;
+        hk.conflicts = back_conflicts;
+        return Err(message);
+    }
+    let out = {
+        let mut hk = shell.hotkeys();
+        hk.set = set;
+        hk.registered = registered;
+        hk.conflicts = conflicts;
+        hk.load_problem = None;
+        hotkeys_json(&hk)
+    };
+    let _ = app.emit("app://hotkeys", out.clone());
+    Ok(out)
+}
+
+/// The folder for files the user exports (profiles, diagnostic reports):
+/// Documents\Soundstage, created if needed. Returned so the window can show it.
+fn user_folder_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let docs = app.path().document_dir().map_err(|_| "Soundstage could not find your Documents folder.".to_string())?;
+    let dir = docs.join("Soundstage");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
+    Ok(dir)
+}
+
+#[tauri::command]
+fn user_folder(app: AppHandle) -> Result<String, String> {
+    user_folder_path(&app).map(|p| p.display().to_string())
+}
+
+/// Opens Documents\Soundstage in File Explorer.
+#[tauri::command]
+fn open_user_folder(app: AppHandle) -> Result<(), String> {
+    let dir = user_folder_path(&app)?;
+    tauri_plugin_opener::open_path(dir, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Saves a diagnostic report (JSON the window built and the user reviewed) as
+/// Documents\Soundstage\soundstage-report-<date>-<time>.json and returns its path. The
+/// window chooses only the contents, never the name or folder.
+#[tauri::command]
+fn save_report(app: AppHandle, text: String) -> Result<String, String> {
+    files::check_report(&text)?;
+    let dir = user_folder_path(&app)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let mut path = dir.join(files::report_file_name(now, 0));
+    let mut n = 1;
+    while path.exists() && n < 100 {
+        path = dir.join(files::report_file_name(now, n));
+        n += 1;
+    }
+    std::fs::write(&path, text).map_err(|e| format!("Could not save the report: {}", e))?;
+    Ok(path.display().to_string())
+}
+
 #[tauri::command]
 fn quit_app(app: AppHandle) {
     // Shut down off the IPC thread so the window's call returns straight away.
@@ -300,7 +530,8 @@ pub fn run() {
                     if event.state() != ShortcutState::Pressed {
                         return;
                     }
-                    if let Some((_, cmd)) = shortcuts().into_iter().find(|(s, _)| s == shortcut) {
+                    let action = app.state::<Shell>().hotkeys().registered.iter().find(|(s, _)| s == shortcut).map(|(_, a)| *a);
+                    if let Some(cmd) = action.and_then(shortcuts::command_of) {
                         app.state::<Engine>().send_cmd(cmd);
                     }
                 })
@@ -319,11 +550,23 @@ pub fn run() {
             open_sound_settings,
             get_autostart,
             set_autostart,
+            get_shortcuts,
+            set_shortcuts,
+            user_folder,
+            open_user_folder,
+            save_report,
             quit_app
         ])
         .setup(|app| {
             if let Some(w) = app.get_webview_window("main") {
                 fit_to_work_area(&w);
+            }
+            let (set, load_problem) = load_shortcuts(app.handle());
+            {
+                let shell = app.state::<Shell>();
+                let mut hk = shell.hotkeys();
+                hk.set = set;
+                hk.load_problem = load_problem;
             }
             build_tray(app.handle())?;
             app.state::<Engine>().start(app.handle(), on_engine_message);
