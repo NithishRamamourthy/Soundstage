@@ -62,6 +62,26 @@ impl Default for BufferConfig {
     }
 }
 
+impl BufferConfig {
+    /// Applies the values given (None leaves a field as it is). Sizes of 0 or less go
+    /// back to the mode's size; others are kept within the allowed range.
+    pub fn apply(&mut self, queue_ms: Option<f64>, max_queue_ms: Option<f64>, output_ms: Option<f64>, adaptive: Option<bool>) {
+        let size = |v: f64, range: (f64, f64)| if v.is_finite() && v > 0.0 { (v.clamp(range.0, range.1) * 10.0).round() / 10.0 } else { 0.0 };
+        if let Some(v) = queue_ms {
+            self.queue_ms = size(v, QUEUE_MS_RANGE);
+        }
+        if let Some(v) = max_queue_ms {
+            self.max_queue_ms = size(v, (QUEUE_MS_RANGE.0, MAX_QUEUE_MS_LIMIT));
+        }
+        if let Some(v) = output_ms {
+            self.output_ms = size(v, OUTPUT_MS_RANGE);
+        }
+        if let Some(v) = adaptive {
+            self.adaptive = v;
+        }
+    }
+}
+
 /// Bounds for custom sizes, in ms.
 pub const QUEUE_MS_RANGE: (f64, f64) = (2.0, 250.0);
 pub const MAX_QUEUE_MS_LIMIT: f64 = 500.0;
@@ -879,6 +899,20 @@ mod tests {
             let p = LatencyPlan::resolve(mode, &BufferConfig::default());
             assert_eq!((p.ring_ms, p.output_ms), (ring, out));
         }
+    }
+
+    #[test]
+    fn buffer_config_apply_sanitises() {
+        let mut c = BufferConfig::default();
+        c.apply(Some(12.34), None, Some(-5.0), Some(false));
+        assert_eq!(c, BufferConfig { queue_ms: 12.3, max_queue_ms: 0.0, output_ms: 0.0, adaptive: false });
+        c.apply(Some(1e9), Some(f64::NAN), Some(1.0), None);
+        assert_eq!(c.queue_ms, QUEUE_MS_RANGE.1);
+        assert_eq!(c.max_queue_ms, 0.0);
+        assert_eq!(c.output_ms, OUTPUT_MS_RANGE.0);
+        assert!(!c.adaptive);
+        c.apply(Some(0.0), None, None, Some(true));
+        assert_eq!(c, BufferConfig { queue_ms: 0.0, max_queue_ms: 0.0, output_ms: OUTPUT_MS_RANGE.0, adaptive: true });
     }
 
     #[test]

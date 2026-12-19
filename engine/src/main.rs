@@ -11,9 +11,14 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod bt;
+mod devices;
+mod diag;
 mod dsp;
 mod engine;
+mod fault;
+mod pcm;
 mod pose;
+mod remap;
 mod resample;
 mod ring;
 mod selftest;
