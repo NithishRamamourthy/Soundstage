@@ -413,8 +413,9 @@ impl AppService {
             "directCompare" => Ok(json!({ "on": self.direct_compare })),
             "audio.diagnostics" => Ok(self.diagnostics_snapshot()),
             "tracking.snapshot" => Ok(self.engine.pose.diagnostics().to_json()),
-            "spatial.getLayout" | "spatial.setLayout" => Ok(self.spatial_state()),
-            "hrtf.list" | "hrtf.import" | "hrtf.remove" => Ok(json!({ "earProfile": self.settings.ear_profile, "earProfiles": crate::dsp::hrtf_set::profiles().iter().map(|p| p.summary_json()).collect::<Vec<_>>() })),
+            // The layout event's data, a superset of `spatial_state()` (the app's window may not get the event).
+            "spatial.getLayout" | "spatial.setLayout" | "spatial.testSpeaker" => Ok(self.layout_json()),
+            "hrtf.list" | "hrtf.import" | "hrtf.remove" | "hrtf.validate" | "hrtf.export" => Ok(self.hrtf_reply(a.cmd().as_str())),
             "hrtf.preview" => Ok(json!({ "playing": self.testing, "id": self.settings.ear_profile })),
             c if c.starts_with("fx.") || c.starts_with("room.") => Ok(crate::dsp::fx::control::state_json(&self.fx, &self.settings.processing, &self.settings.room, None, None)),
             "tracking.setConfig" => Ok(json!({ "trackingConfig": self.settings.tracking_config.sanitized().to_json() })),
