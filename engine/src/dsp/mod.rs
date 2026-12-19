@@ -3,9 +3,11 @@
 
 pub mod convolve;
 pub mod fft;
+pub mod handoff;
 pub mod hrtf;
 pub mod hrtf_library;
 pub mod hrtf_set;
+pub mod layouts;
 pub mod sha256;
 pub mod simple;
 pub mod timbre;
@@ -40,11 +42,13 @@ pub trait Renderer: Send {
 pub struct RenderSettings {
     room: AtomicU32,
     match_direct: AtomicBool,
+    /// Speaker layout and ear profile changes for the running renderer (see layouts.rs).
+    pub spatial: layouts::SpatialLive,
 }
 
 impl Default for RenderSettings {
     fn default() -> Self {
-        RenderSettings { room: AtomicU32::new(0.15f32.to_bits()), match_direct: AtomicBool::new(true) }
+        RenderSettings { room: AtomicU32::new(0.15f32.to_bits()), match_direct: AtomicBool::new(true), spatial: layouts::SpatialLive::default() }
     }
 }
 
