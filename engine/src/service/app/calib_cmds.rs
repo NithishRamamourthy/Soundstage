@@ -15,7 +15,7 @@ use crate::service::protocol::{emit, log, Args, CmdError, Code};
 use serde_json::{json, Value};
 
 /// Every `calib.` command this engine knows.
-pub(super) const CALIB_COMMANDS: &[&str] = &["calib.start", "calib.answer", "calib.next", "calib.replay", "calib.stop", "calib.result", "calib.history", "calib.apply"];
+pub(super) const CALIB_COMMANDS: &[&str] = &["calib.status", "calib.start", "calib.answer", "calib.next", "calib.replay", "calib.stop", "calib.result", "calib.history", "calib.apply"];
 
 /// The calibration run in progress (if any) and what the test sound is doing for it.
 #[derive(Default)]
@@ -167,6 +167,7 @@ impl AppService {
 
     fn calib_command_inner(&mut self, a: &Args) -> Result<Value, CmdError> {
         match a.cmd().as_str() {
+            "calib.status" => Ok(self.calibration_json()),
             "calib.start" => {
                 let installed: Vec<String> = hrtf_set::profiles().into_iter().map(|p| p.id).collect();
                 let profiles = match a.0.get("profiles").and_then(Value::as_array) {
