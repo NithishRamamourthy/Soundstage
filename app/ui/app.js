@@ -133,6 +133,20 @@
     }
   }
 
+  // Delay: how much audio the engine keeps queued.
+  const LATENCY_HINTS = [
+    "Lowest keeps the least audio queued. If your PC can't keep up, it adds a little by itself.",
+    "Balanced keeps a little more queued, for a busy PC.",
+    "Safest keeps the most queued: the most delay, the fewest dropouts.",
+  ];
+  function moveLatency(v) {
+    const buttons = $$("#latencySeg button");
+    buttons.forEach((b) => b.classList.toggle("active", +b.dataset.latency === v));
+    document.querySelector("#latencySeg .seg-thumb").style.transform = `translateX(${v * 100}%)`;
+    text("latencyHint", LATENCY_HINTS[v] || LATENCY_HINTS[0]);
+  }
+  $$("#latencySeg button").forEach((b) => (b.onclick = () => { moveLatency(+b.dataset.latency); sendSetting("latency", +b.dataset.latency); }));
+
   function renderState(s) {
     state = s;
     const on = s.isOn, running = s.isRunning;
@@ -184,6 +198,8 @@
     }
     if (!isBusy(document.querySelector('[data-setting="roomPercent"]'))) text("roomText", st.roomPercent <= 0 ? "Off" : Math.round(st.roomPercent) + "%");
     if (!isBusy(document.querySelector('[data-setting="predictionMs"]'))) text("predictionText", Math.round(st.predictionMs) + " ms");
+
+    moveLatency(st.latency || 0);
 
     $("updatePill").hidden = !s.update;
     if (s.update) text("updateText", "Update available · v" + s.update.version);
@@ -237,11 +253,13 @@
     text("pitchText", Math.round(s.pitch) + "°");
     text("rollText", Math.round(s.roll) + "°");
     if (!s.running) {
-      text("trackerText", "—"); text("bufferText", "—"); text("dropoutText", "—");
+      text("trackerText", "—"); text("bufferText", "—"); text("dropoutText", "—"); text("delayText", "—");
       return;
     }
     text("trackerText", s.trackerRate >= 1 ? Math.round(s.trackerRate) + " updates/s" : "No data");
-    text("bufferText", Math.round(s.bufferMs) + " ms");
+    const delay = s.latencyMs > 0 ? s.latencyMs : s.bufferMs;
+    text("bufferText", "about " + Math.round(delay) + " ms");
+    text("delayText", "about " + Math.round(delay) + " ms");
     text("dropoutText", String(s.underruns));
   }
   (function meters(now) {

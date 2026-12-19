@@ -59,7 +59,34 @@ namespace Soundstage.Engine
         public bool SimpleModel;
         /// <summary>Play test noise into the source device to exercise the full chain.</summary>
         public bool FeedTest;
+        /// <summary>How much audio to keep queued: Lowest delay, Balanced or Safest.</summary>
+        public LatencyMode Latency = LatencyMode.Lowest;
         public int FeedChannel;
+    }
+
+    /// <summary>How much audio the engine keeps queued between capture and headphones.
+    /// Less is less delay; more rides out a busy PC without dropouts.</summary>
+    public enum LatencyMode { Lowest = 0, Balanced = 1, Safest = 2 }
+
+    /// <summary>Queue sizes, in milliseconds, for one latency mode.</summary>
+    public struct LatencyPlan
+    {
+        /// <summary>Audio held between the processing thread and the output thread.</summary>
+        public double RingMs;
+        /// <summary>Most the ring may grow to by itself after dropouts.</summary>
+        public double RingMaxMs;
+        /// <summary>Audio kept queued in the headphones' own Windows buffer.</summary>
+        public double OutputMs;
+
+        public static LatencyPlan For(LatencyMode mode)
+        {
+            switch (mode)
+            {
+                case LatencyMode.Safest: return new LatencyPlan { RingMs = 35, RingMaxMs = 60, OutputMs = 30 };
+                case LatencyMode.Balanced: return new LatencyPlan { RingMs = 18, RingMaxMs = 45, OutputMs = 15 };
+                default: return new LatencyPlan { RingMs = 8, RingMaxMs = 35, OutputMs = 10 };
+            }
+        }
     }
 
     public struct EngineStatus
@@ -70,6 +97,11 @@ namespace Soundstage.Engine
         public double InputDb, OutputDb;
         public double BufferMs, AdjustPercent;
         public int Underruns;
+        /// <summary>What the engine adds between capture and headphones, roughly: the source
+        /// device's packet, the queue and the output buffer (Bluetooth comes on top).</summary>
+        public double LatencyMs;
+        /// <summary>The queue size the engine is aiming for now (it grows after dropouts).</summary>
+        public double TargetMs;
         /// <summary>Peak level per source channel since the last call, 0..1 (null when stopped).</summary>
         public float[] ChannelPeaks;
     }
@@ -86,6 +118,7 @@ namespace Soundstage.Engine
         volatile float[] _chanPeak;
         StereoRing _ring;
         int _sourceRate;
+        volatile float _outputMs, _packetMs;
         int _lastSamples;
         readonly Stopwatch _statusClock = Stopwatch.StartNew();
         double _lastStatusTime;
@@ -271,6 +304,8 @@ namespace Soundstage.Engine
                 s.BufferMs = 1000.0 * ring.Count / _sourceRate;
                 s.AdjustPercent = ring.Epsilon * 100.0;
                 s.Underruns = ring.Underruns;
+                s.TargetMs = 1000.0 * ring.TargetFrames / _sourceRate;
+                s.LatencyMs = _packetMs + s.BufferMs + _outputMs;
             }
             return s;
         }
@@ -292,6 +327,7 @@ namespace Soundstage.Engine
             TrackerListener listener = null;
             IAudioClient outClient = null, srcClient = null;
             Thread tIn = null, tOut = null;
+            AutoResetEvent captureEvent = null;
             string fault = null;
             Wasapi.timeBeginPeriod(1);
             try
@@ -343,8 +379,23 @@ namespace Soundstage.Engine
                 }
                 else
                 {
+                    // Ask Windows to wake us the moment captured audio is ready. Some drivers
+                    // refuse events on loopback; then poll every millisecond instead.
+                    captureEvent = new AutoResetEvent(false);
                     srcClient = Wasapi.Activate(srcEp);
-                    srcFmt = Wasapi.InitShared(srcClient, true, 1000000);
+                    try
+                    {
+                        srcFmt = Wasapi.InitShared(srcClient, true, 1000000, captureEvent.SafeWaitHandle.DangerousGetHandle());
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        captureEvent.Dispose();
+                        captureEvent = null;
+                        try { Marshal.ReleaseComObject(srcClient); } catch (Exception) { }
+                        srcClient = Wasapi.Activate(srcEp);
+                        srcFmt = Wasapi.InitShared(srcClient, true, 1000000);
+                    }
+                    Say("Capture: " + (captureEvent != null ? "woken by audio events" : "polling every millisecond"));
                     if (!srcFmt.IsFloat || srcFmt.Bits != 32) throw new InvalidOperationException("Source mix format is not 32-bit float.");
                     Guid iidCapture = Wasapi.IID_IAudioCaptureClient;
                     Wasapi.Check(srcClient.GetService(ref iidCapture, out o), "GetService(capture)");
@@ -386,16 +437,22 @@ namespace Soundstage.Engine
                     ? (IRenderer)new Binaural(srcFmt.SampleRate, layout, Pose)
                     : new HrtfBinaural(srcFmt.SampleRate, layout, Pose, Render);
                 Say("Sound  : " + (dsp is HrtfBinaural ? "measured ear responses (MIT KEMAR)" : "simple head model"));
-                StereoRing ring = new StereoRing(srcFmt.SampleRate, (int)(srcFmt.SampleRate * 0.035));
+                LatencyPlan plan = LatencyPlan.For(opt.Latency);
+                StereoRing ring = new StereoRing(srcFmt.SampleRate, (int)(srcFmt.SampleRate * plan.RingMs / 1000.0));
+                ring.MaxTargetFrames = (int)(srcFmt.SampleRate * plan.RingMaxMs / 1000.0);
                 _sourceRate = srcFmt.SampleRate;
+                _outputMs = (float)plan.OutputMs;
+                _packetMs = opt.Demo ? 2f : 10f;   // Windows hands over captured audio every ~10 ms
+                Say("Delay  : " + opt.Latency + " (queue " + plan.RingMs.ToString("0", Inv) + " ms, output " + plan.OutputMs.ToString("0", Inv) + " ms)");
                 _ring = ring;
                 _chanPeak = new float[layout.Count];
 
                 IAudioClient srcClientLocal = srcClient, outClientLocal = outClient;
                 tIn = opt.Demo
                     ? new Thread(delegate() { DemoLoop(srcFmt.SampleRate, layout, dsp, ring); })
-                    : new Thread(delegate() { CaptureLoop(srcClientLocal, capture, srcFmt, dsp, ring); });
-                tOut = new Thread(delegate() { RenderLoop(outClientLocal, render, outFmt, srcFmt.SampleRate, ring); });
+                    : new Thread(delegate() { CaptureLoop(srcClientLocal, capture, srcFmt, dsp, ring, captureEvent); });
+                double outputMs = plan.OutputMs;
+                tOut = new Thread(delegate() { RenderLoop(outClientLocal, render, outFmt, srcFmt.SampleRate, ring, outputMs); });
                 tIn.Priority = ThreadPriority.Highest; tOut.Priority = ThreadPriority.Highest;
                 tIn.IsBackground = true; tOut.IsBackground = true;
                 tIn.Name = "dsp"; tOut.Name = "render";
@@ -438,6 +495,7 @@ namespace Soundstage.Engine
                     try { if (!tracker.HasExited) tracker.Kill(); } catch (Exception) { }
                 }
                 Wasapi.timeEndPeriod(1);
+                if (captureEvent != null) captureEvent.Dispose();
                 _ring = null;
                 _chanPeak = null;
                 _loopFault = null;
@@ -497,8 +555,9 @@ namespace Soundstage.Engine
             peak = p;
         }
 
-        void CaptureLoop(IAudioClient client, IAudioCaptureClient capture, WaveFormat fmt, IRenderer dsp, StereoRing ring)
+        void CaptureLoop(IAudioClient client, IAudioCaptureClient capture, WaveFormat fmt, IRenderer dsp, StereoRing ring, AutoResetEvent ready)
         {
+            IntPtr mmcss = Wasapi.EnterProAudio();
             try
             {
                 int ch = fmt.Channels;
@@ -535,13 +594,17 @@ namespace Soundstage.Engine
 
                         Wasapi.Check(capture.GetNextPacketSize(out packet), "The source device");
                     }
-                    Thread.Sleep(2);
+                    // Woken by Windows when the next packet is ready; the timeout keeps the
+                    // loop alive (and responsive to Stop) if a driver never signals.
+                    if (ready != null) ready.WaitOne(5);
+                    else Thread.Sleep(1);
                 }
             }
             catch (Exception)
             {
                 if (!_quit) { _loopFault = "The source device stopped responding."; _quit = true; }
             }
+            finally { Wasapi.RevertProAudio(mmcss); }
         }
 
         void TrackChannelPeaks(float[] buf, int frames, int ch)
@@ -660,14 +723,17 @@ namespace Soundstage.Engine
             catch (Exception) { }
         }
 
-        void RenderLoop(IAudioClient client, IAudioRenderClient render, WaveFormat fmt, int inputRate, StereoRing ring)
+        void RenderLoop(IAudioClient client, IAudioRenderClient render, WaveFormat fmt, int inputRate, StereoRing ring, double outputMs)
         {
+            IntPtr mmcss = Wasapi.EnterProAudio();
             try
             {
                 uint bufferFrames;
                 Wasapi.Check(client.GetBufferSize(out bufferFrames), "GetBufferSize");
                 int ch = fmt.Channels;
-                int targetPad = (int)(fmt.SampleRate * 0.03);
+                // Keep only this much audio queued in Windows' buffer for the headphones:
+                // the smaller it is, the sooner each sound reaches them.
+                int targetPad = Math.Max(1, (int)(fmt.SampleRate * outputMs / 1000.0));
                 double baseRatio = (double)inputRate / fmt.SampleRate;
                 float[] tmp = new float[(int)bufferFrames * ch];
                 Wasapi.Check(client.Start(), "render Start");
@@ -684,13 +750,14 @@ namespace Soundstage.Engine
                         Marshal.Copy(tmp, 0, data, want * ch);
                         render.ReleaseBuffer((uint)want, 0);
                     }
-                    Thread.Sleep(2);
+                    Thread.Sleep(1);
                 }
             }
             catch (Exception)
             {
                 if (!_quit) { _loopFault = "The headphones were disconnected."; _quit = true; }
             }
+            finally { Wasapi.RevertProAudio(mmcss); }
         }
     }
 
@@ -706,16 +773,22 @@ namespace Soundstage.Engine
         bool _priming = true;
         readonly object _lock = new object();
 
-        public int TargetFrames;
+        public volatile int TargetFrames;
+        /// <summary>The queue grows by itself after a dropout, but never past this.</summary>
+        public int MaxTargetFrames;
         public int Underruns;
         public double Epsilon;
+        int _growStep;
+        int _chunk;   // largest recent write, in frames (the capture packet size)
 
         public StereoRing(int capacityFrames, int targetFrames)
         {
             _cap = capacityFrames;
             _buf = new float[capacityFrames * 2];
             TargetFrames = targetFrames;
+            MaxTargetFrames = targetFrames;
             _fillAvg = targetFrames;
+            _growStep = Math.Max(1, capacityFrames / 200);   // 5 ms (capacity is one second)
         }
 
         public int Count { get { lock (_lock) return _count; } }
@@ -724,6 +797,7 @@ namespace Soundstage.Engine
         {
             lock (_lock)
             {
+                _chunk = Math.Max(frames, _chunk - _chunk / 64);
                 for (int i = 0; i < frames; i++)
                 {
                     if (_count == _cap)
@@ -762,7 +836,10 @@ namespace Soundstage.Engine
                 Epsilon = eps;
                 double ratio = baseRatio * (1.0 + eps);
 
-                if (_priming && _count >= TargetFrames) { _priming = false; _fillAvg = _count; }
+                // Start (or restart after a dropout) only once the queue holds the target plus
+                // half a capture packet: audio arrives in packets, so the average fill then
+                // sits at the target and the low point stays above empty.
+                if (_priming && _count >= TargetFrames + _chunk / 2) { _priming = false; _fillAvg = _count - _chunk / 2; }
 
                 for (int f = 0; f < frames; f++)
                 {
@@ -771,8 +848,11 @@ namespace Soundstage.Engine
                     {
                         if (_count < 16)
                         {
+                            // Ran dry: a dropout. Hold a little more from now on, so a PC
+                            // that cannot keep up with the lowest delay settles by itself.
                             _priming = true;
                             Underruns++;
+                            if (TargetFrames < MaxTargetFrames) TargetFrames = Math.Min(MaxTargetFrames, TargetFrames + _growStep);
                         }
                         else
                         {
@@ -827,6 +907,7 @@ namespace Soundstage.Engine
         {
             _failures = 0;
             _measured = false;
+            Ring();
             Console.WriteLine("== simple head model ==");
             Suite();
             if (HrtfSet.IsAvailable)
@@ -841,6 +922,39 @@ namespace Soundstage.Engine
             else Console.WriteLine("(measured ear responses not built in; skipped)");
             Console.WriteLine(_failures == 0 ? "PASS" : "FAIL (" + _failures + ")");
             return _failures == 0 ? 0 : 1;
+        }
+
+        /// <summary>The output queue at the lowest delay: steady input and output must play
+        /// without dropouts, and a starved reader must make the queue grow by itself.</summary>
+        static void Ring()
+        {
+            const int sr = 48000;
+            LatencyPlan plan = LatencyPlan.For(LatencyMode.Lowest);
+            StereoRing ring = new StereoRing(sr, (int)(sr * plan.RingMs / 1000.0));
+            ring.MaxTargetFrames = (int)(sr * plan.RingMaxMs / 1000.0);
+            int start = ring.TargetFrames;
+            float[] chunk = new float[480 * 2];
+            float[] dst = new float[48 * 2];
+            for (int i = 0; i < chunk.Length; i++) chunk[i] = 0.1f;
+            // Two seconds, a millisecond at a time: the output thread takes 1 ms of audio
+            // every millisecond, and Windows hands over a 10 ms packet every 10 ms, sometimes
+            // 2 ms late. That is how the engine runs.
+            int late = 0;
+            for (int ms = 0; ms < 2000; ms++)
+            {
+                if (ms % 10 == 0) { if (ms % 70 == 0) late = 2; else { ring.Write(chunk, 480); } }
+                if (late > 0 && --late == 0) ring.Write(chunk, 480);
+                ring.Read(dst, 48, 2, 1.0, sr);
+            }
+            bool steady = ring.Underruns == 0;
+            // Now the writer stalls: the reader runs dry once, and the queue grows.
+            for (int i = 0; i < 50; i++) ring.Read(dst, 48, 2, 1.0, sr);
+            bool grew = ring.Underruns > 0 && ring.TargetFrames > start && ring.TargetFrames <= ring.MaxTargetFrames;
+            bool ok = steady && grew;
+            if (!ok) _failures++;
+            Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                "lowest delay queue: {0:0} ms, steady dropouts {1}, after a stall {2:0} ms   {3}",
+                1000.0 * start / sr, steady ? 0 : ring.Underruns, 1000.0 * ring.TargetFrames / sr, ok ? "ok" : "FAILED"));
         }
 
         /// <summary>Front and back must differ in tone; the simple model cannot do this.</summary>
