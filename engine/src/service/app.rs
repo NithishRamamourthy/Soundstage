@@ -352,6 +352,7 @@ impl AppService {
             "setSetting" => Ok(json!({ "key": a.str("key") })),
             "setSpatial" | "toggleSpatial" | "testSound" => Ok(json!({ "isOn": self.is_on, "testing": self.testing, "error": self.error })),
             "directCompare" => Ok(json!({ "on": self.direct_compare })),
+            "audio.diagnostics" => Ok(self.diagnostics_snapshot()),
             _ => Ok(json!({})),
         }
     }
@@ -953,6 +954,10 @@ impl AppService {
     }
 
     fn emit_diagnostics(&self) {
+        emit("diagnostics", self.diagnostics_snapshot());
+    }
+
+    fn diagnostics_snapshot(&self) -> Value {
         let device = |id: Option<String>, name: Option<String>| -> Value {
             match id {
                 Some(id) => json!({
@@ -970,8 +975,7 @@ impl AppService {
             "notifications": self.watcher.is_some(),
         });
         let view = self.engine.view();
-        let snap = self.monitor.snapshot(self.engine_state(), view.as_ref(), self.recovery.to_json(Instant::now()), devices);
-        emit("diagnostics", snap);
+        self.monitor.snapshot(self.engine_state(), view.as_ref(), self.recovery.to_json(Instant::now()), devices)
     }
 
     fn fail(&mut self, message: &str) {
