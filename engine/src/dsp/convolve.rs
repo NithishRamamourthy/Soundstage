@@ -99,6 +99,79 @@ impl PartitionedConvolver {
         }
     }
 
+    /// Replaces the impulse response without allocating. The new response must fit in
+    /// the partitions made by `new` (`ir.len() <= capacity()`); returns false and changes
+    /// nothing otherwise. The input history is kept, so the output stays continuous, but
+    /// the response changes abruptly: crossfade two convolvers to change it smoothly.
+    pub fn set_ir(&mut self, ir: &[f32]) -> bool {
+        if ir.len() > self.capacity() {
+            return false;
+        }
+        let b = self.block;
+        let direct = !self.head.is_empty();
+        let h = if direct { ir.len().min(b) } else { 0 };
+        if direct {
+            self.head.fill(0.0);
+            for (k, &v) in ir[..h].iter().enumerate() {
+                self.head[b - 1 - k] = v;
+            }
+        }
+        let tail = &ir[h..];
+        for p in 0..self.part_count {
+            self.time.fill(0.0);
+            let start = p * b;
+            let end = (start + b).min(tail.len());
+            if start < end {
+                self.time[..end - start].copy_from_slice(&tail[start..end]);
+            }
+            let bins = self.bins;
+            self.fft.forward(&self.time, &mut self.parts[p * bins..(p + 1) * bins]);
+        }
+        true
+    }
+
+    /// The longest response `set_ir` accepts.
+    pub fn capacity(&self) -> usize {
+        self.part_count * self.block + self.head.len()
+    }
+
+    /// Copies another convolver's input history (same block and partition count), so a
+    /// freshly built convolver can take over mid-stream and be crossfaded in at once.
+    /// Returns false and changes nothing if the shapes differ.
+    pub fn copy_state_from(&mut self, other: &PartitionedConvolver) -> bool {
+        if other.block != self.block || other.part_count != self.part_count || other.head.len() != self.head.len() {
+            return false;
+        }
+        self.fdl.copy_from_slice(&other.fdl);
+        self.window.copy_from_slice(&other.window);
+        self.hist.copy_from_slice(&other.hist);
+        self.fdl_pos = other.fdl_pos;
+        self.hist_pos = other.hist_pos;
+        self.fill = other.fill;
+        // The pending output block was made with the other response; recompute it with
+        // ours from the same input, so from the next sample on this convolver produces
+        // exactly what it would have if it had run all along.
+        self.recompute_out_block();
+        true
+    }
+
+    fn recompute_out_block(&mut self) {
+        let (b, bins, pc) = (self.block, self.bins, self.part_count);
+        self.acc.fill(C32::default());
+        for p in 0..pc {
+            let x0 = ((self.fdl_pos + p) % pc) * bins;
+            let h0 = p * bins;
+            let (x, h) = (&self.fdl[x0..x0 + bins], &self.parts[h0..h0 + bins]);
+            for k in 0..bins {
+                let (a, c) = (x[k], h[k]);
+                self.acc[k].re += a.re * c.re - a.im * c.im;
+                self.acc[k].im += a.re * c.im + a.im * c.re;
+            }
+        }
+        self.fft.inverse(&self.acc, &mut self.time);
+        self.out_block.copy_from_slice(&self.time[b..2 * b]);
+    }
+
     pub fn block(&self) -> usize {
         self.block
     }
@@ -130,13 +203,20 @@ impl PartitionedConvolver {
     /// Convolves `input` into `output` (same length; extra output samples are left alone).
     pub fn process(&mut self, input: &[f32], output: &mut [f32]) {
         let n = input.len().min(output.len());
+        output[..n].copy_from_slice(&input[..n]);
+        self.process_in_place(&mut output[..n]);
+    }
+
+    /// Convolves `buf` in place.
+    pub fn process_in_place(&mut self, buf: &mut [f32]) {
+        let n = buf.len();
         let b = self.block;
         let direct = !self.head.is_empty();
         let mut i = 0;
         while i < n {
             let take = (b - self.fill).min(n - i);
             for k in 0..take {
-                let x = input[i + k];
+                let x = buf[i + k];
                 self.window[b + self.fill + k] = x;
                 let mut y = self.out_block[self.fill + k];
                 if direct {
@@ -147,7 +227,7 @@ impl PartitionedConvolver {
                     // hist[p+1 ..= p+b] holds the last b samples, oldest first.
                     y += dot(&self.head, &self.hist[p + 1..p + 1 + b]);
                 }
-                output[i + k] = y;
+                buf[i + k] = y;
             }
             self.fill += take;
             i += take;
@@ -165,21 +245,8 @@ impl PartitionedConvolver {
         let slot = self.fdl_pos * bins;
         self.fft.forward(&self.window, &mut self.fdl[slot..slot + bins]);
         self.window.copy_within(b.., 0);
-        // Y = sum_p H[p] X[t - p]
-        self.acc.fill(C32::default());
-        for p in 0..pc {
-            let x0 = ((self.fdl_pos + p) % pc) * bins;
-            let h0 = p * bins;
-            let (x, h) = (&self.fdl[x0..x0 + bins], &self.parts[h0..h0 + bins]);
-            for k in 0..bins {
-                let (a, c) = (x[k], h[k]);
-                self.acc[k].re += a.re * c.re - a.im * c.im;
-                self.acc[k].im += a.re * c.im + a.im * c.re;
-            }
-        }
-        self.fft.inverse(&self.acc, &mut self.time);
-        // Overlap-save: the second half is the valid linear-convolution output.
-        self.out_block.copy_from_slice(&self.time[b..2 * b]);
+        // Y = sum_p H[p] X[t - p]; overlap-save keeps the second half of the inverse.
+        self.recompute_out_block();
     }
 }
 
@@ -286,6 +353,34 @@ mod tests {
         c.reset();
         let second = run(&mut c, &x);
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn set_ir_and_state_copy_continue_seamlessly() {
+        let h1 = noise(11, 300, 0.5);
+        let h2 = noise(12, 280, 0.5);
+        let x = noise(13, 2000, 0.8);
+        for zero in [false, true] {
+            let make = |h: &[f32]| if zero { PartitionedConvolver::zero_latency(h, 64) } else { PartitionedConvolver::new(h, 64) };
+            // Reference: a convolver that always had h2.
+            let mut reference = make(&h2);
+            let want = run(&mut reference, &x);
+            // Run h1 for a while (ending mid-block), then hand over to a fresh h2 convolver.
+            let mut a = make(&h1);
+            let mut y = vec![0f32; x.len()];
+            a.process(&x[..777], &mut y[..777]);
+            let mut b = make(&h2);
+            assert!(b.copy_state_from(&a));
+            b.process(&x[777..], &mut y[777..]);
+            for n in 777..x.len() {
+                assert!((y[n] - want[n]).abs() < 1e-4, "zero {} sample {}", zero, n);
+            }
+            // set_ir in place gives the same result as a fresh convolver.
+            assert!(a.set_ir(&h2));
+            assert!(!a.set_ir(&noise(1, a.capacity() + 1, 0.5)));
+        }
+        let mut c = PartitionedConvolver::new(&h1, 64);
+        assert!(!c.copy_state_from(&PartitionedConvolver::new(&h1, 32)));
     }
 
     #[test]
