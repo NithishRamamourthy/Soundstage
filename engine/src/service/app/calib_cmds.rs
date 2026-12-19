@@ -189,18 +189,18 @@ impl AppService {
                 let trials = a.num("trials").map(|v| v.round().max(0.0) as usize).unwrap_or(DEFAULT_TRIALS);
                 let plan = Plan { profiles, trials_per_profile: trials, tests: tests_unique };
                 plan.validate(&installed).map_err(CmdError::invalid)?;
+                if self.is_on || self.recovery.is_recovering() {
+                    return Err(CmdError::invalid("Turn spatial audio off first: the calibration test plays on its own."));
+                }
+                if self.output.is_none() {
+                    return Err(CmdError::new(Code::DeviceNotFound, "Choose your headphones first."));
+                }
                 // Every profile must load: the renderer would otherwise fall back to the
                 // built-in one and the comparison would be wrong.
                 for p in &plan.profiles {
                     if let Err(e) = crate::dsp::hrtf_set::HrtfSet::for_profile(p, 48000) {
                         return Err(CmdError::invalid(format!("The ear profile \"{}\" cannot be used: {}", name_of(p), e)));
                     }
-                }
-                if self.is_on || self.recovery.is_recovering() {
-                    return Err(CmdError::invalid("Turn spatial audio off first: the calibration test plays on its own."));
-                }
-                if self.output.is_none() {
-                    return Err(CmdError::new(Code::DeviceNotFound, "Choose your headphones first."));
                 }
                 // A run that was going is replaced (and saved if it has answers).
                 if self.calib.session.as_ref().map(|s| !s.finished).unwrap_or(false) {
