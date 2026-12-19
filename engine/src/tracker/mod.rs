@@ -1,10 +1,19 @@
 //! Head tracking inside the engine: finds the headphones' motion sensor, reads it, filters
 //! the orientation and hands it to the head pose. Replaces the separate
 //! sony-head-tracker.exe the C# engine runs.
+//!
+//! Sensor reading, the orientation filter and the maths are ported from sony-head-tracker
+//! by Nicholas Slattery and contributors (MIT License, see NOTICE.md).
+//!
+//! The run loop reports its state to the head pose (Searching, Connecting, Connected,
+//! Disconnected), validates every sample, reconnects with exponential backoff and reopens
+//! a sensor that has gone silent. See docs/head-tracking.md.
 
+pub mod config;
 pub mod filter;
 pub mod hid_desc;
 pub mod math;
+pub mod stats;
 
 #[cfg(windows)]
 pub mod hid;
@@ -12,13 +21,22 @@ pub mod hid;
 pub mod repair;
 
 use crate::pose::HeadPose;
+use stats::LinkState;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+/// Waits between looks for a sensor: 1.5 s, doubling to at most 6 s.
+pub const SEARCH_BACKOFF_MS: (u64, u64) = (1500, 6000);
+/// Waits after a failed open or a lost sensor: 1 s, doubling to at most 20 s. Reset once
+/// a connection delivers samples.
+pub const RETRY_BACKOFF_MS: (u64, u64) = (1000, 20000);
+
 pub struct Tracker {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    pose: Arc<HeadPose>,
+    finished: bool,
 }
 
 impl Tracker {
@@ -27,27 +45,35 @@ impl Tracker {
     pub fn start(pose: Arc<HeadPose>, log: Box<dyn Fn(String) + Send>) -> Tracker {
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
+        let pose2 = pose.clone();
+        pose.set_link(LinkState::Searching, None);
         let thread = std::thread::Builder::new()
             .name("tracker".into())
-            .spawn(move || run(pose, stop2, log))
+            .spawn(move || run(pose2, stop2, log))
             .ok();
-        Tracker { stop, thread }
+        Tracker { stop, thread, pose, finished: false }
     }
 
     pub fn stop(mut self) {
+        self.finish();
+    }
+
+    fn finish(&mut self) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
         self.stop.store(true, Ordering::SeqCst);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        self.pose.set_link(LinkState::Off, None);
     }
 }
 
 impl Drop for Tracker {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+        self.finish();
     }
 }
 
@@ -61,52 +87,83 @@ fn nap(stop: &AtomicBool, ms: u64) {
     }
 }
 
+/// Validates one sensor reading, filters it and hands it to the pose.
+fn deliver(pose: &HeadPose, filter: &mut filter::OrientationFilter, sample: &filter::MotionSample) {
+    if let Err(why) = stats::check_motion(sample.rotation_vector, sample.angular_velocity) {
+        pose.note_invalid(why);
+        return;
+    }
+    let (sensor, head) = filter.process_quaternions(sample);
+    // A rejected sample is counted by the pose; nothing more to do with it here.
+    let _ = pose.on_orientation(head, Some(sensor));
+}
+
 #[cfg(windows)]
 fn run(pose: Arc<HeadPose>, stop: Arc<AtomicBool>, log: Box<dyn Fn(String) + Send>) {
     use filter::{FilterConfig, OrientationFilter};
+    use stats::{Backoff, SILENT_RECONNECT_SECONDS};
     let mut said_missing = false;
+    let mut search = Backoff::new(SEARCH_BACKOFF_MS.0, SEARCH_BACKOFF_MS.1);
+    let mut retry = Backoff::new(RETRY_BACKOFF_MS.0, RETRY_BACKOFF_MS.1);
     while !stop.load(Ordering::Relaxed) {
+        pose.set_link(LinkState::Searching, None);
         let found = hid::find_head_trackers();
         let Some(candidate) = found.into_iter().next() else {
             if !said_missing {
                 log("Tracker: no head tracker found yet; looking every few seconds".into());
                 said_missing = true;
             }
-            nap(&stop, 3000);
+            nap(&stop, search.next_delay());
             continue;
         };
         said_missing = false;
+        search.reset();
+        let name = if candidate.product.is_empty() { "headphones".to_string() } else { candidate.product.clone() };
+        pose.set_link(LinkState::Connecting, Some(name.clone()));
         let reader_stop = Arc::new(AtomicBool::new(false));
         let pose2 = pose.clone();
-        let mut filter = OrientationFilter::new(FilterConfig::default());
-        let result = hid::connect(&candidate, reader_stop.clone(), move |sample| {
-            let e = filter.process(&sample);
-            pose2.on_sample(e.yaw, e.pitch, e.roll);
-        });
+        let mut filter = OrientationFilter::new(FilterConfig::unsmoothed());
+        let result = hid::connect(&candidate, reader_stop.clone(), move |sample| deliver(&pose2, &mut filter, &sample));
         match result {
             Ok(reader) => {
-                let name = if candidate.product.is_empty() { "headphones".to_string() } else { candidate.product.clone() };
+                pose.set_link(LinkState::Connected, None);
                 log(format!("Tracker: reading the motion sensor of {}", name));
+                let mut silent = false;
                 while !stop.load(Ordering::Relaxed) && !reader.is_finished() {
                     nap(&stop, 100);
+                    if pose.silence_seconds() > SILENT_RECONNECT_SECONDS {
+                        silent = true;
+                        break;
+                    }
                 }
+                let delivered = pose.connection_has_samples();
                 reader_stop.store(true, Ordering::SeqCst);
                 let _ = reader.join();
                 if !stop.load(Ordering::Relaxed) {
-                    log("Tracker: the motion sensor went away; looking again".into());
-                    nap(&stop, 2000);
+                    pose.set_link(LinkState::Disconnected, None);
+                    if silent {
+                        log(format!("Tracker: the motion sensor sent nothing for {:.0} s; reopening it", SILENT_RECONNECT_SECONDS));
+                    } else {
+                        log("Tracker: the motion sensor went away; looking again".into());
+                    }
+                    if delivered {
+                        retry.reset();
+                    }
+                    nap(&stop, retry.next_delay());
                 }
             }
             Err(e) => {
+                pose.set_link(LinkState::Disconnected, None);
                 log(format!("Tracker: {}", e));
-                nap(&stop, 3000);
+                nap(&stop, retry.next_delay());
             }
         }
     }
 }
 
 #[cfg(not(windows))]
-fn run(_pose: Arc<HeadPose>, stop: Arc<AtomicBool>, log: Box<dyn Fn(String) + Send>) {
+fn run(pose: Arc<HeadPose>, stop: Arc<AtomicBool>, log: Box<dyn Fn(String) + Send>) {
+    pose.set_link(LinkState::Unavailable, None);
     log("Tracker: head tracking needs Windows".into());
     while !stop.load(Ordering::Relaxed) {
         nap(&stop, 200);
@@ -135,5 +192,57 @@ pub fn repair_elevated() -> i32 {
     #[cfg(not(windows))]
     {
         4
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pose::ManualClock;
+    use filter::{FilterConfig, MotionSample, OrientationFilter};
+    use math::Vec3;
+    use stats::TrackerState;
+
+    #[test]
+    fn deliver_rejects_corrupt_readings_before_the_filter() {
+        let clock = ManualClock::default();
+        let pose = HeadPose::with_clock(Box::new(clock.clone()));
+        let mut f = OrientationFilter::new(FilterConfig::unsmoothed());
+        let good = MotionSample { rotation_vector: Vec3::new(0.0, 0.0, 0.2), angular_velocity: Some(Vec3::default()), received_at: 0.0 };
+        deliver(&pose, &mut f, &good);
+        clock.advance(0.02);
+        deliver(&pose, &mut f, &MotionSample { rotation_vector: Vec3::new(f64::NAN, 0.0, 0.0), ..good });
+        deliver(&pose, &mut f, &MotionSample { rotation_vector: Vec3::new(0.0, 0.0, 9.0), ..good });
+        deliver(&pose, &mut f, &MotionSample { angular_velocity: Some(Vec3::new(f64::INFINITY, 0.0, 0.0)), ..good });
+        let d = pose.diagnostics();
+        assert_eq!(d.counters.accepted, 1);
+        assert_eq!(d.counters.non_finite, 2);
+        assert_eq!(d.counters.out_of_range, 1);
+        assert!(d.sensor.is_some());
+    }
+
+    #[test]
+    fn tracker_reports_its_state_and_off_when_stopped() {
+        let pose = Arc::new(HeadPose::default());
+        let t = Tracker::start(pose.clone(), Box::new(|_| {}));
+        #[cfg(not(windows))]
+        {
+            // The thread reports Unavailable as it starts; allow a slow machine time.
+            let mut state = pose.diagnostics().state.unwrap();
+            for _ in 0..200 {
+                if state == TrackerState::Unavailable {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                state = pose.diagnostics().state.unwrap();
+            }
+            assert_eq!(state, TrackerState::Unavailable);
+        }
+        #[cfg(windows)]
+        let state = pose.diagnostics().state.unwrap();
+        #[cfg(windows)]
+        assert_ne!(state, TrackerState::Off);
+        t.stop();
+        assert_eq!(pose.diagnostics().state, Some(TrackerState::Off));
     }
 }

@@ -34,6 +34,7 @@ pub fn run() -> i32 {
     let mut t = Tally { failures: 0, measured: false, profile: crate::dsp::hrtf_set::BUILT_IN.to_string() };
     ring(&mut t);
     tracker_maths(&mut t);
+    head_pose(&mut t);
     framing(&mut t);
     println!("== simple head model ==");
     suite(&mut t);
@@ -155,6 +156,12 @@ fn tracker_maths(t: &mut Tally) {
         values,
         t.check(ok)
     );
+}
+
+/// The quaternion head pose: continuous through +/-180, recenter, hold when silent.
+fn head_pose(t: &mut Tally) {
+    let (ok, line) = crate::pose::selftest_check();
+    println!("{}   {}", line, t.check(ok));
 }
 
 /// The headphone control framing must survive the bytes it has to escape.

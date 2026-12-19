@@ -161,6 +161,15 @@ impl AppService {
             let (engine, tracking) = (self.engine.clone(), self.tracking.clone());
             self.every(Duration::from_millis(33), move || emit_status(&engine, &tracking));
         }
+        {
+            // Tracking diagnostics, ten times a second while head tracking runs.
+            let (engine, tracking) = (self.engine.clone(), self.tracking.clone());
+            self.every(Duration::from_millis(100), move || {
+                if engine.is_running() && tracking.load(Ordering::Relaxed) {
+                    emit("tracking", engine.pose.diagnostics().to_json());
+                }
+            });
+        }
         let p = self.poster.clone();
         self.every(Duration::from_millis(200), move || p.post(|a| a.update_running_status()));
         // Restarts after a fault are timed here (and triggered at once by device
@@ -203,6 +212,15 @@ impl AppService {
         let cmd = a.cmd();
         if cmd.starts_with("hp.") {
             headphones.handle(&a);
+            return;
+        }
+        if cmd.starts_with("tracking.") {
+            if !matches!(cmd.as_str(), "tracking.recenter" | "tracking.snapshot" | "tracking.setConfig") {
+                protocol::mark_unknown_command();
+                log(&format!("unknown command: {}", cmd));
+                return;
+            }
+            poster.post(move |s| s.tracking_command(&a));
             return;
         }
         match cmd.as_str() {
@@ -353,6 +371,8 @@ impl AppService {
             "setSpatial" | "toggleSpatial" | "testSound" => Ok(json!({ "isOn": self.is_on, "testing": self.testing, "error": self.error })),
             "directCompare" => Ok(json!({ "on": self.direct_compare })),
             "audio.diagnostics" => Ok(self.diagnostics_snapshot()),
+            "tracking.snapshot" => Ok(self.engine.pose.diagnostics().to_json()),
+            "tracking.setConfig" => Ok(json!({ "trackingConfig": self.settings.tracking_config.sanitized().to_json() })),
             _ => Ok(json!({})),
         }
     }
@@ -548,8 +568,36 @@ impl AppService {
         self.emit_state();
     }
 
+    /// Head tracking commands (see docs/head-tracking.md).
+    fn tracking_command(&mut self, a: &Args) {
+        match a.cmd().as_str() {
+            "tracking.recenter" => {
+                if self.engine.is_running() {
+                    self.engine.pose.recenter();
+                }
+            }
+            "tracking.snapshot" => emit("tracking", self.engine.pose.diagnostics().to_json()),
+            "tracking.setConfig" => match crate::tracker::config::apply_command(&mut self.settings.tracking_config, &a.0) {
+                Ok(changed) => {
+                    if changed {
+                        self.settings.save();
+                        self.apply_pose_settings();
+                    }
+                    self.emit_state();
+                }
+                Err(e) => {
+                    log(&e);
+                    protocol::mark_rejected(e);
+                    self.emit_state();
+                }
+            },
+            other => log(&format!("unknown command: {}", other)),
+        }
+    }
+
     fn apply_pose_settings(&self) {
         self.engine.pose.configure(self.settings.tracking, self.settings.auto_center, self.settings.prediction_ms / 1000.0);
+        self.engine.pose.set_tuning(&self.settings.tracking_config);
         self.tracking.store(self.settings.tracking, Ordering::Relaxed);
     }
 
@@ -1156,6 +1204,7 @@ impl AppService {
                     "checkForUpdates": self.settings.check_for_updates,
                     "latency": self.settings.latency.clamp(0, 2),
                     "engine": self.settings.engine.clamp(0, 1),
+                    "trackingConfig": self.settings.tracking_config.sanitized().to_json(),
                     "buffering": {
                         "queueMs": self.settings.buffering.queue_ms,
                         "maxQueueMs": self.settings.buffering.max_queue_ms,

@@ -75,6 +75,9 @@ pub struct AppSettings {
     pub check_for_updates: bool,
     /// Which engine the app starts: 0 this Rust engine, 1 the classic C# engine.
     pub engine: i32,
+    /// Head tracking preferences beyond the keys above (see tracker/config.rs).
+    #[serde(default)]
+    pub tracking_config: crate::tracker::config::TrackingConfig,
     /// Advanced buffer overrides on top of `latency` (see `ring::BufferConfig`).
     #[serde(default)]
     pub buffering: crate::ring::BufferConfig,
@@ -103,6 +106,7 @@ impl Default for AppSettings {
             latency: 0,
             check_for_updates: true,
             engine: 0,
+            tracking_config: Default::default(),
             buffering: crate::ring::BufferConfig::default(),
         }
     }
