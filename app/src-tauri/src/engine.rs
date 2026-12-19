@@ -1,7 +1,10 @@
-//! The bridge to soundstage-engine, the windowless C# process that does the audio, head
-//! tracking and headphone control. It speaks one JSON object per line: commands go to its
-//! stdin, state comes back on its stdout. This module starts it, restarts it if it dies,
-//! forwards its messages to the window and keeps the latest state for the tray menu.
+//! The bridge to the engine, the windowless process that does the audio, head tracking and
+//! headphone control. There are two: soundstage-engine (Rust, the default) and
+//! soundstage-engine-classic (C#, the fallback). Both speak one JSON object per line:
+//! commands go to stdin, state comes back on stdout. This module starts the chosen one,
+//! restarts it if it dies, switches when the setting changes, falls back to the classic
+//! engine if the new one keeps failing, forwards messages to the window and keeps the
+//! latest state for the tray menu.
 
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
@@ -20,6 +23,38 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Which engine program runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Rust,
+    Classic,
+}
+
+impl Kind {
+    fn exe(self) -> &'static str {
+        match (self, cfg!(windows)) {
+            (Kind::Rust, true) => "soundstage-engine.exe",
+            (Kind::Rust, false) => "soundstage-engine",
+            (Kind::Classic, true) => "soundstage-engine-classic.exe",
+            (Kind::Classic, false) => "soundstage-engine-classic",
+        }
+    }
+    fn other(self) -> Kind {
+        match self {
+            Kind::Rust => Kind::Classic,
+            Kind::Classic => Kind::Rust,
+        }
+    }
+    fn from_setting(v: i64) -> Kind {
+        if v == 1 {
+            Kind::Classic
+        } else {
+            Kind::Rust
+        }
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     child: Option<Child>,
@@ -27,6 +62,15 @@ struct Inner {
     state: Option<Value>,
     headphones: Option<Value>,
     restarts: Vec<Instant>,
+    /// The engine running now (or last started).
+    kind: Kind,
+    started_at: Option<Instant>,
+    /// Times the Rust engine stopped within seconds of starting, this run.
+    quick_failures: u32,
+    /// The Rust engine kept failing, so the classic one runs until the app restarts.
+    forced_classic: bool,
+    /// A switch between engines is under way; its exit is expected.
+    switching: bool,
 }
 
 /// Shared handle to the engine process.
@@ -46,18 +90,40 @@ impl Engine {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Path of soundstage-engine.exe: Tauri installs sidecars next to the app's own exe.
-    fn engine_path() -> PathBuf {
-        let name = if cfg!(windows) { "soundstage-engine.exe" } else { "soundstage-engine" };
+    /// Path of an engine program: Tauri installs sidecars next to the app's own exe.
+    fn engine_path(kind: Kind) -> PathBuf {
         std::env::current_exe()
             .ok()
-            .and_then(|p| p.parent().map(|d| d.join(name)))
-            .unwrap_or_else(|| PathBuf::from(name))
+            .and_then(|p| p.parent().map(|d| d.join(kind.exe())))
+            .unwrap_or_else(|| PathBuf::from(kind.exe()))
     }
 
-    /// Starts the engine and the thread that reads its messages.
+    /// The engine the settings ask for. Both engines keep their settings in the same file.
+    fn preferred_kind() -> Kind {
+        let path = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Soundstage").join("settings.json"));
+        let value = path
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok())
+            .and_then(|v| v.get("Engine").and_then(Value::as_i64))
+            .unwrap_or(0);
+        Kind::from_setting(value)
+    }
+
+    /// Starts the engine the settings ask for (or the classic one if the new engine keeps
+    /// failing) and the thread that reads its messages.
     pub fn start(&self, app: &AppHandle, hook: StateHook) {
-        let path = Self::engine_path();
+        let forced = self.lock().forced_classic;
+        let kind = if forced { Kind::Classic } else { Self::preferred_kind() };
+        self.start_kind(app, hook, kind, true);
+    }
+
+    fn start_kind(&self, app: &AppHandle, hook: StateHook, kind: Kind, may_fall_back: bool) {
+        let mut kind = kind;
+        // A build that lacks one engine (a developer build, say) uses the other.
+        if !Self::engine_path(kind).exists() && Self::engine_path(kind.other()).exists() {
+            kind = kind.other();
+        }
+        let path = Self::engine_path(kind);
         let mut cmd = Command::new(&path);
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(windows)]
@@ -66,6 +132,14 @@ impl Engine {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
+                if may_fall_back && kind == Kind::Rust && Self::engine_path(Kind::Classic).exists() {
+                    self.lock().forced_classic = true;
+                    let _ = app.emit(
+                        "engine://notice",
+                        serde_json::json!({ "message": "The new audio engine could not start, so Soundstage is using the classic engine." }),
+                    );
+                    return self.start_kind(app, hook, Kind::Classic, false);
+                }
                 let message = format!("The Soundstage engine could not be started ({}). Try reinstalling Soundstage.", e);
                 let _ = app.emit("engine://down", serde_json::json!({ "message": message, "final": true }));
                 return;
@@ -77,6 +151,8 @@ impl Engine {
             let mut inner = self.lock();
             inner.stdin = child.stdin.take();
             inner.child = Some(child);
+            inner.kind = kind;
+            inner.started_at = Some(Instant::now());
         }
         self.said_bye.store(false, Ordering::SeqCst);
 
@@ -112,7 +188,8 @@ impl Engine {
             "state" => {
                 self.lock().state = Some(data.clone());
                 hook(app, "state", &data);
-                let _ = app.emit("engine://state", data);
+                let _ = app.emit("engine://state", data.clone());
+                self.follow_engine_setting(app, &data, hook);
             }
             "headphones" => {
                 self.lock().headphones = Some(data.clone());
@@ -127,18 +204,98 @@ impl Engine {
         }
     }
 
-    /// The engine's stdout closed. Unless we are exiting, tell the window and restart it,
-    /// giving up after five restarts in ten minutes so a crash loop does not spin forever.
-    fn on_exit(&self, app: &AppHandle, hook: StateHook) {
+    /// When the engine setting asks for the other engine, switch to it.
+    fn follow_engine_setting(&self, app: &AppHandle, state: &Value, hook: StateHook) {
+        let Some(setting) = state.pointer("/settings/engine").and_then(Value::as_i64) else { return };
+        let wanted = Kind::from_setting(setting);
+        let current = {
+            let inner = self.lock();
+            if inner.switching || (inner.forced_classic && wanted == Kind::Rust) {
+                return;
+            }
+            inner.kind
+        };
+        if wanted == current || !Self::engine_path(wanted).exists() || self.exiting.load(Ordering::SeqCst) {
+            return;
+        }
+        self.lock().switching = true;
+        let engine = self.clone();
+        let app = app.clone();
+        thread::spawn(move || engine.switch_to(&app, hook, wanted));
+    }
+
+    /// Stops the running engine cleanly (it restores the Windows output and releases the
+    /// headphones) and starts the other one.
+    fn switch_to(&self, app: &AppHandle, hook: StateHook, kind: Kind) {
+        self.said_bye.store(false, Ordering::SeqCst);
+        self.send_cmd("shutdown");
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            let gone = self.lock().child.is_none();
+            if gone || Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
         {
+            let mut inner = self.lock();
+            inner.stdin = None;
+            if let Some(mut child) = inner.child.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            inner.quick_failures = 0;
+            inner.restarts.clear();
+        }
+        if !self.exiting.load(Ordering::SeqCst) {
+            self.start_kind(app, hook, kind, false);
+        }
+        self.lock().switching = false;
+    }
+
+    /// The engine's stdout closed. Unless we are exiting or switching, tell the window and
+    /// restart it, giving up after five restarts in ten minutes so a crash loop does not
+    /// spin forever. If the new engine stops within seconds of starting twice, the classic
+    /// engine takes over until the app restarts.
+    fn on_exit(&self, app: &AppHandle, hook: StateHook) {
+        let (switching, kind, quick) = {
             let mut inner = self.lock();
             inner.stdin = None;
             if let Some(mut child) = inner.child.take() {
                 let _ = child.wait();
             }
-        }
-        if self.exiting.load(Ordering::SeqCst) {
+            let quick = inner.started_at.map(|t| t.elapsed() < Duration::from_secs(20)).unwrap_or(false);
+            (inner.switching, inner.kind, quick)
+        };
+        if self.exiting.load(Ordering::SeqCst) || switching {
             return;
+        }
+        if kind == Kind::Rust && quick && !self.said_bye.load(Ordering::SeqCst) {
+            let fall_back = {
+                let mut inner = self.lock();
+                inner.quick_failures += 1;
+                if inner.quick_failures >= 2 && Self::engine_path(Kind::Classic).exists() {
+                    inner.forced_classic = true;
+                    true
+                } else {
+                    false
+                }
+            };
+            if fall_back {
+                let _ = app.emit(
+                    "engine://notice",
+                    serde_json::json!({ "message": "The new audio engine stopped twice, so Soundstage is using the classic engine until you restart it." }),
+                );
+                let engine = self.clone();
+                let app = app.clone();
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(500));
+                    if !engine.exiting.load(Ordering::SeqCst) {
+                        engine.start_kind(&app, hook, Kind::Classic, false);
+                    }
+                });
+                return;
+            }
         }
         let now = Instant::now();
         let allowed = {
@@ -187,7 +344,11 @@ impl Engine {
     /// The latest state and headphone messages, for a window that has just loaded.
     pub fn snapshot(&self) -> Value {
         let inner = self.lock();
-        serde_json::json!({ "state": inner.state, "headphones": inner.headphones })
+        serde_json::json!({
+            "state": inner.state,
+            "headphones": inner.headphones,
+            "forcedClassic": inner.forced_classic,
+        })
     }
 
     pub fn state(&self) -> Option<Value> {

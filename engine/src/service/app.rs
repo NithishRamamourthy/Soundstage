@@ -1,0 +1,756 @@
+//! The app's logic: device choice, spatial audio on and off, the test sound, sound and
+//! tracking settings, and switching the Windows output. Every change happens on one
+//! command thread, in order, so two clicks (or a click and a shortcut) never race.
+
+use super::headphones::HeadphonesService;
+use super::protocol::{emit, log, Args};
+use super::settings::AppSettings;
+use super::update;
+use crate::dsp::SpeakerLayout;
+use crate::engine::{EngineEvent, EngineHost, EngineOptions};
+use crate::ring::LatencyMode;
+use crate::wasapi::{self, layout_name, DeviceInfo};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+pub type Job = Box<dyn FnOnce(&mut AppService) + Send>;
+
+#[derive(Clone)]
+pub struct Poster(Sender<Job>);
+
+impl Poster {
+    pub fn post(&self, job: impl FnOnce(&mut AppService) + Send + 'static) {
+        let _ = self.0.send(Box::new(job));
+    }
+}
+
+pub struct AppService {
+    engine: Arc<EngineHost>,
+    settings: AppSettings,
+    poster: Poster,
+    max_channels: HashMap<String, usize>,
+    since_start: Instant,
+    devices: Vec<DeviceInfo>,
+    output: Option<DeviceInfo>,
+    source: Option<DeviceInfo>,
+    is_on: bool,
+    testing: bool,
+    direct_compare: bool,
+    is_fixing: bool,
+    refreshing: bool,
+    tracker_missing: bool,
+    error: Option<String>,
+    status_text: String,
+    status_kind: &'static str,
+    resume_failures: u32,
+    faults_this_session: u32,
+    update: Option<(String, String)>,
+    pub headphones: HeadphonesService,
+    tracking: Arc<AtomicBool>,
+    timers_stop: Arc<AtomicBool>,
+    done: bool,
+}
+
+fn contains_ci(hay: &str, needle: &str) -> bool {
+    hay.to_lowercase().contains(&needle.to_lowercase())
+}
+
+impl AppService {
+    pub fn new() -> (AppService, Receiver<Job>) {
+        let (tx, rx) = channel::<Job>();
+        let poster = Poster(tx);
+        let p2 = poster.clone();
+        let events: Arc<dyn Fn(EngineEvent) + Send + Sync> = Arc::new(move |e| match e {
+            EngineEvent::StateChanged => p2.post(|a| a.on_engine_state_changed()),
+            // Remember which session faulted: by the time the command thread handles it, a
+            // new session may already be running.
+            EngineEvent::Faulted { session, message } => p2.post(move |a| a.on_engine_faulted(session, message)),
+            EngineEvent::Log(m) => log(&m),
+        });
+        let engine = Arc::new(EngineHost::new(events));
+        let settings = AppSettings::load();
+        let app = AppService {
+            engine,
+            settings,
+            poster,
+            max_channels: HashMap::new(),
+            since_start: Instant::now(),
+            devices: Vec::new(),
+            output: None,
+            source: None,
+            is_on: false,
+            testing: false,
+            direct_compare: false,
+            is_fixing: false,
+            refreshing: false,
+            tracker_missing: false,
+            error: None,
+            status_text: "Off".into(),
+            status_kind: "idle",
+            resume_failures: 0,
+            faults_this_session: 0,
+            update: None,
+            headphones: HeadphonesService::new(),
+            tracking: Arc::new(AtomicBool::new(true)),
+            timers_stop: Arc::new(AtomicBool::new(false)),
+            done: false,
+        };
+        app.engine.render.set_room((app.settings.room_percent.clamp(0.0, 100.0) / 100.0) as f32);
+        app.engine.render.set_match_direct(app.settings.match_direct);
+        app.apply_pose_settings();
+        (app, rx)
+    }
+
+    pub fn poster(&self) -> Poster {
+        self.poster.clone()
+    }
+
+    /// Runs the command loop on the calling thread until shutdown.
+    pub fn run(mut self, rx: Receiver<Job>) {
+        wasapi::com_init();
+        self.startup();
+        while !self.done {
+            let Ok(job) = rx.recv() else { break };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut self)));
+            if let Err(e) = result {
+                let msg = e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned()).unwrap_or_else(|| "unknown error".into());
+                log(&format!("command failed: {}", msg));
+                emit("error", json!({ "message": format!("Something went wrong: {}", msg) }));
+            }
+        }
+    }
+
+    fn every(&self, period: Duration, mut tick: impl FnMut() + Send + 'static) {
+        let stop = self.timers_stop.clone();
+        let _ = std::thread::Builder::new().name("timer".into()).spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(period);
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                tick();
+            }
+        });
+    }
+
+    fn startup(&mut self) {
+        self.refresh_devices_now(false);
+        {
+            let (engine, tracking) = (self.engine.clone(), self.tracking.clone());
+            self.every(Duration::from_millis(33), move || emit_status(&engine, &tracking));
+        }
+        let p = self.poster.clone();
+        self.every(Duration::from_millis(200), move || p.post(|a| a.update_running_status()));
+        let p = self.poster.clone();
+        self.every(Duration::from_millis(4000), move || p.post(|a| a.try_resume()));
+        if self.settings.spatial_on && self.output.is_some() && self.source.is_some() {
+            self.set_spatial(true);
+        }
+        self.emit_state();
+        self.headphones.start();
+        if self.settings.check_for_updates {
+            let p = self.poster.clone();
+            std::thread::spawn(move || {
+                if let Some(found) = update::find_newer() {
+                    p.post(move |a| {
+                        a.update = Some(found);
+                        a.emit_state();
+                    });
+                }
+            });
+        }
+    }
+
+    // ---------------------------------------------------------------- commands
+
+    /// Called on the stdin thread: reads the arguments and queues the work.
+    pub fn handle(poster: &Poster, headphones: &HeadphonesService, a: Args) {
+        let cmd = a.cmd();
+        if cmd.starts_with("hp.") {
+            headphones.handle(&a);
+            return;
+        }
+        match cmd.as_str() {
+            "hello" => poster.post(|s| {
+                s.emit_state();
+                s.headphones.emit_state();
+            }),
+            "refreshDevices" => {
+                let force = a.bool_or("force", false);
+                poster.post(move |s| s.refresh_devices(force));
+            }
+            "selectOutput" => {
+                let id = a.str("id");
+                poster.post(move |s| s.select_output(id));
+            }
+            "selectSource" => {
+                let id = a.str("id");
+                poster.post(move |s| s.select_source(id));
+            }
+            "setSpatial" => {
+                let on = a.bool_or("on", false);
+                poster.post(move |s| s.set_spatial(on));
+            }
+            "toggleSpatial" => poster.post(|s| {
+                let on = !s.is_on;
+                s.set_spatial(on);
+            }),
+            "testSound" => poster.post(|s| s.toggle_test_sound()),
+            "recenter" => poster.post(|s| {
+                if s.engine.is_running() {
+                    s.engine.pose.recenter();
+                }
+            }),
+            "directCompare" => {
+                let on = a.bool_or("on", false);
+                poster.post(move |s| {
+                    s.direct_compare = on;
+                    s.engine.bypass.store(on, Ordering::Relaxed);
+                    s.emit_state();
+                });
+            }
+            "fixTracker" => poster.post(|s| s.fix_tracker()),
+            "dismissError" => poster.post(|s| {
+                s.error = None;
+                if !s.engine.is_running() {
+                    s.update_idle_status();
+                }
+                s.emit_state();
+            }),
+            "setSetting" => {
+                let key = a.str("key").unwrap_or_default();
+                let flag = a.bool_or("value", true);
+                let number = a.num("value");
+                poster.post(move |s| s.set_setting(&key, flag, number));
+            }
+            "shutdown" => poster.post(|s| s.shutdown()),
+            other => log(&format!("unknown command: {}", other)),
+        }
+    }
+
+    fn set_setting(&mut self, key: &str, flag: bool, number: Option<f64>) {
+        match key {
+            "measuredModel" => {
+                self.settings.measured_model = flag;
+                self.restart_if_running();
+            }
+            "matchDirect" => {
+                self.settings.match_direct = flag;
+                self.engine.render.set_match_direct(flag); // applies immediately
+            }
+            "roomPercent" => {
+                self.settings.room_percent = number.unwrap_or(15.0).round().clamp(0.0, 100.0);
+                self.engine.render.set_room((self.settings.room_percent / 100.0) as f32);
+            }
+            "tracking" => {
+                self.settings.tracking = flag;
+                self.apply_pose_settings();
+            }
+            "autoCenter" => {
+                self.settings.auto_center = flag;
+                self.apply_pose_settings();
+            }
+            "predictionMs" => {
+                self.settings.prediction_ms = number.unwrap_or(100.0).round().clamp(0.0, 250.0);
+                self.apply_pose_settings();
+            }
+            "autoSwitchOutput" => {
+                self.settings.auto_switch_output = flag;
+                if flag && self.is_on {
+                    self.route_output_to_source();
+                }
+            }
+            "latency" => {
+                self.settings.latency = number.unwrap_or(0.0).round().clamp(0.0, 2.0) as i32;
+                self.restart_if_running();
+            }
+            "engine" => {
+                // The app sees the new value in the next state and restarts with the other
+                // engine; only the value is stored here.
+                self.settings.engine = number.unwrap_or(0.0).round().clamp(0.0, 1.0) as i32;
+            }
+            "closeToTray" => self.settings.close_to_tray = flag,
+            "hotkeys" => self.settings.hotkeys = flag,
+            "checkForUpdates" => self.settings.check_for_updates = flag,
+            _ => {
+                log(&format!("unknown setting: {}", key));
+                return;
+            }
+        }
+        self.settings.save();
+        self.emit_state();
+    }
+
+    fn apply_pose_settings(&self) {
+        self.engine.pose.configure(self.settings.tracking, self.settings.auto_center, self.settings.prediction_ms / 1000.0);
+        self.tracking.store(self.settings.tracking, Ordering::Relaxed);
+    }
+
+    // ----------------------------------------------------------------- devices
+
+    /// Lists devices on a worker thread (asking drivers about formats is slow) and applies
+    /// the result on the command thread. Overlapping requests are dropped.
+    fn refresh_devices(&mut self, force: bool) {
+        if self.refreshing {
+            return;
+        }
+        self.refreshing = true;
+        if force {
+            self.max_channels.clear();
+        }
+        let mut cache = self.max_channels.clone();
+        let p = self.poster.clone();
+        std::thread::spawn(move || {
+            wasapi::com_init();
+            let found = wasapi::list_outputs(&mut cache);
+            p.post(move |a| {
+                a.refreshing = false;
+                a.max_channels.extend(cache);
+                a.apply_devices(found);
+            });
+        });
+    }
+
+    fn refresh_devices_now(&mut self, force: bool) {
+        if force {
+            self.max_channels.clear();
+        }
+        let found = wasapi::list_outputs(&mut self.max_channels);
+        self.apply_devices(found);
+    }
+
+    fn apply_devices(&mut self, found: Vec<DeviceInfo>) {
+        let channels_before = self.source.as_ref().map(|s| s.channels).unwrap_or(0);
+        let source_before = self.source.as_ref().map(|s| s.id.clone());
+        let out_id = self.output.as_ref().map(|d| d.id.clone()).or_else(|| self.settings.output_id.clone());
+        let src_id = self.source.as_ref().map(|d| d.id.clone()).or_else(|| self.settings.source_id.clone());
+        self.devices = found;
+        let by_name = |needle: &str| self.devices.iter().find(|d| contains_ci(&d.name, needle)).cloned();
+        let output = self
+            .devices
+            .iter()
+            .find(|d| Some(&d.id) == out_id.as_ref())
+            .cloned()
+            .or_else(|| by_name("WH-1000X"))
+            .or_else(|| by_name("WF-1000X"));
+        let out_id_now = output.as_ref().map(|d| d.id.clone());
+        let source = self
+            .devices
+            .iter()
+            .find(|d| Some(&d.id) == src_id.as_ref() && Some(&d.id) != out_id_now.as_ref())
+            .cloned()
+            .or_else(|| by_name("Steam Streaming Speakers"))
+            .or_else(|| by_name("CABLE Input"));
+        self.output = output;
+        self.source = source;
+
+        if !self.engine.is_running() {
+            self.update_idle_status();
+        } else if !self.testing
+            && self.source.as_ref().map(|s| s.id.clone()) == source_before
+            && self.source.as_ref().map(|s| s.channels).unwrap_or(0) != channels_before
+        {
+            // The capture device was reconfigured (stereo to 7.1, say): pick up the layout.
+            self.restart_if_running();
+        }
+        self.emit_state();
+    }
+
+    fn select_output(&mut self, id: Option<String>) {
+        let Some(device) = self.devices.iter().find(|d| Some(&d.id) == id.as_ref()).cloned() else { return };
+        if self.output.as_ref().map(|o| &o.id) == Some(&device.id) {
+            return;
+        }
+        self.settings.output_id = Some(device.id.clone());
+        self.output = Some(device);
+        self.settings.save();
+        self.restart_if_running();
+        if !self.engine.is_running() {
+            self.update_idle_status();
+        }
+        self.emit_state();
+    }
+
+    fn select_source(&mut self, id: Option<String>) {
+        let Some(device) = self.devices.iter().find(|d| Some(&d.id) == id.as_ref()).cloned() else { return };
+        if self.source.as_ref().map(|o| &o.id) == Some(&device.id) {
+            return;
+        }
+        self.settings.source_id = Some(device.id.clone());
+        self.source = Some(device);
+        self.settings.save();
+        self.restart_if_running();
+        self.emit_state();
+    }
+
+    // ------------------------------------------------------------------ engine
+
+    /// Turns live spatial audio on or off. Turning it on always replaces whatever is
+    /// playing, the test sound included.
+    fn set_spatial(&mut self, on: bool) {
+        if on {
+            self.testing = false;
+            self.is_on = true;
+            self.settings.spatial_on = true;
+            self.settings.save();
+            self.start_session();
+        } else {
+            let was_on = self.is_on;
+            self.is_on = false;
+            self.settings.spatial_on = false;
+            self.settings.save();
+            if !self.testing {
+                self.engine.stop();
+            }
+            if was_on {
+                self.restore_output();
+            }
+            if !self.engine.is_running() {
+                self.update_idle_status();
+            }
+        }
+        self.emit_state();
+    }
+
+    fn toggle_test_sound(&mut self) {
+        if self.testing {
+            self.testing = false;
+            self.engine.stop();
+            self.update_idle_status();
+        } else {
+            // The test sound replaces live audio while it plays.
+            if self.is_on {
+                self.is_on = false;
+                self.settings.spatial_on = false;
+                self.settings.save();
+                self.restore_output();
+            }
+            self.testing = true;
+            self.start_session();
+        }
+        self.emit_state();
+    }
+
+    /// Stops any running session (and waits for it), then starts the one the current
+    /// state asks for.
+    fn start_session(&mut self) {
+        self.engine.stop();
+        self.error = None;
+        let demo_mask = match &self.source {
+            // With a surround source the test sound visits every speaker; otherwise it stays
+            // straight ahead, the clearest check of head tracking.
+            Some(src) if self.testing && src.channels > 2 => {
+                if src.channel_mask != 0 {
+                    src.channel_mask
+                } else if src.channels == 8 {
+                    0x63F
+                } else {
+                    0x3F
+                }
+            }
+            _ => 0,
+        };
+        let options = EngineOptions {
+            output_id: self.output.as_ref().map(|d| d.id.clone()),
+            source_id: self.source.as_ref().map(|d| d.id.clone()),
+            demo: self.testing,
+            simple_model: !self.settings.measured_model,
+            latency: LatencyMode::from_index(self.settings.latency as i64),
+            demo_mask,
+            ..Default::default()
+        };
+        if options.output_id.is_none() {
+            self.fail("Choose your headphones first.");
+            return;
+        }
+        if !self.testing && options.source_id.is_none() {
+            self.fail("Choose a device to capture first.");
+            return;
+        }
+        self.set_status("Starting…", "idle");
+        if !self.testing {
+            self.route_output_to_source();
+        }
+        self.since_start = Instant::now();
+        self.faults_this_session = 0;
+        self.engine.bypass.store(self.direct_compare, Ordering::Relaxed);
+        self.engine.start(options);
+    }
+
+    fn restart_if_running(&mut self) {
+        if self.is_on || self.testing {
+            self.start_session();
+        }
+    }
+
+    fn on_engine_state_changed(&mut self) {
+        if !self.engine.is_running() && self.error.is_none() && !self.is_on && !self.testing {
+            self.update_idle_status();
+        }
+        self.emit_state();
+    }
+
+    fn on_engine_faulted(&mut self, session: u64, message: String) {
+        if session != self.engine.session() {
+            return; // an old session ending; not news
+        }
+        self.faults_this_session += 1;
+        if self.faults_this_session > 1 {
+            return;
+        }
+        self.fail(&message);
+    }
+
+    fn fail(&mut self, message: &str) {
+        self.testing = false;
+        if self.is_on {
+            // spatial_on stays set, so it resumes by itself when the headphones return.
+            self.is_on = false;
+            self.restore_output();
+        }
+        self.resume_failures += 1;
+        self.error = Some(message.to_string());
+        self.set_status("Stopped", "error");
+        self.emit_state();
+    }
+
+    fn try_resume(&mut self) {
+        if self.is_on && self.engine.is_running() && self.since_start.elapsed().as_secs_f64() > 10.0 {
+            self.resume_failures = 0;
+        }
+        // Give up after repeated failures so a persistent problem does not loop forever.
+        if !self.settings.spatial_on || self.is_on || self.testing || self.resume_failures >= 3 {
+            return;
+        }
+        self.refresh_devices_now(false);
+        if self.output.is_some() && self.source.is_some() && !self.is_on && !self.testing {
+            self.set_spatial(true);
+        }
+    }
+
+    fn fix_tracker(&mut self) {
+        if self.is_fixing {
+            return;
+        }
+        self.is_fixing = true;
+        self.emit_state();
+        let p = self.poster.clone();
+        std::thread::spawn(move || {
+            let code = crate::tracker::repair();
+            p.post(move |a| {
+                a.is_fixing = false;
+                if code == 5 {
+                    a.error = Some("The tracker repair needs administrator permission, and Windows did not get it.".into());
+                } else if code != 0 {
+                    a.error = Some("The tracker repair did not finish. Check that the headphones are connected.".into());
+                }
+                a.restart_if_running();
+                a.emit_state();
+            });
+        });
+    }
+
+    // ---------------------------------------------------------- Windows output
+
+    fn route_output_to_source(&mut self) {
+        let Some(source) = self.source.as_ref().map(|s| s.id.clone()) else { return };
+        if !self.settings.auto_switch_output {
+            return;
+        }
+        let current = wasapi::default_render_id();
+        if current.as_deref() == Some(source.as_str()) {
+            return;
+        }
+        if let Some(c) = current {
+            self.settings.previous_output_id = Some(c);
+            self.settings.save();
+        }
+        wasapi::set_default_render(&source);
+    }
+
+    /// If Windows is still pointed at the capture device, send it back to what it played
+    /// to before Soundstage switched it, or to the headphones if that is gone.
+    fn restore_output(&mut self) {
+        let Some(source) = self.source.as_ref().map(|s| s.id.clone()).or_else(|| self.settings.source_id.clone()) else { return };
+        if !self.settings.auto_switch_output {
+            return;
+        }
+        if wasapi::default_render_id().as_deref() != Some(source.as_str()) {
+            return;
+        }
+        if let Some(previous) = self.settings.previous_output_id.clone() {
+            if previous != source && wasapi::set_default_render(&previous) {
+                return;
+            }
+        }
+        if let Some(h) = self.output.as_ref().map(|o| o.id.clone()).or_else(|| self.settings.output_id.clone()) {
+            if h != source {
+                wasapi::set_default_render(&h);
+            }
+        }
+    }
+
+    fn shutdown(&mut self) {
+        self.timers_stop.store(true, Ordering::SeqCst);
+        self.headphones.shutdown();
+        // Leave Windows playing to a real device, not to a capture device nobody reads.
+        if self.is_on {
+            self.restore_output();
+        }
+        self.settings.save();
+        self.engine.stop();
+        emit("bye", Value::Null);
+        self.done = true;
+    }
+
+    // ------------------------------------------------------------------ status
+
+    fn update_idle_status(&mut self) {
+        if self.error.is_some() {
+            return;
+        }
+        if self.output.is_none() {
+            self.set_status("Headphones not connected", "warn");
+        } else {
+            self.set_status("Off", "idle");
+        }
+    }
+
+    fn set_status(&mut self, text: &str, kind: &'static str) {
+        self.status_text = text.to_string();
+        self.status_kind = kind;
+    }
+
+    /// Five times a second: the status line while running.
+    fn update_running_status(&mut self) {
+        if !self.engine.is_running() {
+            if self.tracker_missing {
+                self.tracker_missing = false;
+                self.emit_state();
+            }
+            return;
+        }
+        let missing = self.settings.tracking && self.engine.tracker_rate() < 1.0 && self.since_start.elapsed().as_secs_f64() > 3.0;
+        let (text, kind) = if self.testing {
+            ("Playing test sound", "ok")
+        } else if missing {
+            ("On · no head tracking", "warn")
+        } else if !self.settings.tracking {
+            ("On · head tracking off", "ok")
+        } else {
+            ("On · head tracking active", "ok")
+        };
+        if text != self.status_text || kind != self.status_kind || missing != self.tracker_missing {
+            self.tracker_missing = missing;
+            self.set_status(text, kind);
+            self.emit_state();
+        }
+    }
+
+    fn emit_state(&self) {
+        let layout = if self.engine.is_running() { self.engine.layout() } else { self.idle_layout() };
+        let src = self.source.as_ref();
+        emit(
+            "state",
+            json!({
+                "version": update::current(),
+                "engine": "rust",
+                "isOn": self.is_on,
+                "isRunning": self.engine.is_running(),
+                "testing": self.testing,
+                "directCompare": self.direct_compare,
+                "isFixing": self.is_fixing,
+                "trackerMissing": self.tracker_missing,
+                "statusText": self.status_text,
+                "statusKind": self.status_kind,
+                "error": self.error,
+                "devices": self.devices.iter().map(|d| json!({
+                    "id": d.id, "name": d.name, "channels": d.channels, "maxChannels": d.max_channels, "sampleRate": d.sample_rate
+                })).collect::<Vec<_>>(),
+                "outputId": self.output.as_ref().map(|d| d.id.clone()),
+                "sourceId": src.map(|d| d.id.clone()),
+                "sourceLayoutText": source_layout_text(src),
+                "canSetUpSurround": src.map(|s| s.max_channels > s.channels).unwrap_or(false),
+                "noVirtualDevice": !looks_virtual(src),
+                "sourceHint": self.source_hint(src),
+                "layout": layout.map(|l| json!({ "names": l.names, "azimuth": l.azimuth, "isLfe": l.is_lfe })),
+                "update": self.update.as_ref().map(|(v, u)| json!({ "version": v, "url": u })),
+                "settings": {
+                    "tracking": self.settings.tracking,
+                    "autoCenter": self.settings.auto_center,
+                    "predictionMs": self.settings.prediction_ms,
+                    "measuredModel": self.settings.measured_model,
+                    "roomPercent": self.settings.room_percent,
+                    "matchDirect": self.settings.match_direct,
+                    "autoSwitchOutput": self.settings.auto_switch_output,
+                    "closeToTray": self.settings.close_to_tray,
+                    "hotkeys": self.settings.hotkeys,
+                    "checkForUpdates": self.settings.check_for_updates,
+                    "latency": self.settings.latency.clamp(0, 2),
+                    "engine": self.settings.engine.clamp(0, 1),
+                },
+            }),
+        );
+    }
+
+    fn idle_layout(&self) -> Option<SpeakerLayout> {
+        self.source.as_ref().filter(|s| s.channels > 0).map(|s| SpeakerLayout::from_mask(s.channels, s.channel_mask))
+    }
+
+    fn source_hint(&self, s: Option<&DeviceInfo>) -> String {
+        match s {
+            None => "Pick a virtual audio device to capture. Apps play to it and Soundstage sends the spatial mix to your headphones.".into(),
+            Some(s) if self.settings.auto_switch_output => format!(
+                "While spatial audio is on, Soundstage makes “{}” the Windows output and switches back when you turn it off.",
+                s.name
+            ),
+            Some(s) => format!("In Windows sound settings, choose “{}” as the output device. Soundstage sends the spatial mix to your headphones.", s.name),
+        }
+    }
+}
+
+fn source_layout_text(s: Option<&DeviceInfo>) -> String {
+    let Some(s) = s.filter(|s| s.channels > 0) else { return String::new() };
+    let now = layout_name(s.channels);
+    if s.max_channels > s.channels {
+        format!(
+            "Set to {}. This device can do {}, which gives games and films real surround positions.",
+            now,
+            layout_name(s.max_channels)
+        )
+    } else {
+        format!("Set to {}.", now)
+    }
+}
+
+const VIRTUAL_NAMES: [&str; 5] = ["Steam Streaming Speakers", "CABLE", "Voicemeeter", "Virtual", "VB-Audio"];
+
+fn looks_virtual(s: Option<&DeviceInfo>) -> bool {
+    s.map(|s| VIRTUAL_NAMES.iter().any(|n| contains_ci(&s.name, n))).unwrap_or(false)
+}
+
+fn emit_status(engine: &EngineHost, tracking: &AtomicBool) {
+    let s = engine.status();
+    emit(
+        "status",
+        json!({
+            "running": s.running,
+            "yaw": s.yaw,
+            "pitch": s.pitch,
+            "roll": s.roll,
+            "trackerRate": s.tracker_rate,
+            "tracked": s.running && tracking.load(Ordering::Relaxed) && s.tracker_rate >= 1.0,
+            "inputDb": s.input_db,
+            "outputDb": s.output_db,
+            "peaks": s.channel_peaks,
+            "bufferMs": s.buffer_ms,
+            "underruns": s.underruns,
+            "latencyMs": s.latency_ms,
+            "targetMs": s.target_ms,
+        }),
+    );
+}

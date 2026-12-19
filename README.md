@@ -20,14 +20,16 @@ speakers fixed in the room as you turn your head.
   rights and nothing is installed machine-wide. Adds a Start Menu shortcut.
 - The app's window is drawn by Microsoft Edge WebView2, which is part of Windows 11.
   On the rare PC without it, the installer fetches it.
-- The audio engine (with its .NET runtime) and the head tracker are inside the
-  installer; nothing else has to be installed first.
+- Both audio engines are inside the installer: the new Rust engine (the default,
+  with head tracking built in) and the classic C# engine with its .NET runtime and
+  head tracker. Nothing else has to be installed first.
 - Uninstall from **Settings → Apps → Installed apps → Soundstage**.
 - Coming from version 0.1.x (the `.msi`)? Uninstall that first. Your settings are
   kept: both versions use `%AppData%\Soundstage\settings.json`.
 
 There is also `Soundstage-portable.zip` in the same release: unzip it anywhere and
-run `Soundstage.exe`. Keep `soundstage-engine.exe` next to it.
+run `Soundstage.exe`. Keep `soundstage-engine.exe` and `soundstage-engine-classic.exe`
+next to it.
 
 Requirements: Windows 11 x64, a Bluetooth-connected supported Sony headphone,
 and a virtual playback device for apps to play into (see below).
@@ -52,6 +54,11 @@ and a virtual playback device for apps to play into (see below).
   Balanced and Safest keep more queued.
 - Automatically makes the virtual device the Windows output while spatial audio
   is on, and puts back the output you had before when you turn it off.
+- Two engines, one switch: the new engine is written in Rust and reads the
+  headphone's motion sensor itself, with no separate tracker program and no
+  garbage collector that could pause the audio. The classic C# engine is still
+  there under **Settings → Audio engine**, and it takes over by itself if the new
+  engine fails to start twice.
 
 **Headphone controls** (written against a WH-1000XM6)
 
@@ -101,53 +108,63 @@ and shows one administrator prompt.
   *Steam Streaming Speakers* (installed with Steam) or VB-CABLE. Soundstage
   captures that device with WASAPI loopback and plays the rendered result to
   your headphones.
-- **Nothing else.** The .NET runtime and
+- **Nothing else.** The new engine reads the headphone's motion sensor itself,
+  with code ported from
   [sony-head-tracker](https://github.com/NicholasSlattery/sony-head-tracker)
-  (MIT, v2.2.0), which reads the headphone's motion sensor, are both bundled.
-  If you want to use your own build of the tracker instead, drop
-  `sony-head-tracker.exe` next to `soundstage-engine.exe` (in the install folder,
-  next to `Soundstage.exe`) and that copy is used first. No other folder is searched.
+  (MIT). The classic engine bundles the .NET runtime and sony-head-tracker v2.2.0
+  itself; to give it your own build of the tracker, drop `sony-head-tracker.exe`
+  next to `soundstage-engine-classic.exe` (in the install folder, next to
+  `Soundstage.exe`) and that copy is used first. No other folder is searched.
 
 ## How it works
 
 ```
 apps -> virtual playback device -> loopback capture -> binaural renderer -> headphones
                                                             ^
-headphone motion sensor -> sony-head-tracker (UDP JSON) ----+
+headphone motion sensor (HID) -> orientation filter --------+
 ```
 
-Soundstage is two programs that run together:
+Soundstage is the app plus one engine, which the app starts and talks to:
 
 - `app/` - the desktop app, in Rust with Tauri (`src-tauri/`) and plain HTML, CSS
   and JavaScript (`ui/`). It owns the window, tray, hotkeys, start with Windows and
-  single-instance handling. It starts the engine and talks to it.
-- `src/Soundstage.Service` - `soundstage-engine.exe`, the windowless engine. It does
-  the audio, head tracking and headphone control, and exchanges one JSON message per
-  line with the app over stdin/stdout. Every command runs in order on one thread.
-- `src/Soundstage.Engine` - WASAPI capture and playback, the binaural renderer,
-  head-pose smoothing and prediction, the Sony control protocol. No third-party
-  dependencies.
-- `src/Soundstage.Cli` - command-line runner for testing
-  (`soundstage-cli --help`, `--selftest`, `--demo`).
+  single-instance handling. It starts the engine chosen in Settings, restarts it if
+  it stops, and switches to the classic engine if the new one keeps failing.
+- `engine/` - `soundstage-engine.exe`, the new engine, in Rust. It does the audio
+  (WASAPI capture and playback, the binaural renderer, the output queue), reads the
+  headphone's motion sensor over HID, and talks to the headphones' control channel.
+  It exchanges one JSON message per line with the app over stdin/stdout, and every
+  command runs in order on one thread. Its only dependencies are `serde`,
+  `serde_json` and Microsoft's `windows` bindings.
+- `src/` - the classic engine, in C#: `Soundstage.Service` is
+  `soundstage-engine-classic.exe` (same protocol, same settings file),
+  `Soundstage.Engine` its audio and headphone code, and `Soundstage.Cli` a
+  command-line runner for testing (`soundstage-cli --help`, `--selftest`, `--demo`).
+  It reads head tracking through the bundled sony-head-tracker.exe.
 
-If the engine ever stops unexpectedly, the app restarts it. Its log is
+Both engines run the same self-test (`soundstage-engine.exe --selftest` and
+`soundstage-cli --selftest`) and give the same results. If an engine stops
+unexpectedly, the app restarts it. Its log is
 `%AppData%\io.github.nithishramamourthy.soundstage\logs\engine.log`.
 
 ## Build from source
 
-Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download),
-[Node.js](https://nodejs.org) 20 or later, and [Rust](https://rustup.rs) with the
-Tauri prerequisites for Windows (Visual Studio C++ build tools).
+Requires [Rust](https://rustup.rs) with the Tauri prerequisites for Windows (Visual
+Studio C++ build tools), [Node.js](https://nodejs.org) 20 or later, and the
+[.NET 10 SDK](https://dotnet.microsoft.com/download) for the classic engine.
 
 ```
+cargo build --release --manifest-path engine\Cargo.toml
+engine\target\release\soundstage-engine.exe --selftest
+copy engine\target\release\soundstage-engine.exe app\src-tauri\binaries\soundstage-engine-x86_64-pc-windows-msvc.exe
+
 dotnet build Soundstage.slnx -c Release
 src\Soundstage.Cli\bin\Release\net10.0-windows\soundstage-cli.exe --selftest
-
 dotnet publish src\Soundstage.Service\Soundstage.Service.csproj -c Release -r win-x64 ^
   --self-contained true -p:PublishSingleFile=true ^
   -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true ^
   -o dist\engine
-copy dist\engine\soundstage-engine.exe app\src-tauri\binaries\soundstage-engine-x86_64-pc-windows-msvc.exe
+copy dist\engine\soundstage-engine-classic.exe app\src-tauri\binaries\soundstage-engine-classic-x86_64-pc-windows-msvc.exe
 
 cd app
 npm ci
@@ -183,8 +200,9 @@ See [NOTICE.md](NOTICE.md) for full attributions.
   Dummy-Head Microphone", MIT Media Lab, 1994. Used with citation, as its terms
   require.
 - Head-tracker sensor access: [sony-head-tracker](https://github.com/NicholasSlattery/sony-head-tracker)
-  by Nicholas Slattery, MIT License. Version 2.2.0 is bundled, unmodified, and
-  its license text ships with it.
+  by Nicholas Slattery, MIT License. The new engine contains a Rust port of its
+  sensor reading, orientation filter and repair step; the classic engine bundles
+  version 2.2.0 unmodified. Its license text ships with both.
 - Control protocol documentation: [SonyHeadphonesClient](https://github.com/mos9527/SonyHeadphonesClient)
   and [sony-device-center](https://github.com/marconvcm/sony-device-center)
   (MIT). No code from either is included.

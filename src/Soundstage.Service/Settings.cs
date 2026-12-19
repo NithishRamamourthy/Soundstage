@@ -1,5 +1,5 @@
-// Settings kept between runs, in %AppData%\Soundstage\settings.json (the same file and
-// format as the earlier WPF app, so existing settings carry over).
+// Settings kept between runs, in %AppData%\Soundstage\settings.json: the same file and
+// format as the Rust engine and the earlier WPF app, so settings carry over either way.
 using System.Text.Json;
 
 namespace Soundstage.Service;
@@ -27,6 +27,8 @@ public sealed class AppSettings
     public int Latency { get; set; }
     /// <summary>Check GitHub for a newer release at startup.</summary>
     public bool CheckForUpdates { get; set; } = true;
+    /// <summary>Which engine the app starts: 0 the Rust engine, 1 this classic engine.</summary>
+    public int Engine { get; set; }
 
     static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Soundstage", "settings.json");
