@@ -1,0 +1,8 @@
+<Project>
+  <!-- One version for the whole app: "version" in app/package.json. The Tauri app reads
+       it from there too, and CI checks Cargo.toml against it. -->
+  <PropertyGroup>
+    <SoundstagePackageJson>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)app/package.json'))</SoundstagePackageJson>
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($(SoundstagePackageJson), '(?&lt;="version"\s*:\s*")[0-9]+\.[0-9]+\.[0-9]+').Value)</Version>
+  </PropertyGroup>
+</Project>

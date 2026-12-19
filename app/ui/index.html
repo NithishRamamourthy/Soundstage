@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Soundstage</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true">
+    <div class="aurora a1"></div>
+    <div class="aurora a2"></div>
+    <div class="grain"></div>
+  </div>
+
+  <!-- Title bar: the window has no system frame, so this is where it is dragged. -->
+  <header class="titlebar" data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region>
+      <img src="logo.svg" alt="" class="brand-logo" data-tauri-drag-region>
+      <span class="brand-name" data-tauri-drag-region>Soundstage</span>
+    </div>
+    <button class="update-pill" id="updatePill" hidden>
+      <span class="spark"></span><span id="updateText">Update available</span>
+    </button>
+    <div class="window-buttons">
+      <button class="wbtn" id="btnMin" aria-label="Minimise" title="Minimise">
+        <svg viewBox="0 0 12 12"><path d="M2 6.5h8"/></svg>
+      </button>
+      <button class="wbtn" id="btnMax" aria-label="Maximise" title="Maximise">
+        <svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg>
+      </button>
+      <button class="wbtn close" id="btnClose" aria-label="Close" title="Close">
+        <svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <nav class="sidebar" aria-label="Pages">
+      <div class="nav-indicator" id="navIndicator"></div>
+      <button class="nav-item active" data-page="spatial">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8M8.4 8.4a5 5 0 0 0 0 7.2M15.6 8.4a5 5 0 0 1 0 7.2"/></svg>
+        <span>Spatial audio</span>
+      </button>
+      <button class="nav-item" data-page="headphones">
+        <svg viewBox="0 0 24 24"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4.5" height="6.5" rx="2"/><rect x="16.5" y="14" width="4.5" height="6.5" rx="2"/></svg>
+        <span>Headphones</span>
+      </button>
+      <button class="nav-item" data-page="settings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.6M12 18.6v2.6M4.5 4.5l1.9 1.9M17.6 17.6l1.9 1.9M2.8 12h2.6M18.6 12h2.6M4.5 19.5l1.9-1.9M17.6 6.4l1.9-1.9"/></svg>
+        <span>Settings</span>
+      </button>
+
+      <div class="sidebar-foot">
+        <div class="status-chip" id="statusChip" data-kind="idle">
+          <span class="dot"></span><span id="statusText">Starting…</span>
+        </div>
+        <div class="hp-chip" id="hpChip" hidden>
+          <svg viewBox="0 0 24 24"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4.5" height="6.5" rx="2"/><rect x="16.5" y="14" width="4.5" height="6.5" rx="2"/></svg>
+          <span id="hpChipText"></span>
+        </div>
+        <div class="version" id="versionText"></div>
+      </div>
+    </nav>
+
+    <main class="content">
+      <!-- ================================================================ SPATIAL -->
+      <section class="page active" id="page-spatial">
+        <div class="page-head">
+          <div>
+            <h1>Spatial audio</h1>
+            <p class="sub">Your apps, placed on speakers around you, held still as you turn your head.</p>
+          </div>
+        </div>
+
+        <div class="banner error" id="errorBanner" hidden>
+          <svg viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v4.5M12 17.6v.4"/></svg>
+          <span id="errorText"></span>
+          <button class="btn small ghost" id="errorDismiss">Dismiss</button>
+        </div>
+        <div class="banner warn" id="trackerBanner" hidden>
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 15.8v.4"/></svg>
+          <span>No head-tracking data is arriving. Windows sometimes leaves the headphone's motion sensor switched off after a restart.</span>
+          <button class="btn small" id="btnFixTracker">Fix tracker</button>
+        </div>
+
+        <div class="grid spatial-grid">
+          <div class="card hero" style="--i:0">
+            <div class="hero-left">
+              <button class="power" id="powerBtn" aria-pressed="false" aria-label="Spatial audio">
+                <span class="power-ring"></span>
+                <span class="power-ring r2"></span>
+                <span class="power-core">
+                  <svg viewBox="0 0 24 24"><path d="M12 3.5v8"/><path d="M6.6 6.8a7.5 7.5 0 1 0 10.8 0"/></svg>
+                </span>
+              </button>
+              <div class="hero-label">
+                <div class="hero-title" id="heroTitle">Spatial audio is off</div>
+                <div class="hero-sub" id="heroSub">Turn it on, or press Ctrl+Alt+S anywhere.</div>
+              </div>
+              <div class="hero-actions">
+                <button class="btn" id="btnRecenter" disabled>
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+                  Recentre
+                </button>
+                <button class="btn" id="btnTest">
+                  <svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+                  <span id="testLabel">Play test sound</span>
+                </button>
+                <label class="ab" title="Hear the capture as it is, without spatial processing">
+                  <input type="checkbox" id="directCompare">
+                  <span class="ab-track"><span class="ab-a">Spatial</span><span class="ab-b">Direct</span><span class="ab-thumb"></span></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="stage-wrap">
+              <canvas id="stage" aria-label="Your head and the virtual speakers around it"></canvas>
+              <div class="pose">
+                <div><span class="k">Yaw</span><span class="v" id="yawText">0°</span></div>
+                <div><span class="k">Pitch</span><span class="v" id="pitchText">0°</span></div>
+                <div><span class="k">Roll</span><span class="v" id="rollText">0°</span></div>
+              </div>
+              <div class="stage-badge" id="stageBadge">Preview</div>
+            </div>
+          </div>
+
+          <div class="card" style="--i:1">
+            <div class="card-head">
+              <h2>Devices</h2>
+              <button class="icon-btn" id="btnRefresh" title="Look for devices again">
+                <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4.5h-4.5"/></svg>
+              </button>
+            </div>
+            <label class="field">
+              <span class="field-label">Headphones</span>
+              <div class="select-wrap"><select id="outputSelect"></select></div>
+            </label>
+            <label class="field">
+              <span class="field-label">Capture from</span>
+              <div class="select-wrap"><select id="sourceSelect"></select></div>
+            </label>
+            <p class="hint" id="sourceHint"></p>
+            <div class="layout-row">
+              <span class="hint" id="layoutText"></span>
+              <button class="btn small" id="btnSurround" hidden>Set up surround</button>
+            </div>
+            <div class="callout" id="noVirtual" hidden>
+              Soundstage needs a virtual playback device for apps to play into, such as
+              <b>Steam Streaming Speakers</b> (installed with Steam) or <b>VB-CABLE</b>.
+            </div>
+            <button class="link-btn" id="btnSoundSettings">Open Windows sound settings</button>
+          </div>
+
+          <div class="card" style="--i:2">
+            <div class="card-head"><h2>Signal</h2><span class="live" id="liveDot">Idle</span></div>
+            <div class="meter-row">
+              <span class="meter-label">In</span>
+              <div class="meter"><div class="meter-fill" id="meterIn"></div><div class="meter-peak" id="peakIn"></div></div>
+            </div>
+            <div class="meter-row">
+              <span class="meter-label">Out</span>
+              <div class="meter"><div class="meter-fill" id="meterOut"></div><div class="meter-peak" id="peakOut"></div></div>
+            </div>
+            <div class="channels" id="channels"></div>
+            <div class="stats">
+              <div><span class="k">Head tracker</span><span class="v" id="trackerText">—</span></div>
+              <div><span class="k">Buffer</span><span class="v" id="bufferText">—</span></div>
+              <div><span class="k">Dropouts</span><span class="v" id="dropoutText">—</span></div>
+            </div>
+          </div>
+
+          <div class="card" style="--i:3">
+            <div class="card-head"><h2>Sound</h2></div>
+            <div class="row">
+              <div class="row-text"><div class="row-title">Measured ear responses</div><div class="row-sub">MIT KEMAR dummy head. Off uses a simple head model.</div></div>
+              <label class="switch"><input type="checkbox" data-setting="measuredModel"><span></span></label>
+            </div>
+            <div class="row">
+              <div class="row-text"><div class="row-title">Match direct sound</div><div class="row-sub">Keeps tone and level close to plain playback.</div></div>
+              <label class="switch"><input type="checkbox" data-setting="matchDirect" data-needs="measuredModel"><span></span></label>
+            </div>
+            <div class="row column">
+              <div class="row-line"><div class="row-title">Room</div><div class="value-pill" id="roomText">15%</div></div>
+              <input type="range" class="slider" min="0" max="100" step="1" data-setting="roomPercent" data-needs="measuredModel">
+            </div>
+          </div>
+
+          <div class="card" style="--i:4">
+            <div class="card-head"><h2>Head tracking</h2></div>
+            <div class="row">
+              <div class="row-text"><div class="row-title">Head tracking</div><div class="row-sub">Driven by the headphone's own motion sensor.</div></div>
+              <label class="switch"><input type="checkbox" data-setting="tracking"><span></span></label>
+            </div>
+            <div class="row">
+              <div class="row-text"><div class="row-title">Auto recentre</div><div class="row-sub">Front slowly follows where you face.</div></div>
+              <label class="switch"><input type="checkbox" data-setting="autoCenter"><span></span></label>
+            </div>
+            <div class="row column">
+              <div class="row-line"><div class="row-title">Motion prediction</div><div class="value-pill" id="predictionText">100 ms</div></div>
+              <input type="range" class="slider" min="0" max="250" step="5" data-setting="predictionMs">
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================= HEADPHONES -->
+      <section class="page" id="page-headphones">
+        <div class="page-head">
+          <div>
+            <h1>Headphones</h1>
+            <p class="sub">The controls from your headphones' own app, on your PC.</p>
+          </div>
+        </div>
+
+        <div class="empty card" id="hpEmpty">
+          <div class="radar"><span></span><span></span><span></span>
+            <svg viewBox="0 0 24 24"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4.5" height="6.5" rx="2"/><rect x="16.5" y="14" width="4.5" height="6.5" rx="2"/></svg>
+          </div>
+          <div class="empty-title" id="hpStatus">Looking for headphones…</div>
+          <p class="hint">Pair and connect your Sony headphones in Windows Bluetooth settings. Soundstage connects by itself when they appear.</p>
+          <button class="btn primary" id="btnConnect">Try again now</button>
+        </div>
+
+        <div class="grid hp-grid" id="hpBody" hidden>
+          <div class="card device" style="--i:0">
+            <div class="battery" id="battery">
+              <svg viewBox="0 0 120 120">
+                <circle class="track" cx="60" cy="60" r="50"/>
+                <circle class="fill" id="batteryArc" cx="60" cy="60" r="50"/>
+              </svg>
+              <div class="battery-text"><span id="batteryPct">–</span><span class="bolt" id="bolt" hidden>⚡</span></div>
+            </div>
+            <div class="device-info">
+              <div class="device-name" id="hpModel">Sony headphones</div>
+              <div class="chips">
+                <span class="chip" id="hpCodec" hidden></span>
+                <span class="chip" id="hpFirmware" hidden></span>
+                <span class="chip ok">Connected</span>
+              </div>
+            </div>
+            <button class="btn danger" id="btnPowerOff">
+              <svg viewBox="0 0 24 24"><path d="M12 3.5v8"/><path d="M6.6 6.8a7.5 7.5 0 1 0 10.8 0"/></svg>
+              Power off
+            </button>
+          </div>
+
+          <div class="card" id="noiseCard" style="--i:1">
+            <div class="card-head"><h2>Noise control</h2></div>
+            <div class="segmented" id="noiseSeg">
+              <span class="seg-thumb"></span>
+              <button data-mode="nc">Noise cancelling</button>
+              <button data-mode="ambient">Ambient sound</button>
+              <button data-mode="off">Off</button>
+            </div>
+            <div class="row column" id="ambientRow">
+              <div class="row-line"><div class="row-title">Ambient level</div><div class="value-pill" id="ambientText">10</div></div>
+              <input type="range" class="slider" id="ambientLevel" min="1" max="20" step="1">
+            </div>
+            <div class="row" id="autoAmbientRow">
+              <div class="row-text"><div class="row-title">Auto ambient level</div><div class="row-sub">Adjusts to your surroundings.</div></div>
+              <label class="switch"><input type="checkbox" id="autoAmbient"><span></span></label>
+            </div>
+            <div class="row">
+              <div class="row-text"><div class="row-title">Focus on voice</div><div class="row-sub">Lets voices through in ambient mode.</div></div>
+              <label class="switch"><input type="checkbox" id="focusOnVoice"><span></span></label>
+            </div>
+          </div>
+
+          <div class="card" id="systemCard" style="--i:2">
+            <div class="card-head"><h2>System</h2></div>
+            <div class="row column" id="volumeRow">
+              <div class="row-line"><div class="row-title">Headphone volume</div><div class="value-pill" id="volumeText">0</div></div>
+              <input type="range" class="slider" id="volume" min="0" max="30" step="1">
+            </div>
+            <label class="field" id="priorityRow">
+              <span class="field-label">Connection priority</span>
+              <div class="select-wrap"><select id="priority">
+                <option value="0">Sound quality</option>
+                <option value="1">Stable connection</option>
+              </select></div>
+            </label>
+            <label class="field" id="autoPowerOffRow">
+              <span class="field-label">Turn off automatically</span>
+              <div class="select-wrap"><select id="autoPowerOff"></select></div>
+            </label>
+          </div>
+
+          <div class="card eq-card" id="eqCard" style="--i:3">
+            <div class="card-head">
+              <h2>Equaliser</h2>
+              <div class="select-wrap compact"><select id="eqPreset"></select></div>
+            </div>
+            <div class="eq">
+              <svg class="eq-curve" id="eqCurve" viewBox="0 0 1000 200" preserveAspectRatio="none">
+                <defs>
+                  <linearGradient id="eqFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="var(--accent-2)" stop-opacity=".35"/>
+                    <stop offset="1" stop-color="var(--accent-2)" stop-opacity="0"/>
+                  </linearGradient>
+                </defs>
+                <path id="eqArea" fill="url(#eqFill)"/>
+                <path id="eqLine" fill="none"/>
+              </svg>
+              <div class="eq-bands" id="eqBands"></div>
+            </div>
+          </div>
+
+          <div class="card" id="featureCard" style="--i:4">
+            <div class="card-head"><h2>Features</h2></div>
+            <div class="feature-grid">
+            <div class="row" data-feature="speakToChat">
+              <div class="row-text"><div class="row-title">Speak-to-chat</div><div class="row-sub">Pauses and lets sound in when you talk.</div></div>
+              <label class="switch"><input type="checkbox" data-hp="speakToChat"><span></span></label>
+            </div>
+            <div class="row" data-feature="dsee">
+              <div class="row-text"><div class="row-title">DSEE Extreme</div><div class="row-sub">Restores detail in compressed music.</div></div>
+              <label class="switch"><input type="checkbox" data-hp="dsee"><span></span></label>
+            </div>
+            <div class="row" data-feature="pauseWhenRemoved">
+              <div class="row-text"><div class="row-title">Pause when taken off</div></div>
+              <label class="switch"><input type="checkbox" data-hp="pauseWhenRemoved"><span></span></label>
+            </div>
+            <div id="switches"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =============================================================== SETTINGS -->
+      <section class="page" id="page-settings">
+        <div class="page-head">
+          <div>
+            <h1>Settings</h1>
+            <p class="sub">How Soundstage starts, runs and stays out of your way.</p>
+          </div>
+        </div>
+        <div class="grid settings-grid">
+          <div class="card" style="--i:0">
+            <div class="card-head"><h2>General</h2></div>
+            <div class="row">
+              <div class="row-text"><div class="row-title">Start with Windows</div><div class="row-sub">Starts quietly in the tray when you sign in.</div></div>
+              <label class="switch"><input type="checkbox" id="autostart"><span></span></label>
+            </div>
+            <div class="row">
+              <div class="row-text"><div class="row-title">Keep running in the tray</div><div class="row-sub">Closing the window leaves spatial audio on.</div></div>
+              <label class="switch"><input type="checkbox" data-setting="closeToTray"><span></span></label>
+            </div>
+            <div class="row">
+              <div class="row-text"><div class="row-title">Switch the Windows output for me</div><div class="row-sub">Makes the capture device the output while spatial audio is on, and puts back what you had before when it is off.</div></div>
+              <label class="switch"><input type="checkbox" data-setting="autoSwitchOutput"><span></span></label>
+            </div>
+            <div class="row">
+              <div class="row-text"><div class="row-title">Check for updates</div><div class="row-sub">Asks GitHub for a newer release when Soundstage starts.</div></div>
+              <label class="switch"><input type="checkbox" data-setting="checkForUpdates"><span></span></label>
+            </div>
+          </div>
+
+          <div class="card" style="--i:1">
+            <div class="card-head"><h2>Keyboard shortcuts</h2></div>
+            <div class="row">
+              <div class="row-text"><div class="row-title">Shortcuts work in any app</div></div>
+              <label class="switch"><input type="checkbox" data-setting="hotkeys"><span></span></label>
+            </div>
+            <div class="keys">
+              <div><span class="kbd">Ctrl</span><span class="kbd">Alt</span><span class="kbd">S</span><span class="key-label">Spatial audio on or off</span></div>
+              <div><span class="kbd">Ctrl</span><span class="kbd">Alt</span><span class="kbd">R</span><span class="key-label">Recentre</span></div>
+              <div><span class="kbd">Ctrl</span><span class="kbd">Alt</span><span class="kbd">N</span><span class="key-label">Noise cancelling or ambient</span></div>
+            </div>
+            <div class="callout warn" id="hotkeyConflict" hidden>Another app is already using one of these shortcuts, so that one will not work here.</div>
+          </div>
+
+          <div class="card about" style="--i:2">
+            <img src="logo.svg" alt="" class="about-logo">
+            <div>
+              <div class="about-name">Soundstage <span id="aboutVersion"></span></div>
+              <p class="hint">Head-tracked spatial audio for Sony headphones. Unofficial: not affiliated with, endorsed by, or supported by Sony.</p>
+              <p class="hint">Ear responses: MIT Media Lab KEMAR measurements (Gardner &amp; Martin, 1994). Head tracker: sony-head-tracker by Nicholas Slattery (MIT).</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <div class="modal-backdrop" id="confirm" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <div class="modal-icon"><svg viewBox="0 0 24 24"><path d="M12 3.5v8"/><path d="M6.6 6.8a7.5 7.5 0 1 0 10.8 0"/></svg></div>
+      <h3 id="confirmTitle">Turn off your headphones?</h3>
+      <p id="confirmBody">They disconnect from this PC and every other device. You'll need to turn them on again with their power button.</p>
+      <div class="modal-actions">
+        <button class="btn ghost" id="confirmCancel">Cancel</button>
+        <button class="btn danger" id="confirmOk">Power off</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="bridge.js"></script>
+  <script src="stage.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,243 @@
+// The Headphones page's logic: finds and connects to the Sony headphones, reports their
+// settings to the app and sends changes back. All Bluetooth traffic happens on one worker
+// thread, in order; the app debounces sliders before sending.
+using System.Collections.Concurrent;
+using Soundstage.Engine;
+
+namespace Soundstage.Service;
+
+sealed class HeadphonesService
+{
+    readonly BlockingCollection<Action> _work = new();
+    readonly Timer _retry;
+    SonyHeadphones? _device;
+    volatile bool _connecting;
+    string _status = "Looking for headphones…";
+    int _ticks;
+    bool _started;
+
+    public HeadphonesService()
+    {
+        _retry = new Timer(_ => Tick(), null, Timeout.Infinite, Timeout.Infinite);
+    }
+
+    public void Start()
+    {
+        if (_started) return;
+        _started = true;
+        var worker = new Thread(() =>
+        {
+            foreach (var job in _work.GetConsumingEnumerable())
+            {
+                try { job(); }
+                catch (Exception ex) { Protocol.Log("headphones: " + ex.Message); }
+            }
+        })
+        { IsBackground = true, Name = "headphones" };
+        worker.Start();
+        TryConnect();
+        // Reconnect when the headphones come back, and keep the battery reading fresh.
+        _retry.Change(5000, 5000);
+    }
+
+    void Tick()
+    {
+        if (_device == null) TryConnect();
+        else if (++_ticks % 12 == 0) Do(d => d.RefreshBattery());
+    }
+
+    void Queue(Action job)
+    {
+        try { _work.Add(job); }
+        catch (InvalidOperationException) { /* shutting down */ }
+    }
+
+    void TryConnect()
+    {
+        if (_connecting || _device != null) return;
+        _connecting = true;
+        Queue(() =>
+        {
+            try
+            {
+                var found = SonyHeadphones.FindHeadphones();
+                if (found == null) { _status = "Connect your Sony headphones to this PC over Bluetooth."; return; }
+                var device = new SonyHeadphones();
+                string? error = device.Connect(found.Address);
+                if (error != null) { device.Dispose(); _status = found.Name + ": " + error; return; }
+                device.Changed += EmitState;
+                device.Disconnected += () => Queue(() => OnDisconnected(device));
+                _device = device;
+                _status = "Connected";
+            }
+            catch (DllNotFoundException ex)
+            {
+                Protocol.Log("headphones: " + ex.Message);
+                _status = "Bluetooth is not available on this PC.";
+            }
+            catch (Exception ex)
+            {
+                Protocol.Log("headphones: " + ex);
+                _status = "Could not reach the headphones: " + FirstLine(ex.Message);
+            }
+            finally
+            {
+                _connecting = false;
+                EmitState();
+            }
+        });
+    }
+
+    void OnDisconnected(SonyHeadphones device)
+    {
+        if (_device != device) return;
+        _device = null;
+        device.Dispose();
+        _status = "Headphones disconnected.";
+        EmitState();
+    }
+
+    /// <summary>Queues a command for the connected headphones; the state they report back
+    /// afterwards is sent to the app.</summary>
+    void Do(Func<SonyHeadphones, bool> action)
+    {
+        Queue(() =>
+        {
+            var device = _device;
+            if (device == null) return;
+            if (!action(device)) Protocol.Emit("error", new { message = "The headphones did not accept that change." });
+            EmitState();
+        });
+    }
+
+    void Do(Action<SonyHeadphones> action) => Do(d => { action(d); return true; });
+
+    public void Handle(Args a)
+    {
+        switch (a.Cmd)
+        {
+            case "hp.connect": TryConnect(); break;
+            case "hp.noise":
+            {
+                NoiseMode mode = a.Str("mode") switch { "ambient" => NoiseMode.Ambient, "off" => NoiseMode.Off, _ => NoiseMode.NoiseCancelling };
+                int level = a.Int("ambientLevel", 10);
+                bool voice = a.Bool("focusOnVoice"), auto = a.Bool("autoAmbient");
+                Do(d => d.SetNoise(mode, level, voice, auto));
+                break;
+            }
+            case "hp.toggleNoise":
+                Do(d =>
+                {
+                    var s = d.State;
+                    if (!s.NoiseControlSupported) return true;
+                    var next = s.Noise == NoiseMode.NoiseCancelling ? NoiseMode.Ambient : NoiseMode.NoiseCancelling;
+                    return d.SetNoise(next, s.AmbientLevel, s.FocusOnVoice, s.AutoAmbient);
+                });
+                break;
+            case "hp.setNoiseMode":
+            {
+                NoiseMode mode = a.Str("mode") switch { "ambient" => NoiseMode.Ambient, "off" => NoiseMode.Off, _ => NoiseMode.NoiseCancelling };
+                Do(d =>
+                {
+                    var s = d.State;
+                    return !s.NoiseControlSupported || d.SetNoise(mode, s.AmbientLevel, s.FocusOnVoice, s.AutoAmbient);
+                });
+                break;
+            }
+            case "hp.eqPreset": { int preset = a.Int("value"); Do(d => d.SetEqPreset(preset)); break; }
+            case "hp.eqBands": { int[] steps = a.Ints("steps"); if (steps.Length > 0) Do(d => d.SetEqBands(steps)); break; }
+            case "hp.speakToChat": { bool on = a.Bool("on"); Do(d => d.SetSpeakToChat(on)); break; }
+            case "hp.dsee": { bool on = a.Bool("on"); Do(d => d.SetDsee(on)); break; }
+            case "hp.pauseWhenRemoved": { bool on = a.Bool("on"); Do(d => d.SetPauseWhenRemoved(on)); break; }
+            case "hp.priority": { int v = a.Int("value"); Do(d => d.SetConnectionPriority(v)); break; }
+            case "hp.autoPowerOff": { int v = a.Int("value"); Do(d => d.SetAutoPowerOff(v)); break; }
+            case "hp.volume": { int v = a.Int("value"); Do(d => d.SetVolume(v)); break; }
+            case "hp.switch":
+            {
+                int slot = a.Int("slot");
+                bool on = a.Bool("on");
+                if (slot >= 0xD1 && slot <= 0xD4) Do(d => d.SetSwitch((byte)slot, on));
+                break;
+            }
+            // The app asks the user to confirm before it sends this.
+            case "hp.powerOff": Do(d => d.PowerOff()); break;
+            default: Protocol.Log("unknown command: " + a.Cmd); break;
+        }
+    }
+
+    public void EmitState()
+    {
+        var device = _device;
+        if (device == null)
+        {
+            Protocol.Emit("headphones", new { connected = false, connecting = _connecting, status = _status });
+            return;
+        }
+        SonyState s = device.State;
+        Protocol.Emit("headphones", new
+        {
+            connected = true,
+            connecting = false,
+            status = _status,
+            model = s.Model ?? "Sony headphones",
+            firmware = s.Firmware,
+            battery = s.Battery,
+            charging = s.Charging,
+            codec = s.Codec switch { 0x01 => "SBC", 0x02 => "AAC", 0x10 => "LDAC", 0x20 => "aptX", 0x21 => "aptX HD", 0x30 => "LC3", _ => "" },
+            noise = new
+            {
+                supported = s.NoiseControlSupported,
+                mode = s.Noise switch { NoiseMode.Ambient => "ambient", NoiseMode.Off => "off", _ => "nc" },
+                ambientLevel = s.AmbientLevel,
+                focusOnVoice = s.FocusOnVoice,
+                autoAmbientSupported = s.AutoAmbientSupported,
+                autoAmbient = s.AutoAmbient,
+            },
+            eq = new
+            {
+                supported = s.EqSupported,
+                preset = s.EqPreset,
+                bands = s.EqBands,
+                centre = s.EqCentre,
+                presets = SonyHeadphones.EqPresets.Select(p => new { value = p.Key, name = p.Value }),
+            },
+            speakToChat = s.SpeakToChat,
+            dsee = s.Dsee,
+            pauseWhenRemoved = s.PauseWhenRemoved,
+            priority = s.ConnectionPriority,
+            autoPowerOff = s.AutoPowerOff,
+            autoPowerOffOptions = s.AutoPowerOffOptions,
+            volume = s.Volume,
+            switches = s.Switches.Where(w => w.Name != null && w.On != null)
+                .Select(w => new { slot = (int)w.Slot, name = Friendly(w.Name!), on = w.On!.Value }),
+        });
+    }
+
+    // The headphones report internal names such as "TOUCH_PANEL"; make them readable.
+    static string Friendly(string raw)
+    {
+        switch (raw)
+        {
+            case "MULTIPOINT_SETTING": return "Connect to 2 devices at once";
+            case "TOUCH_PANEL_SETTING": return "Touch sensor control panel";
+            case "SIDETONE_SETTING": return "Hear your own voice on calls";
+        }
+        if (raw.EndsWith("_SETTING")) raw = raw[..^8];
+        string text = raw.Replace('_', ' ').Trim().ToLowerInvariant();
+        return text.Length == 0 ? raw : char.ToUpperInvariant(text[0]) + text[1..];
+    }
+
+    static string FirstLine(string text)
+    {
+        int i = text.IndexOfAny(new[] { '\r', '\n' });
+        string line = i < 0 ? text : text[..i];
+        return line.Length > 160 ? line[..160] + "…" : line;
+    }
+
+    public void Shutdown()
+    {
+        _retry.Change(Timeout.Infinite, Timeout.Infinite);
+        _work.CompleteAdding();
+        _device?.Dispose();
+    }
+}
