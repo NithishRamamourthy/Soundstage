@@ -121,6 +121,8 @@ pub struct EngineHost {
     /// The processing chain (Soundstage EQ, dynamics, room stage) each session's renderer
     /// feeds; set once by the app.
     fx: Mutex<Option<FxHandle>>,
+    /// Apps captured on their own and mixed in at positions of their own (see mixer/).
+    pub app_sources: Arc<crate::mixer::sources::AppSources>,
 }
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(6);
@@ -216,6 +218,7 @@ impl EngineHost {
             thread: Mutex::new(None),
             events,
             fx: Mutex::new(None),
+            app_sources: Arc::new(crate::mixer::sources::AppSources::default()),
         }
     }
 
@@ -272,9 +275,10 @@ impl EngineHost {
         let fx = self.fx.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let bypass = self.bypass.clone();
         let events = self.events.clone();
+        let apps = self.app_sources.clone();
         let t = std::thread::Builder::new()
             .name("engine".into())
-            .spawn(move || run(options, shared, pose, render, bypass, events, fx))
+            .spawn(move || run(options, shared, pose, render, bypass, events, fx, apps))
             .ok();
         *guard = t;
     }
@@ -438,7 +442,8 @@ fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: Box<dyn Render
 }
 
 #[cfg(windows)]
-fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc<RenderSettings>, bypass: Arc<AtomicBool>, events: Arc<dyn Fn(EngineEvent) + Send + Sync>, fx: Option<FxHandle>) {
+#[allow(clippy::too_many_arguments)]
+fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc<RenderSettings>, bypass: Arc<AtomicBool>, events: Arc<dyn Fn(EngineEvent) + Send + Sync>, fx: Option<FxHandle>, apps: Arc<crate::mixer::sources::AppSources>) {
     use crate::diag::StreamInfo;
     use crate::pcm;
     use crate::remap::OutputMap;
@@ -540,6 +545,7 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
 
         let (dsp, renderer) = make_renderer(src_fmt.sample_rate, &layout, pose.clone(), render.clone(), opt.simple_model, &opt.ear_profile, &say);
         let dsp = with_fx(dsp, fx.as_ref(), src_fmt.sample_rate);
+        let bank = app_bank(&opt, &apps, src_fmt.sample_rate, &pose, &say);
         let plan = LatencyPlan::resolve(opt.latency, &opt.buffering);
         let sr = src_fmt.sample_rate;
         let ring = make_ring(sr, out_fmt.sample_rate, &plan);
@@ -590,6 +596,7 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                 let ch = src_fmt.channels;
                 let block = src_fmt.block_align as usize;
                 let fold = StereoFold::new(&layout);
+                let mut bank = bank;
                 src_client_keep = Some(Mta(client));
                 threads.push(
                     std::thread::Builder::new()
@@ -636,7 +643,12 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                                             counters.capture_packets.fetch_add(1, Ordering::Relaxed);
                                             counters.capture_frames.fetch_add(total as u64, Ordering::Relaxed);
                                             counters.last_packet_frames.store(total as u32, Ordering::Relaxed);
-                                            render_block(&se, &mut dsp, &fold, by.load(Ordering::Relaxed), &in_buf, n, &mut out_buf);
+                                            let bypass_now = by.load(Ordering::Relaxed);
+                                            render_block(&se, &mut dsp, &fold, bypass_now, &in_buf, n, &mut out_buf);
+                                            // Apps captured on their own (none unless the user asked).
+                                            if let Some(b) = bank.as_mut() {
+                                                b.mix(&mut out_buf, n, bypass_now);
+                                            }
                                             note_levels(&sh, &se, &in_buf, n, ch, &out_buf);
                                             se.ring.write(&out_buf, n);
                                             counters.process.record(t0.elapsed());
@@ -768,10 +780,32 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
     }
 }
 
+/// The renderers for apps captured on their own, for a live session in which the user has
+/// set some app to be spatialised separately; None otherwise (the session then runs
+/// exactly as without the mixer).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn app_bank(opt: &EngineOptions, apps: &Arc<crate::mixer::sources::AppSources>, sample_rate: u32, pose: &Arc<HeadPose>, say: &dyn Fn(String)) -> Option<crate::mixer::sources::SourceBank> {
+    use crate::mixer::sources::{FollowHead, SourceBank};
+    if opt.demo || !apps.wanted() {
+        return None;
+    }
+    match SourceBank::build(apps.clone(), sample_rate, &opt.ear_profile, Arc::new(FollowHead(pose.clone()))) {
+        Ok(b) => {
+            say(format!("Apps   : up to {} apps can play at positions of their own", crate::mixer::sources::MAX_SOURCES));
+            Some(b)
+        }
+        Err(e) => {
+            say(format!("Apps   : separate app sources unavailable ({})", e));
+            None
+        }
+    }
+}
+
 /// Without Windows audio only the test sound can run, into nowhere; it keeps the rest of
 /// the engine testable on other systems.
 #[cfg(not(windows))]
-fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc<RenderSettings>, _bypass: Arc<AtomicBool>, events: Arc<dyn Fn(EngineEvent) + Send + Sync>, fx: Option<FxHandle>) {
+#[allow(clippy::too_many_arguments)]
+fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc<RenderSettings>, _bypass: Arc<AtomicBool>, events: Arc<dyn Fn(EngineEvent) + Send + Sync>, fx: Option<FxHandle>, _apps: Arc<crate::mixer::sources::AppSources>) {
     let session_id = shared.session_id.load(Ordering::SeqCst);
     if !opt.demo {
         shared.running.store(false, Ordering::SeqCst);

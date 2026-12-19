@@ -90,6 +90,9 @@ pub struct AppSettings {
     /// Advanced buffer overrides on top of `latency` (see `ring::BufferConfig`).
     #[serde(default)]
     pub buffering: crate::ring::BufferConfig,
+    /// Per-app mixer: groups, rules, per-app choices (see mixer/config.rs).
+    #[serde(default)]
+    pub mixer: crate::mixer::config::MixerConfig,
 }
 
 impl Default for AppSettings {
@@ -120,6 +123,7 @@ impl Default for AppSettings {
             spatial: Default::default(),
             tracking_config: Default::default(),
             buffering: crate::ring::BufferConfig::default(),
+            mixer: Default::default(),
         }
     }
 }

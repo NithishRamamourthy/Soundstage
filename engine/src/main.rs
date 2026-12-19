@@ -18,6 +18,7 @@ mod diag;
 mod dsp;
 mod engine;
 mod fault;
+mod mixer;
 mod pcm;
 mod pose;
 mod recovery;
