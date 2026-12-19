@@ -43,8 +43,11 @@ and a virtual playback device for apps to play into (see below).
   about 2 dB of plain playback (the self-test measures 1.8 dB at worst, down from
   5.2 dB without it), so switching spatial audio on changes where your music comes
   from much more than how it sounds.
-- Stereo, 5.1 and 7.1 input, rendered binaurally with measured ear responses
-  (MIT KEMAR dummy head).
+- Stereo, 5.1 and 7.1 input, rendered binaurally with measured ear responses.
+- **Ear profiles**: 21 measured sets to choose from, 18 real listeners and three
+  dummy heads (MIT KEMAR, plus the SADIE II database's KEMAR and Neumann KU 100).
+  Play the test sound and step through them; front, back and height work best with
+  the one closest to your own ears.
 - Adjustable room simulation, motion prediction, recentre, per-speaker test
   sounds.
 - Low delay: about 30 ms between your apps and the headphones on the Lowest
@@ -184,8 +187,8 @@ raise the version, merge. Its notes start from `.github/release-notes.md`.
 
 ## Limitations
 
-- The ear responses are from a dummy head, not your own ears, so how convincing
-  front/back and height are varies from person to person.
+- None of the ear profiles is your own ears, so how convincing front/back and
+  height are varies from person to person; trying a few in **Ear profile** helps.
 - Headphone support is written against the WH-1000XM6 protocol. Other Sony
   models that share the same control channel mostly work; unusual ones may show
   missing or greyed-out controls.

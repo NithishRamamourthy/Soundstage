@@ -13,6 +13,9 @@ fn d_prediction() -> f64 {
 fn d_room() -> f64 {
     15.0
 }
+fn d_profile() -> String {
+    crate::dsp::hrtf_set::BUILT_IN.to_string()
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -27,6 +30,9 @@ pub struct AppSettings {
     pub prediction_ms: f64,
     #[serde(default = "yes")]
     pub measured_model: bool,
+    /// Which measured ear responses to use; see `dsp::hrtf_set::profiles`.
+    #[serde(default = "d_profile")]
+    pub ear_profile: String,
     #[serde(default = "d_room")]
     pub room_percent: f64,
     /// Correct the spatial mix's tone and level to match plain playback.
@@ -61,6 +67,7 @@ impl Default for AppSettings {
             auto_center: true,
             prediction_ms: 100.0,
             measured_model: true,
+            ear_profile: d_profile(),
             room_percent: 15.0,
             match_direct: true,
             auto_switch_output: true,

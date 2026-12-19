@@ -94,12 +94,16 @@ namespace Soundstage.Engine
         public double LfeGain = 0.5;
 
         public HrtfBinaural(int sampleRate, SpeakerLayout layout, IHeadProvider head, RenderSettings settings)
+            : this(EarProfiles.BuiltIn, sampleRate, layout, head, settings) { }
+
+        /// <summary>The renderer with one ear profile's measured responses.</summary>
+        public HrtfBinaural(string profile, int sampleRate, SpeakerLayout layout, IHeadProvider head, RenderSettings settings)
         {
             _sr = sampleRate;
             _layout = layout;
             _head = head;
             _settings = settings;
-            _set = HrtfSet.LoadEmbedded(sampleRate);
+            _set = HrtfSet.LoadProfile(profile, sampleRate);
             _taps = _set.Taps;
             _block = Math.Max(16, (int)Math.Round(sampleRate / 1500.0));
 
