@@ -51,7 +51,7 @@ Notes:
 | Windows 11 x64 | Target platform. Implemented, hardware testing pending. |
 | Windows 10 x64 | Not targeted; not tested. |
 | Windows on Arm | Not built (x64 binaries only). |
-| Virtual devices: VB-CABLE, Steam Streaming Speakers | Recognised by name; hardware testing pending. |
+| Virtual devices: Virtual Audio Driver, Steam Streaming Speakers | Recognised by name; hardware testing pending. |
 | Other virtual devices (Voicemeeter, ...) | Should work with a 32-bit float format; unverified. |
 | Capture or output device without a 32-bit float shared-mode format | Not supported ("...Windows format is not 32-bit float."). |
 | Stereo, quad, 5.1, 7.1, height channels (from the channel mask) | Implemented and tested offline. |

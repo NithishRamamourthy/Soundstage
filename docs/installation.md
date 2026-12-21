@@ -56,11 +56,16 @@ Windows has no way to hand all its audio to an app for processing, so apps play 
 virtual playback device, Soundstage captures it (WASAPI loopback) and plays the spatial mix
 to the headphones. Any of these works:
 
-- **VB-CABLE** (VB-Audio, donationware): install it, then use **CABLE Input** as the device to
-  capture. Soundstage picks it automatically if it finds it.
+- **[Virtual Audio Driver](https://github.com/VirtualDrivers/Virtual-Audio-Driver)** (free, MIT licence): download the latest
+  release, then in Device Manager choose *Action > Add legacy hardware*, *Have Disk...* and
+  pick `VirtualAudioDriver.inf`. It adds a speaker called **Virtual Audio Driver** (and a
+  microphone, *Virtual Mic Driver*, which Soundstage does not use). Capture the speaker;
+  Soundstage picks it automatically if it finds it. Its project describes the latest
+  release as signed; its earlier builds needed Windows test signing turned on, so use the
+  latest release. Installing a driver needs administrator rights.
 - **Steam Streaming Speakers** (installed with Steam): picked automatically when present.
-- Other virtual devices (Voicemeeter and similar) work if they offer a 32-bit float
-  shared-mode format.
+- Other virtual devices (Voicemeeter and similar) work if they offer a shared-mode format
+  (16, 24 or 32-bit, any common sample rate).
 
 For real surround positions in games and films, set the virtual device to 5.1 or 7.1: when
 the device supports more channels than it is set to, Soundstage shows **Set up surround**,
