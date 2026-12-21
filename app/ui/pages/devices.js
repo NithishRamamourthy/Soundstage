@@ -200,11 +200,9 @@
   function render() {
     if (!root) return;
     const grid = h("div", { class: "grid pg-devices-grid" }, deviceList(), currentCard(), capabilitiesCard(), alertsCard(), presetsCard());
-    const preview = window.Bridge && window.Bridge.preview ? h("span", { class: "chip warn", text: "Preview" }) : null;
-    const head = h("div", { class: "page-head" }, h("div", {}, h("h1", { text: "Devices" }), h("p", { class: "sub", text: "Your headphones, what Soundstage can do with them, alerts and presets." })), preview);
     // Keep the focused control focused across re-renders where possible.
     const active = document.activeElement && root.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
-    root.replaceChildren(head, grid);
+    root.replaceChildren(grid);
     if (active) {
       const again = Array.from(root.querySelectorAll("[aria-label]")).find((e) => e.getAttribute("aria-label") === active);
       if (again) again.focus();
@@ -214,6 +212,7 @@
   window.SoundstagePages = window.SoundstagePages || {};
   window.SoundstagePages["devices"] = {
     title: "Devices",
+    subtitle: "Your headphones, what Soundstage can do with them, alerts and presets.",
     mount(el, pageApi) {
       root = el;
       api = pageApi;

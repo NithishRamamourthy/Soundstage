@@ -17,8 +17,16 @@ speakers fixed in the room as you turn your head.
 > [hardware test procedure](docs/hardware-testing.md) on real headphones, so audio, Bluetooth
 > and head-tracking features are labelled *hardware testing pending*.
 
-![Spatial audio page](docs/spatial.png)
-*Screenshots are from 0.5.0; the 0.7.0 window adds the sections listed below.*
+![Soundstage 0.7.0 dashboard](docs/screenshots/dashboard.png)
+
+| | |
+|---|---|
+| ![3D speakers](docs/screenshots/speakers.png) **3D speakers** | ![Soundstage EQ](docs/screenshots/eq.png) **Soundstage EQ** |
+| ![Head tracking](docs/screenshots/tracking.png) **Head tracking** | ![Room acoustics](docs/screenshots/room.png) **Room acoustics** |
+| ![HRTF library](docs/screenshots/hrtf.png) **Ear profile (HRTF) library** | ![Diagnostics](docs/screenshots/diagnostics.png) **Diagnostics** |
+
+*Screenshots of the 0.7.0 interface, taken in the app's built-in preview mode, which fills the
+pages with sample values (no engine or headphones attached), at a 1280 x 800 window.*
 
 ## Install
 
@@ -114,9 +122,11 @@ calculated figure, not a measurement; **Not implemented**.
 | Presets per headphone; choosing between several paired headphones | Hardware testing pending |
 | Multipoint switching, touch-control customisation, firmware updates | Not implemented |
 
-![Headphone controls](docs/headphones.png)
+![Headphone controls](docs/screenshots/headphones.png)
 
 **Calibration** ([calibration.md](docs/calibration.md))
+
+![Calibration](docs/screenshots/calibration.png)
 
 | Feature | Status |
 |---|---|
@@ -147,8 +157,6 @@ It helps you choose among the installed profiles; it does not create a personal 
   against GitHub releases.
 - Everything runs on your PC; nothing about your audio, sensors or apps is sent anywhere
   ([SECURITY.md](SECURITY.md)).
-
-![Settings](docs/settings.png)
 
 ## Using it
 
