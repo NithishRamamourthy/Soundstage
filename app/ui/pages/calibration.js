@@ -346,11 +346,10 @@
     else if (which === "past" && past) body = resultView(past.result, past.runId);
     else if (which === "history") body = historyView();
     else body = introView();
-    const preview = window.Bridge && window.Bridge.preview ? h("span", { class: "chip warn", text: "Preview" }) : null;
     const historyBtn = which === "intro" ? h("button", { class: "btn small", onclick: () => { view = "history"; loadHistory(); }, text: "History" }) : null;
     const head = h("div", { class: "page-head" },
-      h("div", {}, h("h1", { text: "Calibration" }), h("p", { class: "sub", text: "Find the ear profile whose cues work best for you." })),
-      h("div", { class: "pg-calib-headbtns" }, preview, historyBtn));
+      h("div", {}),
+      h("div", { class: "pg-calib-headbtns" }, historyBtn));
     root.replaceChildren(head, h("div", { class: "grid pg-calib-grid" }, body));
     if (focusedLabel) {
       const again = Array.from(root.querySelectorAll("[aria-label]")).find((e) => e.getAttribute("aria-label") === focusedLabel);
@@ -361,6 +360,7 @@
   window.SoundstagePages = window.SoundstagePages || {};
   window.SoundstagePages["calibration"] = {
     title: "Calibration",
+    subtitle: "Find the ear profile whose cues work best for you.",
     mount(el, pageApi) {
       root = el;
       api = pageApi;

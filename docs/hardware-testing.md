@@ -9,7 +9,7 @@ or release notes).
 Record for every run: date, Soundstage version (Settings page or `soundstage-engine.exe
 --version`), engine (Rust or classic), Windows version and build (`winver`), PC model and
 CPU, Bluetooth adapter, headphone model and firmware (Headphones page), codec in use, virtual
-device (VB-CABLE, Steam Streaming Speakers, ...), its format (channels, sample rate), and the
+device (Virtual Audio Driver, Steam Streaming Speakers, ...), its format (channels, sample rate), and the
 delay mode. Attach `%LocalAppData%\io.github.nithishramamourthy.soundstage\logs\engine.log`
 for any failure.
 

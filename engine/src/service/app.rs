@@ -799,7 +799,7 @@ impl AppService {
             .find(|d| Some(&d.id) == src_id.as_ref() && Some(&d.id) != out_id_now.as_ref())
             .cloned()
             .or_else(|| by_name("Steam Streaming Speakers"))
-            .or_else(|| by_name("CABLE Input"));
+            .or_else(|| by_name("Virtual Audio Driver"));
         self.output = output;
         self.source = source;
 
@@ -1412,7 +1412,7 @@ fn source_layout_text(s: Option<&DeviceInfo>) -> String {
     }
 }
 
-const VIRTUAL_NAMES: [&str; 5] = ["Steam Streaming Speakers", "CABLE", "Voicemeeter", "Virtual", "VB-Audio"];
+const VIRTUAL_NAMES: [&str; 4] = ["Steam Streaming Speakers", "Virtual Audio Driver", "Voicemeeter", "Virtual"];
 
 fn looks_virtual(s: Option<&DeviceInfo>) -> bool {
     s.map(|s| VIRTUAL_NAMES.iter().any(|n| contains_ci(&s.name, n))).unwrap_or(false)

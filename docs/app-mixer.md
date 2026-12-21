@@ -27,7 +27,7 @@ expectation rather than something the engine checks itself.
 
 ### What Soundstage captures today
 
-Soundstage captures one virtual playback device (for example VB-CABLE or Steam Streaming
+Soundstage captures one virtual playback device (for example the Virtual Audio Driver or Steam Streaming
 Speakers) in loopback. Windows mixes every app that plays to that device into one stream
 before Soundstage sees it, so apps cannot be told apart in that stream. Anything per app
 needs other Windows interfaces.
@@ -105,7 +105,7 @@ The options considered:
 
 **Chosen:** the main capture stays exactly as it is. A separated app is captured with
 process loopback (INCLUDE its process tree) and should play to a device nobody listens to,
-which you choose for that app in Windows' volume mixer (for example a second virtual cable,
+which you choose for that app in Windows' volume mixer (for example a second virtual playback device,
 or an output with nothing connected). Process loopback captures the process's audio rather
 than one device's (expected from Microsoft's description; hardware testing pending). The
 engine measures where the app actually plays from its sessions: while it is separated and
@@ -228,7 +228,7 @@ supported replies `unsupported`; an app or session that does not exist replies `
 ```json
 {
   "available": true, "reason": null,
-  "live": true, "captureDevice": "CABLE Input (VB-Audio Virtual Cable)", "headphonesDevice": "WH-1000XM5",
+  "live": true, "captureDevice": "Speakers (Virtual Audio Driver)", "headphonesDevice": "WH-1000XM5",
   "solo": null, "soloPending": 0,
   "processLoopback": {"supported": true, "reason": null, "build": 22631, "minBuild": 20348, "maxSources": 4, "inUse": 1, "sessionRate": 48000},
   "apps": [{
