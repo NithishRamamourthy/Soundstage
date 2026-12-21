@@ -763,7 +763,7 @@ mod tests {
     }
 
     fn ctx(main: &RenderSettings) -> Context<'_> {
-        Context { capture: Some(("cap", "CABLE Input")), headphones: Some(("hp", "WH-1000XM5")), live: false, session: 1, main }
+        Context { capture: Some(("cap", "Speakers (Virtual Audio Driver)")), headphones: Some(("hp", "WH-1000XM5")), live: false, session: 1, main }
     }
 
     #[test]

@@ -47,8 +47,8 @@ pages with sample values (no engine or headphones attached), at a 1280 x 800 win
 and run `Soundstage.exe`, keeping `soundstage-engine.exe`, `soundstage-engine-classic.exe`
 and the `ear-profiles` folder next to it.
 
-**You also need** a virtual playback device for apps to play into, such as VB-CABLE or
-*Steam Streaming Speakers* (installed with Steam). Full steps:
+**You also need** a virtual playback device for apps to play into, such as the free
+[Virtual Audio Driver](https://github.com/VirtualDrivers/Virtual-Audio-Driver) or *Steam Streaming Speakers* (installed with Steam). Full steps:
 [docs/installation.md](docs/installation.md).
 
 Requirements: Windows 11 x64, a Bluetooth-connected Sony headphone (head tracking needs one
