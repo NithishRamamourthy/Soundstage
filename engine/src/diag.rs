@@ -687,7 +687,7 @@ mod tests {
             counters: Arc::new(AudioCounters::new()),
             ring,
             info: SessionInfo {
-                source: Some(StreamInfo { id: "src".into(), name: "CABLE Input".into(), format: WaveFormat { channels: 8, sample_rate: 48000, bits: 32, valid_bits: 32, block_align: 32, channel_mask: 0x63F, is_float: true } }),
+                source: Some(StreamInfo { id: "src".into(), name: "Speakers (Virtual Audio Driver)".into(), format: WaveFormat { channels: 8, sample_rate: 48000, bits: 32, valid_bits: 32, block_align: 32, channel_mask: 0x63F, is_float: true } }),
                 output: None,
                 source_rate: 48000,
                 output_rate: 48000,

@@ -80,7 +80,7 @@ Shown once, when the engine reports no headphones or no capture device chosen
 
 1. What Soundstage does, in three lines.
 2. The virtual playback device: why it is needed (Windows cannot hand all its sound to an
-   app), which ones work (VB-CABLE's CABLE Input, Steam Streaming Speakers, other virtual
+   app), which ones work (Virtual Audio Driver, Steam Streaming Speakers, other virtual
    devices with a shared-mode format), surround set-up, and whether the engine found one
    (`state.noVirtualDevice`), with a button to look again.
 3. Choose the headphones and the device to capture, from the engine's device list; the

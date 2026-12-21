@@ -760,7 +760,7 @@ window.Shell = (() => {
       body.append(
         p("Windows cannot hand all its sound to an app, so apps play into a virtual device and Soundstage captures it. Any of these works:"),
         h("ul", { class: "wizard-list" },
-          h("li", null, h("b", { text: "VB-CABLE" }), " (free from VB-Audio): use ", h("b", { text: "CABLE Input" }), " as the device to capture."),
+          h("li", null, h("b", { text: "Virtual Audio Driver" }), " (free and open source, from VirtualDrivers on GitHub): capture its speaker device, ", h("b", { text: "Virtual Audio Driver" }), "."),
           h("li", null, h("b", { text: "Steam Streaming Speakers" }), ", installed with Steam."),
           h("li", { text: "Other virtual devices such as Voicemeeter, if they offer a shared-mode format." })),
         p("For surround in games and films, set the virtual device to 5.1 or 7.1 in the Windows Sound panel."));

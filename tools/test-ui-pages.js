@@ -34,9 +34,9 @@ r = D.troubleshoot({ state: base, conn: "ok", tracking: { state: "Streaming", me
 ok(r.tracking[0].level === "warn" && /uneven/.test(r.tracking[0].title), "tracker jitter flagged");
 r = D.troubleshoot({ state: base, conn: "ok", hp: { connected: true, battery: 9, model: "WH" } }, act);
 ok(r.bluetooth[0].level === "warn" && /9%/.test(r.bluetooth[0].title), "low battery flagged");
-const rep = JSON.parse(D.buildReport({ state: Object.assign({}, base, { error: "Could not open C:\\Users\\someone\\AppData\\x for CABLE Input", devices: [{ id: "{0.0.0.1}.{abc}", name: "CABLE Input" }] }), conn: "ok", info: { engine: "rust", client: "soundstage-app 0.6.0" } }, false));
+const rep = JSON.parse(D.buildReport({ state: Object.assign({}, base, { error: "Could not open C:\\Users\\someone\\AppData\\x for Virtual Audio Driver", devices: [{ id: "{0.0.0.1}.{abc}", name: "Virtual Audio Driver" }] }), conn: "ok", info: { engine: "rust", client: "soundstage-app 0.6.0" } }, false));
 ok(!/someone/.test(JSON.stringify(rep)) && /Users\\\\<user>/.test(JSON.stringify(rep)), "user folder removed from messages");
-ok(!/CABLE Input/.test(JSON.stringify(rep)), "device names replaced inside messages too");
+ok(!/Virtual Audio Driver/.test(JSON.stringify(rep)), "device names replaced inside messages too");
 ok(rep.engineInfo && rep.engineInfo.client === undefined, "client string dropped");
 ok(rep.state.devices[0].id.startsWith("dev-"), "device id hashed");
 ok(P.nameProblem("CON") && P.nameProblem("a.") && P.nameProblem("x/y") && !P.nameProblem("Late night"), "profile name rules");

@@ -347,7 +347,7 @@ sealed class AppService
             ?? found.FirstOrDefault(d => d.Name.Contains("WF-1000X", StringComparison.OrdinalIgnoreCase));
         _source = found.FirstOrDefault(d => d.Id == srcId && d.Id != _output?.Id)
             ?? found.FirstOrDefault(d => d.Name.Contains("Steam Streaming Speakers", StringComparison.OrdinalIgnoreCase))
-            ?? found.FirstOrDefault(d => d.Name.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase));
+            ?? found.FirstOrDefault(d => d.Name.Contains("Virtual Audio Driver", StringComparison.OrdinalIgnoreCase));
 
         if (!_engine.IsRunning) UpdateIdleStatus();
         // The capture device was reconfigured (say stereo -> 7.1): pick up the new layout.
@@ -681,7 +681,7 @@ sealed class AppService
             : $"Set to {now}.";
     }
 
-    static readonly string[] VirtualNames = { "Steam Streaming Speakers", "CABLE", "Voicemeeter", "Virtual", "VB-Audio" };
+    static readonly string[] VirtualNames = { "Steam Streaming Speakers", "Virtual Audio Driver", "Voicemeeter", "Virtual" };
 
     static bool LooksVirtual(AudioDeviceInfo? s) =>
         s != null && VirtualNames.Any(n => s.Name.Contains(n, StringComparison.OrdinalIgnoreCase));

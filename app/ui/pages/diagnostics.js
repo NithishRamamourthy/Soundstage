@@ -113,7 +113,7 @@
     // No audio.
     if (s) {
       if (!s.outputId) add("audio", "bad", "No headphones chosen", "Choose your headphones under Spatial audio > Devices.", [act.go("spatial", "Choose devices")]);
-      if (s.noVirtualDevice) add("audio", "bad", "No virtual playback device found", "Apps need a virtual device to play into, such as VB-CABLE or Steam Streaming Speakers (docs/installation.md).", [act.refresh]);
+      if (s.noVirtualDevice) add("audio", "bad", "No virtual playback device found", "Apps need a virtual device to play into, such as the Virtual Audio Driver or Steam Streaming Speakers (docs/installation.md).", [act.refresh]);
       else if (!s.sourceId) add("audio", "bad", "No capture device chosen", "Choose the virtual device apps play into under Spatial audio > Devices.", [act.go("spatial", "Choose devices")]);
       if (d && d.devices) {
         for (const [side, label] of [["output", "headphones"], ["source", "capture device"]]) {
@@ -567,7 +567,7 @@
       const modal = h("div", { class: "modal diag-modal", role: "dialog", "aria-modal": "true", "aria-label": "Diagnostic report" },
         h("h3", { text: "Diagnostic report" }),
         h("p", { class: "hint", text: "Check what it contains before you share it. Device ids are replaced by short hashes, user folder names are removed and profile names are left out. Nothing is sent anywhere: you copy or save it yourself." }),
-        h("label", { class: "diag-check" }, names, h("span", { text: "Include device names (for example \u201cCABLE Input\u201d)" })),
+        h("label", { class: "diag-check" }, names, h("span", { text: "Include device names (for example \u201cVirtual Audio Driver\u201d)" })),
         pre,
         h("div", { class: "diag-modal-foot" }, sizeNote, result, btnFolder),
         h("div", { class: "modal-actions" }, btnClose, btnCopy, btnSave));
