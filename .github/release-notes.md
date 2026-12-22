@@ -2,7 +2,7 @@ Windows 11 x64. Both audio engines are inside: the new Rust engine (the default,
 
 **Install:** run `Soundstage-Setup.exe`. Per-user install, no administrator rights, Start Menu shortcut, uninstall from Settings > Apps. If you have 0.1.x (the `.msi`), uninstall it first; your settings are kept.
 
-**Updating:** installed copies with one-click updates show **Update to vX.Y.Z** in the title bar and install the new version after you confirm (`latest.json` and `Soundstage-Setup.exe.sig` are what they read, when present). Older copies, including 0.7.1 and earlier, update once by running the new installer over the old one.
+**Updating:** run the new `Soundstage-Setup.exe` over the old version; your settings are kept. One-click updates are built in, but they only work for releases signed with the project's update key, which this project has not set up yet, so for now *Update available* in the title bar opens this page.
 
 **Portable:** unzip `Soundstage-portable.zip` anywhere and run `Soundstage.exe`, keeping `soundstage-engine.exe` and `soundstage-engine-classic.exe` next to it.
 

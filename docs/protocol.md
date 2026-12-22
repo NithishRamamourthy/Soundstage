@@ -221,7 +221,7 @@ Sent whenever something the window shows changes.
   "outputId": "…", "sourceId": "…",
   "sourceLayoutText": "Set to 7.1 surround.", "canSetUpSurround": false, "noVirtualDevice": false, "sourceHint": "…",
   "layout": {"names": ["FL", "FR"], "azimuth": [-30, 30], "isLfe": [false, false]},
-  "update": {"version": "0.8.0", "url": "https://github.com/NithishRamamourthy/soundstage/releases/…"},
+  "update": {"version": "0.8.0", "url": "https://github.com/NithishRamamourthy/Soundstage/releases/…"},
   "earProfiles": [{"id": "mit-kemar", "name": "…", "source": "…"}],
   "settings": {"tracking": true, "autoCenter": true, "predictionMs": 100, "measuredModel": true, "earProfile": "mit-kemar",
                "roomPercent": 15, "matchDirect": true, "autoSwitchOutput": true, "closeToTray": true, "hotkeys": true,
