@@ -1,7 +1,8 @@
 # Spatial rendering
 
 How the Rust engine (`engine/src/dsp/`) turns speaker channels into two ears, what
-changed in phase 3, how speaker layouts work, the `spatial.*` protocol commands, and
+changed in phase 3 (the spatial rendering work that shipped with version 0.6.0 and first
+reached a release in 0.7.0), how speaker layouts work, the `spatial.*` protocol commands, and
 measured CPU cost. Ear profiles (HRTF sets) have their own page:
 [hrtf-library.md](hrtf-library.md).
 
@@ -157,9 +158,8 @@ Mapping rules:
 
 The head model (`simple.rs`) follows positions, gain, mute, solo and the distance level
 when built with `SimpleBinaural::with_settings`; air absorption, near-field and
-propagation delay are measured-renderer only. **Integration note:** `engine.rs`
-`make_renderer` still calls `SimpleBinaural::new`, so in the head model the layout
-applies once the integrator switches that call to `with_settings(.., render.clone())`.
+propagation delay are measured-renderer only. `engine.rs` builds the head model with
+`with_settings`, so the layout applies to it too.
 
 ## Protocol: `spatial.*`
 
@@ -209,7 +209,7 @@ two), latency `block`. `PartitionedConvolver::zero_latency(ir, block)` convolves
 partition directly and the rest by FFT, for zero latency. `process(input, output)` and
 `process_in_place(buf)` accept any length and never allocate; `set_ir` replaces the
 response in place; `copy_state_from` lets a new convolver take over mid-stream (used for
-crossfades). Planned single-precision FFTs (`fft.rs` `FftPlan`, `RealFft`) precompute
+crossfades). Single-precision FFT plans (`fft.rs` `FftPlan`, `RealFft`) precompute
 twiddles and bit reversal.
 
 Tested against direct convolution in uneven chunk sizes; tolerance 1e-4 of the
@@ -231,7 +231,7 @@ second at block 256 against 379 ms direct).
 one thread, best of 3 runs, audio fed in 10 ms packets. CPU milliseconds per second of
 audio (percent of one core). Numbers depend on the CPU; run `--bench` on the target PC.
 
-Before phase 3 (same machine):
+Before phase 3 (v0.5.0 code, same machine):
 
 | renderer / layout | 44.1 kHz | 48 kHz | 96 kHz |
 | --- | --- | --- | --- |

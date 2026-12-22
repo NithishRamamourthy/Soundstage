@@ -8,8 +8,14 @@ Soundstage keeps its configuration in one folder:
 | `%AppData%\Soundstage\profiles\<name>.json` | Saved profiles (Rust engine). |
 | `%AppData%\Soundstage\settings.v1.bak.json` | A copy of the settings as they were before the move to format 2, made once. |
 | `%AppData%\Soundstage\settings.corrupt-<time>.json` | A copy of a settings file that could not be read, kept before defaults were used. `<time>` is UTC, `yyyyMMdd-HHmmss`. |
+| `%AppData%\Soundstage\ear-profiles\` | Ear profiles you imported, with their own `index.json` (Rust engine; see [hrtf-library.md](hrtf-library.md)). |
+| `%AppData%\Soundstage\calibration\calib-<time>-<id>.json` | Results of the ear profile listening test (Rust engine; see [calibration.md](calibration.md)). |
 
 The app's log, `engine.log`, is in the app's log folder (`%LocalAppData%\io.github.nithishramamourthy.soundstage\logs`).
+The window shell keeps its keyboard shortcuts in its own file,
+`%AppData%\io.github.nithishramamourthy.soundstage\shortcuts.json` (see
+[user-interface.md](user-interface.md#shortcuts)), and saves diagnostic reports and exported
+profiles under `Documents\Soundstage` by default.
 
 On Linux, where the engines run for development and tests, the folder is `$HOME/.config/Soundstage`.
 
@@ -40,7 +46,20 @@ file in the same folder, then renamed over the old one), so a crash never leaves
 | `CheckForUpdates` | bool | true | Ask GitHub for a newer release at startup. |
 | `Engine` | number | 0 | Which engine the app starts: 0 Rust, 1 classic. |
 
-Features added later store their settings as further keys, usually one object per feature. Neither engine ever
+Features added later store their settings as further keys, one object per feature. Only the Rust engine reads them;
+each is optional and missing values use defaults:
+
+| Key | Feature | Described in |
+| --- | --- | --- |
+| `Processing` | Soundstage EQ, stereo tools, dynamics, limiter, user EQ presets | [dsp-and-room.md](dsp-and-room.md#settings-settingsjson) |
+| `Room` | Room acoustics preset, modelled room and impulse response | [dsp-and-room.md](dsp-and-room.md#room-room-in-settingsjson) |
+| `Spatial` | Speaker layout preset, custom speakers, distance cues | [spatial-audio.md](spatial-audio.md) |
+| `TrackingConfig` | Head tracking preset, sensitivity, smoothing, axes | [head-tracking.md](head-tracking.md#configuration) |
+| `Buffering` | Custom queue and buffer sizes, adaptive buffering | [engine-diagnostics.md](engine-diagnostics.md#settings) |
+| `Devices` | Chosen headphones, battery alerts, per-headphone presets, *Allow unverified controls* | [hardware-abstraction.md](hardware-abstraction.md#settings) |
+| `Mixer` | App groups, rules and per-app choices | [app-mixer.md](app-mixer.md) |
+
+Neither engine ever
 drops a key it does not know: the Rust engine keeps them in `AppSettings::extra` (`#[serde(flatten)]`), the classic
 engine in `AppSettings.Extra` (`[JsonExtensionData]`), and both write them back unchanged. Existing keys are never
 renamed or removed.
@@ -80,9 +99,10 @@ back in one step. Profiles are supported by the Rust engine; the classic engine 
 
 Every `settings.json` key except these, which belong to the app or to the moment:
 
-`SchemaVersion`, `ActiveProfile`, `CloseToTray`, `Hotkeys`, `CheckForUpdates`, `PreviousOutputId`, `SpatialOn`.
+`SchemaVersion`, `ActiveProfile`, `CloseToTray`, `Hotkeys`, `CheckForUpdates`, `PreviousOutputId`, `SpatialOn`,
+`Devices` (the headphone selection, battery alerts and per-headphone presets; see [hardware-abstraction.md](hardware-abstraction.md#settings)).
 
-That includes the devices, the engine choice, the delay mode, the ear profile and every head tracking and sound
+That includes the audio devices (`OutputId`, `SourceId`), the engine choice, the delay mode, the ear profile and every head tracking and sound
 option, and, without any change to the profile code, the settings objects that later features add.
 
 ### File format
@@ -144,7 +164,8 @@ the engine does not use yet) and a design for polling or notifications that has 
 profile commands above are the foundation it would build on: a rule list such as
 `[{"Process": "game.exe", "Profile": "Gaming"}]` stored as a new settings key, and an apply on change.
 
-### Not yet in the window
+### In the window
 
-The profile commands are available through the protocol (see [protocol.md](protocol.md#profiles-rust-engine) and
-`Bridge.request` in `app/ui/bridge.js`); the window does not have profile controls yet.
+The Profiles section (`app/ui/pages/profiles.js`) lists, applies, creates, saves over, duplicates, renames, imports,
+exports and deletes profiles through these commands (see [protocol.md](protocol.md#profiles-rust-engine) and
+[user-interface.md](user-interface.md#profiles)). It needs the Rust engine.

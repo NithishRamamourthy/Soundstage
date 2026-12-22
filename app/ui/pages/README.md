@@ -8,15 +8,22 @@ inline scripts and no `eval`).
 
 | Page | Files | What it is |
 | --- | --- | --- |
-| `speakers` | `speakers.js`, `speakers.css` | 3D speaker environment (spec 5.4) |
-| `eq` | `eq.js`, `eq.css` | Soundstage EQ and processing chain (spec 9) |
-| `room` | `room.js`, `room.css` | Room acoustics (spec 7) |
-| `hrtf` | `hrtf.js`, `hrtf.css` | HRTF / ear profile library (spec 5.2) |
-| (preview) | `preview-data.js` | Made-up engine answers for the four pages above, browser preview only |
+| `dashboard` | `dashboard.js`, `dashboard.css` | Overview: spatial audio, head, levels, delay, headphones |
+| `speakers` | `speakers.js`, `speakers.css` | 3D speaker layout editor |
+| `tracking` | `tracking.js`, `tracking.css` | Head tracking view, presets and options |
+| `eq` | `eq.js`, `eq.css` | Soundstage EQ and processing chain |
+| `mixer` | `mixer.js`, `mixer.css` | App mixer and groups |
+| `room` | `room.js`, `room.css` | Room acoustics |
+| `devices` | `devices.js`, `devices.css` | Headphone devices, feature table, battery alerts, presets |
+| `hrtf` | `hrtf.js`, `hrtf.css` | HRTF / ear profile library |
+| `calibration` | `calibration.js`, `calibration.css` | Ear profile listening test |
+| `diagnostics` | `diagnostics.js`, `diagnostics.css` | Diagnostics, troubleshooting assistant, report |
+| `profiles` | `profiles.js`, `profiles.css` | Configuration profiles |
+| (preview) | `preview-data.js` | Made-up engine answers for the `speakers`, `eq`, `room` and `hrtf` pages, browser preview only |
 
-Other reserved page names (owned elsewhere): `dashboard`, `tracking`, `diagnostics`,
-`profiles`, `mixer`, `devices`, `calibration`. The `spatial`, `headphones` and `settings`
-pages stay in `index.html` / `app.js`.
+The `spatial`, `headphones` and `settings` pages stay in `index.html` / `app.js`. A page
+whose files are missing from the build is left out of the sidebar
+([docs/user-interface.md](../../../docs/user-interface.md#sections)).
 
 ## Contract
 

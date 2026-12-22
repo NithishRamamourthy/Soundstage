@@ -35,7 +35,7 @@ either.
 - **Third-party data and code.** Only with a licence that allows redistribution, recorded in
   [NOTICE.md](NOTICE.md).
 - **Style.** The Rust code is not rustfmt-formatted yet; match the surrounding style and do
-  not reformat whole files (a formatting commit follows the wave-1 integration). C# builds
+  not reformat whole files (one formatting commit is planned; see docs/testing.md). C# builds
   with no warnings.
 - **Versions.** Do not change the version in `app/package.json` or `Cargo.toml` in a feature
   pull request; releases raise it on purpose.
