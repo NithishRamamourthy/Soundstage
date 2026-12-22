@@ -90,11 +90,12 @@ window.Shell = (() => {
     trash: '<path d="M4 7h16M9 7V5h6v2M7 7l1 12h8l1-12"/>',
     reset: '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/>',
     warn: '<path d="M12 3l10 18H2z"/><path d="M12 10v4.5M12 17.6v.4"/>',
+    download: '<path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/>',
   };
   let confirmOpen = null;
   /**
    * Asks before something that cannot be undone. Resolves true for OK, false otherwise.
-   * {title, body, ok = "OK", cancel = "Cancel", danger = true, icon = "warn" | "power" | "trash" | "reset"}
+   * {title, body, ok = "OK", cancel = "Cancel", danger = true, icon = "warn" | "power" | "trash" | "reset" | "download"}
    */
   function confirm(opts) {
     const o = Object.assign({ title: "Are you sure?", body: "", ok: "OK", cancel: "Cancel", danger: true, icon: "warn" }, opts || {});

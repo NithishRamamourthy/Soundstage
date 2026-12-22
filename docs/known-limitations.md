@@ -107,9 +107,11 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
 ## Distribution and updates
 
 - **Not code-signed**: SmartScreen warns on first run. Signing needs a paid certificate.
-- **No automatic updates.** If *Check for updates* is on, the app asks GitHub for a newer
-  release at startup and shows a link that opens the release page; you download and install
-  the new version yourself.
+- **One-click updates need the signing key.** The installed app updates itself in one click
+  only from releases signed with the project's updater key ([releasing.md](releasing.md)).
+  Until a signed release exists, and in the portable build always, *Update available* opens
+  the release page and you install the new version yourself. Copies on 0.7.1 or earlier
+  need one manual update. Not yet tried on a real Windows install.
 - x64 only; Windows 11 is the only targeted version.
 - The licences of the Rust crates compiled into the app are not listed in the package (all
   permit redistribution; see the [audit](audit-2026-12.md#6-licensing)).

@@ -7,9 +7,9 @@ namespace Soundstage.Service;
 
 static class UpdateCheck
 {
-    const string ApiUrl = "https://api.github.com/repos/NithishRamamourthy/soundstage/releases/latest";
+    const string ApiUrl = "https://api.github.com/repos/NithishRamamourthy/Soundstage/releases/latest";
     /// <summary>Only release pages of this repository are ever offered as a link.</summary>
-    public const string AllowedPrefix = "https://github.com/NithishRamamourthy/soundstage/releases/";
+    public const string AllowedPrefix = "https://github.com/NithishRamamourthy/Soundstage/releases/";
 
     public static async Task<(string Version, string Url)?> FindNewerAsync()
     {

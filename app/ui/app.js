@@ -101,7 +101,118 @@
   $("btnSoundSettings").onclick = () => B.openSoundSettings("sound");
   $("errorDismiss").onclick = () => B.send({ cmd: "dismissError" });
   $("btnFixTracker").onclick = () => B.send({ cmd: "fixTracker" });
-  $("updatePill").onclick = () => state && state.update && B.openRelease(state.update.url).catch((e) => toast(String(e), "error"));
+
+  // ------------------------------------------------------------------ updates
+  // The engines ask GitHub for a newer release (state.update). What the pill and the
+  // Settings row then do depends on the shell's update mode (lib.rs, updates.rs):
+  //   auto      installed app with the release signing key: after the user confirms,
+  //             download, check the signature, install and restart, with progress;
+  //   portable  the portable zip cannot update itself: "Download" opens the release page;
+  //   manual    no signing key yet: opens the release page, as before.
+  // Anything that goes wrong in auto mode falls back to the release page.
+  const RELEASES_LATEST = "https://github.com/NithishRamamourthy/Soundstage/releases/latest";
+  const upd = { mode: "manual", phase: null, pct: null, offer: null };
+  const releaseUrl = () => (state && state.update && state.update.url) || RELEASES_LATEST;
+  const openReleasePage = () => B.openRelease(releaseUrl()).catch((e) => toast(String((e && e.message) || e), "error"));
+  const errText = (e) => String((e && e.message) || e || "Something went wrong.");
+  B.updateMode().then((m) => { upd.mode = m === "auto" || m === "portable" ? m : "manual"; renderUpdate(); }).catch(() => {});
+
+  B.on("updateProgress", (p) => {
+    if (!p || !upd.phase) return;
+    if (p.phase === "download") {
+      upd.phase = "download";
+      upd.pct = p.total ? Math.min(100, Math.round((100 * p.downloaded) / p.total)) : null;
+    } else if (p.phase === "install") {
+      upd.phase = "install";
+      upd.pct = 100;
+    }
+    renderUpdate();
+  });
+
+  function renderUpdate() {
+    const known = (state && state.update && state.update.version) || (upd.offer && upd.offer.version) || null;
+    const pill = $("updatePill");
+    pill.hidden = !known && !upd.phase;
+    pill.disabled = !!upd.phase;
+    pill.classList.toggle("busy", !!upd.phase);
+    pill.style.setProperty("--p", (upd.pct || 0) + "%");
+    let label;
+    if (upd.phase === "checking") label = "Checking for the update…";
+    else if (upd.phase === "download") label = upd.pct == null ? "Downloading update…" : "Downloading update · " + upd.pct + "%";
+    else if (upd.phase === "install") label = "Installing · Soundstage will restart";
+    else if (upd.mode === "auto") label = "Update to v" + known;
+    else if (upd.mode === "portable") label = "Download v" + known;
+    else label = "Update available · v" + known;
+    text("updateText", label);
+    pill.title = upd.mode === "portable" && !upd.phase ? "This portable copy can't update itself. Opens the release page to download the new version." : "";
+
+    const btn = $("btnUpdate");
+    let sub, action;
+    if (upd.phase) {
+      sub = label + ".";
+      action = "Updating…";
+    } else if (upd.mode === "auto") {
+      sub = known ? "Version " + known + " is ready. Soundstage downloads it from GitHub, checks its signature, then closes, installs it and opens again."
+        : "Installs new versions for you after you confirm: downloaded from GitHub, signature checked, then a quick restart.";
+      action = known ? "Update and restart" : "Check now";
+    } else if (upd.mode === "portable") {
+      sub = "This is the portable copy, which can't update itself. Download the new version from the release page and unzip it over this folder, or use the installer to get one-click updates.";
+      action = "Download";
+    } else {
+      sub = known ? "Version " + known + " is available on the release page." : "Opens the release page to download new versions.";
+      action = "Open release page";
+    }
+    text("updateRowText", sub);
+    text("btnUpdate", action);
+    btn.disabled = !!upd.phase;
+    btn.classList.toggle("primary", !upd.phase && upd.mode === "auto" && !!known);
+  }
+
+  // The pill and the Settings button. fromPill: the user clicked "Update to vX" (so an
+  // update is known to exist; a check that finds nothing means it has no signed update).
+  async function startUpdate(fromPill) {
+    if (upd.phase) return;
+    if (upd.mode !== "auto") return openReleasePage();
+    upd.phase = "checking"; upd.pct = null; renderUpdate();
+    let offer;
+    try {
+      offer = await B.updateCheck();
+    } catch (e) {
+      upd.phase = null; renderUpdate();
+      return offerReleasePage("Soundstage couldn't get the update", errText(e));
+    }
+    upd.phase = null;
+    upd.offer = offer && offer.available ? offer : null;
+    renderUpdate();
+    if (!upd.offer) {
+      if (fromPill || (state && state.update)) return offerReleasePage("No one-click update for this release", "This release has no signed update attached, so it has to be downloaded from the release page.");
+      return toast("Soundstage is up to date.", "ok");
+    }
+    const ok = await Shell.confirm({
+      title: "Update to Soundstage " + offer.version + "?",
+      body: "Soundstage downloads the update from GitHub and checks its signature. Then it closes, installs the new version and opens again, which stops spatial audio for a few seconds. Your settings stay as they are.",
+      ok: "Update and restart", cancel: "Not now", danger: false, icon: "download",
+    });
+    if (!ok) return;
+    upd.phase = "download"; upd.pct = null; renderUpdate();
+    try {
+      await B.updateInstall();
+      // The installed app exits during that call. Reaching here means the browser preview.
+      upd.phase = null; renderUpdate();
+      if (B.preview) toast("Preview: the real app would close, install the update and open again now.", "ok");
+    } catch (e) {
+      upd.phase = null; upd.pct = null; renderUpdate();
+      offerReleasePage("The update didn't install", errText(e));
+    }
+  }
+
+  async function offerReleasePage(title, why) {
+    const go = await Shell.confirm({ title, body: why + " You can download the new version from the release page instead.", ok: "Open release page", cancel: "Close", danger: false, icon: "download" });
+    if (go) openReleasePage();
+  }
+
+  $("updatePill").onclick = () => startUpdate(true);
+  $("btnUpdate").onclick = () => startUpdate(false);
 
   // Ear profiles: a list from the engine, with buttons to step through it while listening.
   let earIds = [];
@@ -247,8 +358,7 @@
     renderEngine(s);
     renderEarProfiles(s);
 
-    $("updatePill").hidden = !s.update;
-    if (s.update) text("updateText", "Update available · v" + s.update.version);
+    renderUpdate();
 
     const badge = $("stageBadge");
     badge.textContent = running ? (s.testing ? "Test sound" : "Live") : "Preview";
