@@ -10,8 +10,9 @@ The **Soundstage EQ** is a software EQ inside Soundstage. It is separate from th
 **Headphone EQ** on the Headphones page, which sets the headphones' own built-in EQ through
 the Sony protocol. Both can be used together.
 
-Status: implemented and unit-tested on Linux, and in the Rust engine's audio path (see
-"Engine integration" below). Not yet tested with real Windows audio or headphones.
+Status: **implemented, hardware testing pending**. The chain runs in the Rust engine's live
+audio path (since 0.6.0) and is unit-tested on Linux; it has not been tested with real
+Windows audio or headphones. The classic engine has no processing chain.
 
 ## Chain order
 
@@ -83,9 +84,9 @@ Notes:
   means plain stereo.
 - `ProcessedRenderer` adds delay only while the look-ahead limiter is on (look-ahead plus
   8 samples) or an impulse response is playing (one convolution block, 256 to 1024
-  samples). The current amount is in the meters as `addedLatencyMs`; it applies equally to
-  separated apps, which pass through the same chain. The engine's own latency figure does
-  not include it yet.
+  samples). The current amount is in the meters as `addedLatencyMs` (shown as "Added
+  latency" on the Soundstage EQ page); it applies equally to separated apps, which pass
+  through the same chain. The engine's own delay figure (`latencyMs`) does not include it.
 
 ## Built-in room ("RoomPercent") and the room presets
 
@@ -163,8 +164,8 @@ Model:
   each way per block). Block 256 (up to 1 s), 512 (up to 3 s) or 1024 samples (longer). The
   dry signal is delayed by the same block so it stays aligned with the response.
 - Loading happens on the command thread (a few tens of ms for long files).
-- Another branch adds a general `dsp/convolve.rs`; this convolver is self-contained and can
-  be merged with it later.
+- This convolver (`dsp/ir.rs`) is self-contained; it does not use the general partitioned
+  convolver in `dsp/convolve.rs`. The two could be merged later.
 
 ### Soundstage EQ (`Processing.Eq`)
 
@@ -237,7 +238,7 @@ current EQ.
 
 ## Settings (settings.json)
 
-Two new keys, both optional (missing keys use defaults), PascalCase like the rest:
+Two keys, both optional (missing keys use defaults), PascalCase like the rest:
 
 - `Processing`: `Enabled`, `Eq` {`Enabled`, `Mode`, `Preset`, `Bands`, `GraphicGains`,
   `PreampDb`, `AutoPreamp`}, `Bass` {`Enabled`, `CrossoverHz`}, `Crossfeed` {`Enabled`,
@@ -334,4 +335,5 @@ patch/preset/file handling; in `engine.rs`, separated apps going through the one
 without separated apps, zero allocations with four apps and every stage on). `--selftest` has a short "processing chain" section.
 
 The allocation test installs a counting `#[global_allocator]` in test builds only
-(`dsp/fx/chain.rs`, `alloc_probe`). If another branch adds one, keep a single one.
+(`dsp/fx/chain.rs`, `alloc_probe`). It is the crate's only test allocator; other tests
+(for example in `dsp/hrtf.rs`) use it too, so do not add a second one.
