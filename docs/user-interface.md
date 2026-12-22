@@ -218,6 +218,17 @@ connected, appear as toasts), Save current (asked first), Duplicate, Rename, Exp
 Delete (asked first), and a New profile form (from the current settings or the defaults).
 Names are checked against the engine's rules before they are sent.
 
+The **Automatic switching** card (shown only when the engine reports `profiles.auto`, so
+not with the classic engine) has an on/off switch, the current state ("Switched to Gaming
+because game.exe is playing", "Waiting" after a profile was chosen by hand, a problem such
+as a deleted profile), the rules in priority order (change a rule's profile, move it up or
+down, remove it; a rule whose app is playing now is marked), a form to add a rule (type an
+executable name or pick one of the apps that have an audio session now, with Refresh apps
+to look again) and what to switch to when the app stops (a profile, or "the profile and
+settings from before"). It uses `profile.autoGet` / `profile.autoSet` and follows the
+`autoProfile` event and `state.autoProfile`; see
+[configuration.md](configuration.md#automatic-switching) for the behaviour.
+
 There is no file dialog: export writes to `Documents\Soundstage\<name>.json` by default
 (the shell creates the folder and reports its path; the path can be edited), and import
 takes a pasted absolute path (in File Explorer, Shift + right-click > Copy as path). The
@@ -302,7 +313,7 @@ is downloaded by the browser instead.
 ```sh
 for f in app/ui/*.js app/ui/pages/*.js; do node --check "$f"; done
 python3 tools/check-ui.py        # ids, references, page modules, page CSS scoping
-node tools/test-ui-pages.js      # troubleshooting rules, report privacy, profile name/path checks, Headphones control states
+node tools/test-ui-pages.js      # troubleshooting rules, report privacy, profile name/path checks, Headphones control states, auto rule edits
 cd app/src-tauri
 rustc --edition 2021 --test src/shortcuts.rs -o /tmp/shortcuts && /tmp/shortcuts
 rustc --edition 2021 --test src/forward.rs -o /tmp/forward && /tmp/forward

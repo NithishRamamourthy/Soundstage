@@ -39,6 +39,7 @@ const CAPABILITIES: &[&str] = &[
     "settings.schema",
     "profiles",
     "profiles.importExport",
+    "profiles.auto",
     "headphones",
     "audio.diagnostics",
     "audio.recovery",
@@ -532,6 +533,9 @@ fn spec(cmd: &str) -> Option<Spec> {
         "profile.duplicate" | "profile.rename" => &[("name", Str, true), ("newName", Str, true)],
         "profile.import" => &[("path", Str, true), ("name", Str, false), ("overwrite", Bool, false)],
         "profile.export" => &[("name", Str, true), ("path", Str, true), ("overwrite", Bool, false)],
+        // "rules" is a list of {app, profile}, and "revertTo" may be null; checked by the handler.
+        "profile.autoGet" => &[],
+        "profile.autoSet" => &[("enabled", Bool, false), ("revertTo", Str, false)],
         "devices.list" | "devices.capabilities" => &[],
         "devices.select" => &[("deviceId", Str, true)],
         "devices.setBatteryAlerts" => &[("enabled", Bool, false), ("thresholds", Ints, false)],

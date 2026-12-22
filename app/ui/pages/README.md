@@ -128,6 +128,9 @@ types; for the analyser it must forward `spectrum` (about 15 Hz while on).
 - `Bridge.previewEmit(type, data)`: delivers a made-up event to `on(type)` subscribers
   (used for `spectrum` while the analyser is on, and `spatial.layout`).
 
+The `profiles` page's preview answers, automatic switching (`profile.autoGet`,
+`profile.autoSet`) included, live in `bridge.js` next to its in-memory profiles.
+
 Preview answers are invented (the EQ curve there is computed in JavaScript; file imports
 and exports answer "Not available in the browser preview"). Every page shows a "Preview"
 badge in preview mode.
