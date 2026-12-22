@@ -70,6 +70,27 @@ after five restarts in ten minutes). The status chip at the foot of the sidebar 
 same. Errors from the engine and the shell appear as toasts; error toasts stay longer and
 have a close button, and the same message is not stacked twice.
 
+## Updates
+
+When the engine reports a newer release (`state.update`, if **Check for updates** is on),
+a pill appears in the title bar. Its label and its action depend on the shell's update mode
+(`update_mode` in `lib.rs`, decided in `updates.rs`):
+
+| Mode | When | Pill | Click |
+|---|---|---|---|
+| auto | Installed copy whose build has the release signing public key | Update to vX.Y.Z | Checks `latest.json`, asks to confirm, then downloads, checks the signature, installs and restarts |
+| portable | No `uninstall.exe` next to `Soundstage.exe` (the portable zip) | Download vX.Y.Z | Opens the release page |
+| manual | No public key in `tauri.conf.json` | Update available · vX.Y.Z | Opens the release page |
+
+During an update the pill shows "Checking…", then "Downloading update · 42%" with a fill
+(`app://update` progress events), then "Installing · Soundstage will restart". Settings >
+General > **Update Soundstage** shows the same state. In auto mode its button checks on
+demand (**Check now**, which also works with Check for updates off) or installs
+(**Update and restart**). In the other modes it opens the release page. If anything fails
+(no signed update on the release, network, signature), a dialog explains why and offers
+the release page. The installer opens the new version afterwards, with the window shown
+even when Soundstage had started in the tray.
+
 Actions that cannot be undone ask first, in one dialog: powering off the headphones,
 deleting a profile, saving the current settings over a profile, resetting the shortcuts or
 the head-tracking options, replacing an existing file on export or import.

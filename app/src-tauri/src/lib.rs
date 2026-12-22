@@ -8,6 +8,7 @@ mod files;
 mod forward;
 mod ipc;
 mod shortcuts;
+mod updates;
 
 use engine::Engine;
 use serde_json::{json, Value};
@@ -15,15 +16,17 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_updater::UpdaterExt;
 
 /// Only release pages of this repository are ever opened from the update link.
-const RELEASES: &str = "https://github.com/NithishRamamourthy/soundstage/releases/";
+const RELEASES: &str = "https://github.com/NithishRamamourthy/Soundstage/releases/";
 
 /// Flags shared between the window, the tray and the engine bridge.
 #[derive(Default)]
@@ -373,7 +376,7 @@ fn window_ready(app: AppHandle, shell: tauri::State<'_, Shell>) {
 
 #[tauri::command]
 fn open_release(app: AppHandle, url: String) -> Result<(), String> {
-    if !url.starts_with(RELEASES) || url.contains(char::is_whitespace) {
+    if !url.to_ascii_lowercase().starts_with(&RELEASES.to_ascii_lowercase()) || url.contains(char::is_whitespace) {
         return Err("Only Soundstage release pages can be opened.".into());
     }
     let _ = app;
@@ -508,6 +511,149 @@ fn save_report(app: AppHandle, text: String) -> Result<String, String> {
     Ok(path.display().to_string())
 }
 
+// ------------------------------------------------------------------------ updates
+//
+// One-click updates use Tauri's updater plugin from Rust only: the window gets these three
+// commands and no updater permission of its own. The plugin reads latest.json from the
+// endpoint in tauri.conf.json (plugins.updater), downloads the installer it names, checks its
+// minisign signature against plugins.updater.pubkey and runs it; Soundstage exits and the
+// installer (passive, per user, no admin) opens the new version. Without a public key, in the
+// portable copy, or when anything fails, the window falls back to the release page.
+
+/// The update found by the last update_check, waiting for the user to confirm.
+#[derive(Default)]
+struct Updates {
+    pending: Mutex<Option<tauri_plugin_updater::Update>>,
+    busy: AtomicBool,
+}
+
+/// Left in the config folder just before an update installs. The installer reopens Soundstage
+/// with the arguments it had, which is --tray when it started with Windows; the marker makes
+/// the window show anyway, so the user sees the new version open.
+fn update_marker(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_config_dir().ok().map(|d| d.join("show-after-update"))
+}
+
+fn update_mode_of(app: &AppHandle) -> updates::Mode {
+    let installed = std::env::current_exe().ok().and_then(|p| p.parent().map(updates::is_installed)).unwrap_or(false);
+    let config = app.config();
+    let pubkey = config.plugins.0.get("updater").and_then(|u| u.get("pubkey")).and_then(Value::as_str).unwrap_or("");
+    updates::mode(cfg!(windows), installed, pubkey)
+}
+
+/// Plain words for the updater's errors; the window shows them and offers the release page.
+fn update_error(e: tauri_plugin_updater::Error) -> String {
+    use tauri_plugin_updater::Error as E;
+    match e {
+        E::Minisign(_) | E::Base64(_) | E::SignatureUtf8(_) => {
+            "The download's signature did not match Soundstage's release key, so it was not installed.".into()
+        }
+        E::ReleaseNotFound | E::TargetNotFound(_) | E::TargetsNotFound(_) => {
+            "This release has no one-click update attached, so it has to be downloaded from the release page.".into()
+        }
+        other => format!("The update could not be downloaded ({}).", other),
+    }
+}
+
+/// "auto", "portable" or "manual" (see updates.rs).
+#[tauri::command]
+fn update_mode(app: AppHandle) -> &'static str {
+    update_mode_of(&app).as_str()
+}
+
+/// Asks the update endpoint for a newer signed release. Returns {available, version, notes,
+/// date}; nothing is downloaded until update_install.
+#[tauri::command]
+async fn update_check(app: AppHandle) -> Result<Value, String> {
+    if update_mode_of(&app) != updates::Mode::Auto {
+        return Ok(json!({ "available": false }));
+    }
+    let handle = app.clone();
+    let updater = app
+        .updater_builder()
+        .timeout(Duration::from_secs(20))
+        // Runs just before the installer starts and the updater ends this process: stop the
+        // engines cleanly (puts the Windows output back, frees their files for the installer).
+        .on_before_exit(move || {
+            handle.state::<Shell>().exiting.store(true, Ordering::SeqCst);
+            if let Some(w) = handle.get_webview_window("main") {
+                let _ = w.hide();
+            }
+            handle.state::<Engine>().shutdown();
+            handle.cleanup_before_exit();
+        })
+        .build()
+        .map_err(update_error)?;
+    let found = updater.check().await.map_err(update_error)?;
+    let out = match &found {
+        Some(u) => json!({
+            "available": true,
+            "version": u.version,
+            "notes": u.body.as_deref().map(|b| b.chars().take(2000).collect::<String>()),
+            "date": u.date.map(|d| d.unix_timestamp()),
+        }),
+        None => json!({ "available": false }),
+    };
+    *app.state::<Updates>().pending.lock().unwrap_or_else(|e| e.into_inner()) = found;
+    Ok(out)
+}
+
+/// Downloads the update update_check found (sending app://update progress events), checks
+/// its signature and runs the installer. On Windows a successful install does not return:
+/// Soundstage exits and the installer opens the new version.
+#[tauri::command]
+async fn update_install(app: AppHandle) -> Result<(), String> {
+    let updates = app.state::<Updates>();
+    if updates.busy.swap(true, Ordering::SeqCst) {
+        return Err("The update is already being installed.".into());
+    }
+    let result = install_update(&app).await;
+    updates.busy.store(false, Ordering::SeqCst);
+    if let Err(message) = &result {
+        let _ = app.emit("app://update", json!({ "phase": "error", "message": message }));
+    }
+    result
+}
+
+async fn install_update(app: &AppHandle) -> Result<(), String> {
+    let pending = app.state::<Updates>().pending.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let mut update = pending.ok_or("Check for the update again, then install it.")?;
+    // The check's 20-second limit is for the small manifest, not the installer download.
+    update.timeout = Some(Duration::from_secs(15 * 60));
+    let (mut done, mut last) = (0u64, Instant::now() - Duration::from_secs(1));
+    let progress = app.clone();
+    let _ = app.emit("app://update", json!({ "phase": "download", "downloaded": 0, "total": null }));
+    let bytes = update
+        .download(
+            |chunk, total| {
+                done += chunk as u64;
+                if last.elapsed() >= Duration::from_millis(100) || Some(done) == total {
+                    last = Instant::now();
+                    let _ = progress.emit("app://update", json!({ "phase": "download", "downloaded": done, "total": total }));
+                }
+            },
+            || {},
+        )
+        .await
+        .map_err(update_error)?;
+    let _ = app.emit("app://update", json!({ "phase": "install" }));
+    let marker = update_marker(app);
+    if let Some(path) = &marker {
+        let _ = path.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(path, b"");
+    }
+    let result = update.install(bytes);
+    // Only reached when the installer could not be started. By then on_before_exit may have
+    // stopped the engine, so bring the window back and ask for a restart.
+    if let Some(path) = &marker {
+        let _ = std::fs::remove_file(path);
+    }
+    result.map_err(|e| {
+        show_main(app);
+        format!("The installer could not be started ({}). Close and reopen Soundstage, then try again.", e)
+    })
+}
+
 #[tauri::command]
 fn quit_app(app: AppHandle) {
     // Shut down off the IPC thread so the window's call returns straight away.
@@ -540,7 +686,9 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--tray"])))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Engine::default())
+        .manage(Updates::default())
         .manage(Shell { start_hidden: AtomicBool::new(start_hidden), ..Default::default() })
         .invoke_handler(tauri::generate_handler![
             engine_send,
@@ -555,11 +703,19 @@ pub fn run() {
             user_folder,
             open_user_folder,
             save_report,
+            update_mode,
+            update_check,
+            update_install,
             quit_app
         ])
         .setup(|app| {
             if let Some(w) = app.get_webview_window("main") {
                 fit_to_work_area(&w);
+            }
+            if let Some(marker) = update_marker(app.handle()) {
+                if std::fs::remove_file(marker).is_ok() {
+                    app.state::<Shell>().start_hidden.store(false, Ordering::SeqCst);
+                }
             }
             let (set, load_problem) = load_shortcuts(app.handle());
             {
