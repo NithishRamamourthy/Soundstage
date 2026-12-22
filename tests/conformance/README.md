@@ -79,8 +79,9 @@ that value: both engines run commands in order on one command thread.
 - **contract**: what the app or the shared settings file relies on. Always fails the run.
 - **parity**: a measured number that should match within the tolerance above.
   `--parity fail` (default) fails the run; `--parity warn` only reports it, for a period
-  in which one engine is improved on purpose before the other. CI runs with `warn` while
-  the wave-1 DSP changes land in the Rust engine; see [docs/testing.md](../../docs/testing.md).
+  in which one engine is improved on purpose before the other. CI runs with `warn` because
+  the Rust engine's renderer and recovery changed in 0.6.0 and the classic engine's did not;
+  see [docs/testing.md](../../docs/testing.md).
 - **known**: a documented, unintended divergence (below). Reported as `XFAIL` while it
   still differs and as `XPASS` once the engines agree; never fails the run.
 

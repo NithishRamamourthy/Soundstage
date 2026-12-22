@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Troubleshooting guide
+    url: https://github.com/NithishRamamourthy/Soundstage/blob/main/docs/troubleshooting.md
+    about: Common problems and what the messages in the app mean.
+  - name: Hardware test checklist
+    url: https://github.com/NithishRamamourthy/Soundstage/blob/main/docs/hardware-testing.md
+    about: The steps for testing Soundstage with real headphones.
