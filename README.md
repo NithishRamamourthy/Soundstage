@@ -97,7 +97,7 @@ calculated figure, not a measurement; **Not implemented**.
 |---|---|
 | Every app playing audio, with a live meter, volume, mute and solo | Hardware testing pending |
 | App groups (Gaming, Communication, Music, Browser or your own) with rules that sort apps into them | Tested offline |
-| Place an app at its own position in 3D, captured on its own (Windows 11 build 20348 or later) | Experimental; hardware testing pending |
+| Place an app at its own position in 3D, captured on its own (Windows 11 build 20348 or later), with the same Soundstage EQ, dynamics and room as the main mix | Experimental; hardware testing pending |
 
 **Reliability and diagnostics** ([engine-diagnostics.md](docs/engine-diagnostics.md))
 

@@ -59,8 +59,9 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
 - **Placing one app at its own position is experimental** ([app-mixer.md](app-mixer.md)).
   It needs Windows build 20348 or later (process loopback), handles up to four apps at
   once, and has not been run on real Windows audio.
-- Separated apps do **not** go through the Soundstage EQ, dynamics or the room stage; they
-  get only the built-in room amount and the tone match.
+- Separated apps go through the same Soundstage EQ, dynamics and room stage as the main
+  mix, so they share one compressor and limiter with it; how that sounds when an app's clock
+  drifts against the main capture is untested on hardware.
 - To avoid hearing a separated app twice, you have to send that app to a device nobody
   listens to (in Windows' volume mixer); Soundstage only warns when it is still heard in the
   main mix.
