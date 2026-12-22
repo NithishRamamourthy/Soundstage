@@ -54,7 +54,8 @@ and the headphones, so an app that plays somewhere else is still shown, with whe
 plays (`deviceRole`: `capture`, `headphones`, `other`).
 
 **New and removed sessions** are found by rescanning: once a second while the mixer page is
-subscribed, every two seconds while a solo is on or apps are being captured separately,
+subscribed, every two seconds while a solo is on, apps are being captured separately or
+automatic profile switching has rules ([configuration.md](configuration.md#automatic-switching)),
 and not at all otherwise. `IAudioSessionNotification` / `IAudioSessionEvents` callbacks
 were not used: they arrive on Windows' threads and would have to be marshalled to the
 command thread, and a rescan at this rate is cheap and has no such risk. Peaks, volumes

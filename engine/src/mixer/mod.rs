@@ -90,6 +90,9 @@ pub struct Mixer {
     /// Session keys seen so far, and those the last scan saw for the first time.
     seen: std::collections::HashSet<String>,
     fresh: Vec<String>,
+    /// Automatic profile switching needs to know which apps are playing (see
+    /// service/auto_profiles.rs): keep scanning at the background rate.
+    auto_watch: bool,
 }
 
 fn wants_any(cfg: &MixerConfig) -> bool {
@@ -137,6 +140,7 @@ impl Mixer {
             restart_asked_for: None,
             seen: Default::default(),
             fresh: Vec::new(),
+            auto_watch: false,
         }
     }
 
@@ -149,6 +153,56 @@ impl Mixer {
 
     fn apps(&self) -> Vec<AppEntry> {
         group_apps(&self.sessions)
+    }
+
+    /// Keep scanning sessions (every two seconds) for automatic profile switching.
+    pub fn set_auto_watch(&mut self, on: bool) {
+        self.auto_watch = on;
+    }
+
+    /// Scans now unless the last scan is under a second old, so a list of apps shown on
+    /// request is current.
+    pub fn scan_if_stale(&mut self, ctx: &Context) {
+        if self.scanned_at.map(|t| t.elapsed() >= Duration::from_secs(1)).unwrap_or(true) {
+            self.rescan(ctx);
+        }
+    }
+
+    /// The executables (file names without ".exe") of other apps whose audio session is
+    /// Active in the last scan: what automatic profile switching calls "playing". Windows
+    /// marks a session Active while its stream runs, which is not the same as audible.
+    pub fn active_apps(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for s in &self.sessions {
+            if s.state == SessionState::Active && !s.own && !s.system && !s.exe.is_empty() && !out.iter().any(|x| x.eq_ignore_ascii_case(&s.exe)) {
+                out.push(s.exe.clone());
+            }
+        }
+        out
+    }
+
+    /// Every other app with an audio session in the last scan, once per executable:
+    /// (executable file name, display name, whether a session is Active).
+    pub fn seen_apps(&self) -> Vec<(String, String, bool)> {
+        let mut out: Vec<(String, String, bool)> = Vec::new();
+        for s in &self.sessions {
+            if s.own || s.system || s.exe.is_empty() || s.state == SessionState::Expired {
+                continue;
+            }
+            let exe = format!("{}.exe", s.exe);
+            let active = s.state == SessionState::Active;
+            match out.iter_mut().find(|x| x.0.eq_ignore_ascii_case(&exe)) {
+                Some(x) => {
+                    x.2 |= active;
+                    if x.1.is_empty() {
+                        x.1 = s.display_name.clone();
+                    }
+                }
+                None => out.push((exe, s.display_name.clone(), active)),
+            }
+        }
+        out.sort_by_key(|x| x.0.to_lowercase());
+        out
     }
 
     fn can_separate(app: &AppEntry) -> bool {
@@ -556,7 +610,7 @@ impl Mixer {
         self.sources.set_wanted(process_loopback_supported() && wants_any(cfg));
         let subscribed = self.sub.active(now);
         let separating = self.captures.iter().any(Option::is_some) || !self.lingering.is_empty() || (ctx.live && self.sources.wanted());
-        let watching = self.solo.is_some() || (self.scanned_at.is_none() && !cfg.restore.is_empty()) || separating;
+        let watching = self.solo.is_some() || (self.scanned_at.is_none() && !cfg.restore.is_empty()) || separating || self.auto_watch;
         let mut out = Outcome::default();
         if !subscribed && !watching {
             return out;
@@ -941,6 +995,34 @@ mod tests {
         let own = list["apps"].as_array().unwrap().iter().find(|a| a["own"] == true).unwrap().clone();
         assert_eq!(own["canSolo"], false);
         assert_eq!(own["routing"]["code"], "self");
+    }
+
+    #[test]
+    fn active_and_seen_apps_for_automatic_profiles() {
+        let main = RenderSettings::default();
+        let c = ctx(&main);
+        let fake = Fake(Arc::new(std::sync::Mutex::new(fake_sessions())));
+        let mut m = Mixer::with_backend(Arc::new(AppSources::default()), &MixerConfig::default(), Box::new(fake.clone()));
+        let mut cfg = MixerConfig::default();
+        assert!(m.active_apps().is_empty(), "nothing before a scan");
+        // Idle: no scans. Watching for automatic profiles: the tick scans.
+        m.tick(&mut cfg, &c);
+        assert!(m.scanned_at.is_none());
+        m.set_auto_watch(true);
+        m.tick(&mut cfg, &c);
+        assert!(m.scanned_at.is_some());
+        assert_eq!(m.active_apps(), vec!["game", "discord", "player"], "Active sessions only, never Soundstage's own");
+        let seen = m.seen_apps();
+        let names: Vec<&str> = seen.iter().map(|x| x.0.as_str()).collect();
+        assert_eq!(names, vec!["discord.exe", "game.exe", "player.exe", "spotify.exe"]);
+        assert!(seen[0].2, "discord has one active session of two");
+        assert!(!seen[3].2, "spotify is idle");
+        fake.0.lock().unwrap().retain(|s| s.exe != "game");
+        m.scan_if_stale(&c);
+        assert!(m.active_apps().contains(&"game".to_string()), "a scan under a second old is reused");
+        m.scanned_at = Some(Instant::now() - Duration::from_secs(2));
+        m.scan_if_stale(&c);
+        assert!(!m.active_apps().contains(&"game".to_string()));
     }
 
     #[test]

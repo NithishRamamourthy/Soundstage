@@ -11,9 +11,8 @@
 //! File format (docs/configuration.md):
 //! {"Kind": "SoundstageProfile", "SchemaVersion": 2, "Name": "Gaming", "Settings": {...}}
 //!
-//! Automatic switching (a profile per running app) is not implemented: it needs process
-//! enumeration and a polling or notification design that has not been verified on
-//! Windows yet. See docs/configuration.md.
+//! Automatic switching (a profile while an app plays) is in auto_profiles.rs; its rules
+//! ("AutoProfiles") are app behaviour, so they are never part of a profile.
 
 use super::protocol::{CmdError, Code};
 use super::settings::{AppSettings, SCHEMA_VERSION};
@@ -31,11 +30,11 @@ const MAX_KEYS: usize = 256;
 
 /// settings.json keys that are never part of a profile: the file's own bookkeeping, window
 /// and app behaviour, and what Soundstage is doing right now.
-pub const EXCLUDED: &[&str] = &["SchemaVersion", "ActiveProfile", "CloseToTray", "Hotkeys", "CheckForUpdates", "PreviousOutputId", "SpatialOn", "Devices"];
+pub const EXCLUDED: &[&str] = &["SchemaVersion", "ActiveProfile", "CloseToTray", "Hotkeys", "CheckForUpdates", "PreviousOutputId", "SpatialOn", "Devices", "AutoProfiles"];
 
 /// The settings keys that take effect without restarting audio. Anything else a profile
 /// changes restarts a running session so the engine picks it up.
-pub const LIVE_KEYS: &[&str] = &["RoomPercent", "MatchDirect", "Tracking", "AutoCenter", "PredictionMs", "AutoSwitchOutput", "Engine", "ActiveProfile", "TrackingConfig", "Processing", "Room", "Spatial", "Mixer"];
+pub const LIVE_KEYS: &[&str] = &["RoomPercent", "MatchDirect", "Tracking", "AutoCenter", "PredictionMs", "AutoSwitchOutput", "Engine", "ActiveProfile", "TrackingConfig", "Processing", "Room", "Spatial", "Mixer", "AutoProfiles"];
 
 /// The starting profiles written the first time the profiles folder is created. They are
 /// starting points for the user's own tuning, not measured optimums: each sets only the
@@ -521,5 +520,11 @@ mod tests {
         assert_eq!(changed_keys(&current, &next), vec!["FutureFeature", "Latency", "RoomPercent"]);
         let bad = json!({ "Latency": "x" });
         assert_eq!(merged(&current, bad.as_object().unwrap()).unwrap_err().code, Code::InvalidArgument);
+        // Automatic switching rules belong to the app: a profile never brings or changes them.
+        current.auto_profiles.enabled = true;
+        let sneaky = json!({ "AutoProfiles": { "Enabled": false, "Rules": [{ "App": "x.exe", "Profile": "Y" }] } });
+        let next = merged(&current, sneaky.as_object().unwrap()).unwrap();
+        assert_eq!(next.auto_profiles, current.auto_profiles);
+        assert!(!snapshot(&current).contains_key("AutoProfiles"));
     }
 }

@@ -19,7 +19,7 @@ inline scripts and no `eval`).
 | `calibration` | `calibration.js`, `calibration.css` | Ear profile listening test |
 | `diagnostics` | `diagnostics.js`, `diagnostics.css` | Diagnostics, troubleshooting assistant, report |
 | `profiles` | `profiles.js`, `profiles.css` | Configuration profiles |
-| (preview) | `preview-data.js` | Made-up engine answers for the `speakers`, `eq`, `room` and `hrtf` pages, browser preview only |
+| (preview) | `preview-data.js` | Made-up engine answers for the `speakers`, `eq`, `room`, `hrtf` and `devices` pages (and the Headphones page's capability states), browser preview only |
 
 The `spatial`, `headphones` and `settings` pages stay in `index.html` / `app.js`. A page
 whose files are missing from the build is left out of the sidebar
@@ -127,6 +127,9 @@ types; for the analyser it must forward `spectrum` (about 15 Hz while on).
   `.code` (for example `unsupported`), which `request` should reject with.
 - `Bridge.previewEmit(type, data)`: delivers a made-up event to `on(type)` subscribers
   (used for `spectrum` while the analyser is on, and `spatial.layout`).
+
+The `profiles` page's preview answers, automatic switching (`profile.autoGet`,
+`profile.autoSet`) included, live in `bridge.js` next to its in-memory profiles.
 
 Preview answers are invented (the EQ curve there is computed in JavaScript; file imports
 and exports answer "Not available in the browser preview"). Every page shows a "Preview"

@@ -52,6 +52,11 @@ public sealed class AppSettings
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Extra { get; set; }
 
+    /// <summary>Devices.AllowUnverified (written by the Rust engine's Devices page, kept in
+    /// Extra here): send headphone controls that are not verified on the connected model.</summary>
+    public bool AllowUnverifiedControls() =>
+        Extra != null && Extra.TryGetValue("Devices", out var devices) && Soundstage.Engine.HeadphoneModels.AllowUnverifiedFrom(devices);
+
     static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Soundstage", "settings.json");
 
