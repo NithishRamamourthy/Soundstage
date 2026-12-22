@@ -12,12 +12,16 @@ name: build
 #                           engines (the Rust one and the classic C# one), runs their
 #                           self-tests and the C# tests again on Windows, builds the Tauri
 #                           app, its installer and the portable zip, checks what is inside
-#                           them and writes SHA256SUMS.txt.
+#                           them and writes SHA256SUMS.txt. When the updater signing key is
+#                           a repository secret and its public key is in tauri.conf.json, the
+#                           installer is also signed for one-click updates (its .sig); without
+#                           them the build is unsigned, as before. See docs/releasing.md.
 #   release  (Linux)        When main (or a v* tag) has a version in app/package.json that
 #                           has no GitHub release yet, publishes one with the downloads,
 #                           SHA256SUMS.txt and notes made from .github/release-notes.md plus
-#                           the commits since the previous release. To release, raise the
-#                           version and merge.
+#                           the commits since the previous release, and, for a signed build,
+#                           latest.json (the manifest installed copies update from). To
+#                           release, raise the version and merge.
 on:
   push:
     branches: [ main ]
@@ -130,7 +134,7 @@ jobs:
       # tests that build without the Tauri crates.
       - name: Shell unit tests
         run: |
-          for m in forward shortcuts files; do
+          for m in forward shortcuts files updates; do
             rustc --edition 2021 --test "app/src-tauri/src/$m.rs" -o "/tmp/shell-$m" && "/tmp/shell-$m"
           done
 
@@ -214,7 +218,31 @@ jobs:
 
       - name: Build the app and installer
         working-directory: app
-        run: npx tauri build
+        shell: pwsh
+        env:
+          # The owner's updater signing key (docs/releasing.md). Empty on forks and until the
+          # owner adds the secrets; the build is then unsigned and the app offers the
+          # release page instead of one-click updates. Never printed.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $pubkey = (Get-Content src-tauri\tauri.conf.json -Raw | ConvertFrom-Json).plugins.updater.pubkey
+          if ($env:TAURI_SIGNING_PRIVATE_KEY -and $pubkey) {
+            Write-Host "Signing the installer for one-click updates."
+            "SIGNED=1" >> $env:GITHUB_ENV
+            # Adds bundle.createUpdaterArtifacts, which writes the installer's .sig.
+            npx tauri build --config (Resolve-Path src-tauri\tauri.updater.conf.json).Path
+          } else {
+            if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+              Write-Host "::warning::The TAURI_SIGNING_PRIVATE_KEY secret is set but plugins.updater.pubkey in app/src-tauri/tauri.conf.json is empty, so this build is not signed for one-click updates (docs/releasing.md)."
+            } elseif ($pubkey -and "${{ github.event_name }}" -eq "push") {
+              Write-Host "::warning::tauri.conf.json has an updater public key but the TAURI_SIGNING_PRIVATE_KEY secret is not set, so this release will have no one-click update (docs/releasing.md)."
+            }
+            Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+            "SIGNED=0" >> $env:GITHUB_ENV
+            npx tauri build
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Collect the downloads
         shell: pwsh
@@ -223,6 +251,12 @@ jobs:
           $setup = Get-ChildItem app\src-tauri\target\release\bundle\nsis\*-setup.exe | Select-Object -First 1
           if (-not $setup) { throw "The installer was not built." }
           Copy-Item $setup.FullName dist\out\Soundstage-Setup.exe
+          # The updater signature covers the file's bytes, so it stays valid under the new name.
+          if ($env:SIGNED -eq '1') {
+            $sig = "$($setup.FullName).sig"
+            if (-not (Test-Path $sig)) { throw "The installer was built for one-click updates but $($setup.Name).sig was not written." }
+            Copy-Item $sig dist\out\Soundstage-Setup.exe.sig
+          }
           Copy-Item app\src-tauri\target\release\Soundstage.exe dist\portable\
           Copy-Item app\src-tauri\target\release\soundstage-engine.exe dist\portable\
           Copy-Item app\src-tauri\target\release\soundstage-engine-classic.exe dist\portable\
@@ -242,6 +276,10 @@ jobs:
             $f = Get-Item "dist\out\$name" -ErrorAction SilentlyContinue
             if (-not $f) { $problems += "$name is missing"; continue }
             if ($f.Length -lt $minBytes) { $problems += "$name is only $($f.Length) bytes" }
+          }
+          if ($env:SIGNED -eq '1') {
+            $sig = Get-Item dist\out\Soundstage-Setup.exe.sig -ErrorAction SilentlyContinue
+            if (-not $sig -or $sig.Length -lt 100) { $problems += "Soundstage-Setup.exe.sig (the one-click update signature) is missing or empty" }
           }
           $head = [System.IO.File]::ReadAllBytes("$PWD\dist\out\Soundstage-Setup.exe")[0..1]
           if ([System.Text.Encoding]::ASCII.GetString($head) -ne 'MZ') { $problems += "Soundstage-Setup.exe is not a Windows program" }
@@ -323,5 +361,16 @@ jobs:
           python3 tools/release-notes.py --version "$VERSION" --ref "$GITHUB_SHA" \
             --static .github/release-notes.md --sums out/SHA256SUMS.txt --out "$RUNNER_TEMP/release-notes.md"
           cat "$RUNNER_TEMP/release-notes.md"
+          # A signed build (docs/releasing.md) gets latest.json, which installed copies read
+          # from releases/latest/download/latest.json to update themselves.
+          if [ -f out/Soundstage-Setup.exe.sig ]; then
+            python3 tools/updater-manifest.py --version "$VERSION" --sig out/Soundstage-Setup.exe.sig \
+              --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/Soundstage-Setup.exe" \
+              --notes "Soundstage $VERSION. What's new: https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" \
+              --out out/latest.json
+            cat out/latest.json
+          else
+            echo "The installer is not signed for updates (no signing key yet), so there is no latest.json; installed copies offer the release page."
+          fi
           gh release create "$tag" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Soundstage $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"

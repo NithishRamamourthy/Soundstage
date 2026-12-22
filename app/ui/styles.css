@@ -77,6 +77,12 @@ body.spatial-on .a2 { opacity: .26; }
   animation: rise .5s var(--ease) both;
 }
 .update-pill:hover { background: rgba(94, 234, 212, .16); }
+/* While an update downloads, the pill fills from the left (--p, set by app.js). */
+.update-pill.busy {
+  cursor: default;
+  background: linear-gradient(90deg, rgba(94, 234, 212, .22) var(--p, 0%), rgba(94, 234, 212, .06) var(--p, 0%));
+}
+.update-pill.busy .spark { animation-duration: .6s; }
 .spark { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-1); box-shadow: 0 0 10px var(--accent-1); animation: blink 1.6s infinite; }
 .window-buttons { display: flex; height: 100%; }
 .wbtn {

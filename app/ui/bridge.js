@@ -9,7 +9,7 @@
 //
 // on(type, fn) listens to any engine event by its protocol name ("state", "status",
 // "diagnostics", "tracking", "spatial.layout", ...) and to the shell's own events ("down",
-// "notice", "hotkeys"); it returns a function that stops listening.
+// "notice", "hotkeys", "updateProgress"); it returns a function that stops listening.
 "use strict";
 
 window.Bridge = (() => {
@@ -66,7 +66,7 @@ window.Bridge = (() => {
       ["engine://state", ["state"]], ["engine://headphones", ["headphones"]], ["engine://status", ["status"]],
       ["engine://error", ["error"]], ["engine://down", ["down"]], ["engine://notice", ["notice"]], ["app://hotkeys", ["hotkeys"]],
       ["engine://info", ["info", "engineInfo"]], ["engine://health", ["health"]], ["engine://profiles", ["profiles"]],
-      ["engine://protocol-error", ["protocolError"]],
+      ["engine://protocol-error", ["protocolError"]], ["app://update", ["updateProgress"]],
     ]) {
       T.event.listen(event, (e) => types.forEach((type) => fire(type, e.payload)));
     }
@@ -96,6 +96,11 @@ window.Bridge = (() => {
       userFolder: () => invoke("user_folder"),
       openUserFolder: () => invoke("open_user_folder"),
       saveReport: (text) => invoke("save_report", { text }),
+      // One-click updates (lib.rs): "auto" | "portable" | "manual"; check finds a signed
+      // update ({available, version, notes}); install downloads, verifies and installs it.
+      updateMode: () => invoke("update_mode"),
+      updateCheck: () => invoke("update_check"),
+      updateInstall: () => invoke("update_install"),
       minimize: () => win.minimize(),
       toggleMaximize: () => win.toggleMaximize(),
       close: () => win.close(),
@@ -126,7 +131,7 @@ window.Bridge = (() => {
     sourceHint: "While spatial audio is on, Soundstage makes “Speakers (Steam Streaming Speakers)” the Windows output and switches back when you turn it off.",
     earProfiles: [{ id: "mit-kemar", name: "KEMAR dummy head (MIT)" }, { id: "sadie-d1", name: "KEMAR dummy head (SADIE)" }, { id: "sadie-d2", name: "Neumann KU 100 dummy head" }]
       .concat([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map((n) => ({ id: "sadie-h" + n, name: "Listener " + n }))),
-    layout: layout71, update: { version: "0.6.1", url: "https://github.com/NithishRamamourthy/soundstage/releases/latest" },
+    layout: layout71, update: { version: "0.8.0", url: "https://github.com/NithishRamamourthy/soundstage/releases/latest" },
     settings: {
       tracking: true, autoCenter: true, predictionMs: 100, measuredModel: true, earProfile: "mit-kemar", roomPercent: 15, matchDirect: true,
       autoSwitchOutput: true, closeToTray: true, hotkeys: true, checkForUpdates: true, latency: 0, engine: 0,
@@ -310,6 +315,20 @@ window.Bridge = (() => {
   const defaults = Object.assign({}, shortcuts);
   const shortcutInfo = () => ({ enabled: state.settings.hotkeys, bindings: Object.assign({}, shortcuts), defaults: Object.assign({}, defaults), conflict: false, conflicts: [], loadProblem: null });
   const notHere = () => Promise.reject(new Error("Not available in the browser preview."));
+  // A pretend one-click update: progress events, then it resolves (the real app exits).
+  const previewInstall = () => new Promise((resolve) => {
+    const total = 42 * 1024 * 1024;
+    let done = 0;
+    const tick = setInterval(() => {
+      done = Math.min(total, done + total / 25);
+      fire("updateProgress", { phase: "download", downloaded: done, total });
+      if (done >= total) {
+        clearInterval(tick);
+        fire("updateProgress", { phase: "install" });
+        setTimeout(resolve, 600);
+      }
+    }, 80);
+  });
   return {
     preview: true,
     on,
@@ -328,6 +347,9 @@ window.Bridge = (() => {
     userFolder: notHere,
     openUserFolder: notHere,
     saveReport: notHere,
+    updateMode: () => Promise.resolve("auto"),
+    updateCheck: () => new Promise((r) => setTimeout(() => r({ available: true, version: state.update.version, notes: "Preview notes." }), 400)),
+    updateInstall: previewInstall,
     minimize: () => Promise.resolve(),
     toggleMaximize: () => Promise.resolve(),
     close: () => Promise.resolve(),
