@@ -91,7 +91,7 @@
     };
     const selectAfter = h("input", { type: "checkbox", "aria-label": "Use it after importing" });
     const importBtn = h("button", { class: "btn small primary", type: "button", disabled: true, onclick: () => doImport() }, "Import");
-    impPath.input.addEventListener("input", () => { if (validated && validated.path !== impPath.input.value.trim()) { validated = null; renderImport(); } });
+    impPath.input.addEventListener("input", () => { if (validated && validated.path !== api.cleanPath(impPath.input.value)) { validated = null; renderImport(); } });
 
     const root = h("div", { class: "pg-hrtf" },
       banner,
@@ -181,7 +181,7 @@
       } catch (e) { /* toasted */ }
     }
     async function validate() {
-      const path = impPath.input.value.trim();
+      const path = api.cleanPath(impPath.input.value);
       validated = null;
       if (!path) { impPath.input.focus(); showVal(false, "Type the full path of a .hrir pack first."); return; }
       validateBtn.disabled = true;
@@ -315,7 +315,7 @@
         p.sourceUrl ? h("div", { class: "hr-url" }, h("span", { class: "field-label", text: "Source URL" }), h("div", { class: "hr-urlrow" }, h("span", { class: "hr-urltext", text: p.sourceUrl }), copyBtn(p.sourceUrl))) : null,
         h("div", { class: "hr-attr" }, h("span", { class: "field-label", text: "Attribution" }), h("p", { class: "hr-attrtext", text: p.attribution || (p.origin === "user" ? "None given when it was imported." : "–") })),
         h("div", { class: "hr-export" }, h("span", { class: "field-label", text: "Export this pack (absolute path, .hrir; the folder must exist)" }),
-          h("div", { class: "hr-row" }, exportPath, h("button", { type: "button", class: "btn small", disabled: off, onclick: () => exportProfile(p.id, exportPath.value.trim(), overwrite.checked) }, "Export")),
+          h("div", { class: "hr-row" }, exportPath, h("button", { type: "button", class: "btn small", disabled: off, onclick: () => exportProfile(p.id, api.cleanPath(exportPath.value), overwrite.checked) }, "Export")),
           h("label", { class: "hr-check" }, overwrite, h("span", { text: "Replace an existing file" })))];
       for (const n of parts) if (n) detail.append(n);
     }
