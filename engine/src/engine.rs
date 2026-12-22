@@ -12,7 +12,9 @@ use crate::dsp::hrtf::HrtfBinaural;
 use crate::dsp::simple::SimpleBinaural;
 use crate::dsp::{HeadProvider, RenderSettings, Renderer, Rng, SpeakerLayout};
 use crate::fault::{Fault, FaultReason, Side};
-use crate::dsp::fx::{FxHandle, ProcessedRenderer};
+use crate::dsp::fx::chain::FxChain;
+use crate::dsp::fx::FxHandle;
+use crate::mixer::sources::SourceBank;
 use crate::pose::HeadPose;
 use crate::remap::StereoFold;
 use crate::ring::{BufferConfig, LatencyMode, LatencyPlan, StereoRing};
@@ -193,15 +195,49 @@ fn note_levels(shared: &Shared, session: &Session, input: &[f32], frames: usize,
     AudioCounters::hold_peak(&session.counters.peak_out, po);
 }
 
+/// What the processing thread runs for each block: the main renderer, the apps captured
+/// on their own (if the user set any), and the processing chain (room stage, Soundstage
+/// EQ, dynamics, safety limiter) once, on the sum of both. Separated apps are added to the
+/// binaural bus before the chain, so they get the same room, EQ and dynamics as the main
+/// mix and there is still exactly one limiter. Every buffer is allocated when the session
+/// starts; `process` allocates nothing and takes no locks.
+struct SessionDsp {
+    renderer: Box<dyn Renderer>,
+    bank: Option<SourceBank>,
+    chain: Option<FxChain>,
+}
+
+impl SessionDsp {
+    fn new(renderer: Box<dyn Renderer>, bank: Option<SourceBank>, fx: Option<&FxHandle>, sample_rate: u32) -> SessionDsp {
+        SessionDsp { renderer, bank, chain: fx.map(|fx| fx.new_chain(sample_rate)) }
+    }
+
+    /// Renders one block into `output` (interleaved stereo). For the direct comparison
+    /// (`bypass`) the main mix is folded to stereo, separated apps are added as plain
+    /// stereo and the chain is skipped, as before. Real-time safe.
+    #[inline]
+    fn process(&mut self, fold: &StereoFold, bypass: bool, input: &[f32], frames: usize, output: &mut [f32]) {
+        if bypass {
+            fold.process(input, frames, output);
+        } else {
+            self.renderer.process(input, frames, output);
+        }
+        if let Some(b) = self.bank.as_mut() {
+            b.mix(output, frames, bypass);
+        }
+        if !bypass {
+            if let Some(c) = self.chain.as_mut() {
+                c.process(output, frames);
+            }
+        }
+    }
+}
+
 /// Renders (or, for the direct comparison, folds to stereo) one block, timing it.
 #[inline]
-fn render_block(session: &Session, dsp: &mut Box<dyn Renderer>, fold: &StereoFold, bypass: bool, input: &[f32], frames: usize, output: &mut [f32]) {
+fn render_block(session: &Session, dsp: &mut SessionDsp, fold: &StereoFold, bypass: bool, input: &[f32], frames: usize, output: &mut [f32]) {
     let t = Instant::now();
-    if bypass {
-        fold.process(input, frames, output);
-    } else {
-        dsp.process(input, frames, output);
-    }
+    dsp.process(fold, bypass, input, frames, output);
     let c = &session.counters;
     c.dsp_ns.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
     c.dsp_frames.fetch_add(frames as u64, Ordering::Relaxed);
@@ -366,14 +402,6 @@ fn join_with_timeout(t: JoinHandle<()>, timeout: Duration) -> bool {
     true
 }
 
-/// Puts the processing chain after the renderer, when the app has set one up.
-fn with_fx(dsp: Box<dyn Renderer>, fx: Option<&FxHandle>, sample_rate: u32) -> Box<dyn Renderer> {
-    match fx {
-        Some(fx) => Box::new(ProcessedRenderer::new(dsp, fx, sample_rate)),
-        None => dsp,
-    }
-}
-
 /// The renderer for a session and a short description of it.
 fn make_renderer(sample_rate: u32, layout: &SpeakerLayout, pose: Arc<HeadPose>, render: Arc<RenderSettings>, simple: bool, profile: &str, say: &dyn Fn(String)) -> (Box<dyn Renderer>, String) {
     let head: Arc<dyn HeadProvider> = pose;
@@ -420,7 +448,7 @@ fn describe_plan(mode: LatencyMode, plan: &LatencyPlan) -> String {
 
 /// Stands in for the capture device: bursts of soft noise, from one direction or visiting
 /// each speaker of the layout in turn, or the calibration bursts on the first channel.
-fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: Box<dyn Renderer>, signal: DemoSignal) {
+fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: SessionDsp, signal: DemoSignal) {
     const BLOCK: usize = 4096;
     let sr = session.source_rate as i64;
     let layout = &session.layout;
@@ -575,8 +603,8 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
         }
 
         let (dsp, renderer) = make_renderer(src_fmt.sample_rate, &layout, pose.clone(), render.clone(), opt.simple_model, &opt.ear_profile, &say);
-        let dsp = with_fx(dsp, fx.as_ref(), src_fmt.sample_rate);
         let bank = app_bank(&opt, &apps, src_fmt.sample_rate, &pose, &say);
+        let dsp = SessionDsp::new(dsp, bank, fx.as_ref(), src_fmt.sample_rate);
         let plan = LatencyPlan::resolve(opt.latency, &opt.buffering);
         let sr = src_fmt.sample_rate;
         let ring = make_ring(sr, out_fmt.sample_rate, &plan);
@@ -627,7 +655,6 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                 let ch = src_fmt.channels;
                 let block = src_fmt.block_align as usize;
                 let fold = StereoFold::new(&layout);
-                let mut bank = bank;
                 src_client_keep = Some(Mta(client));
                 threads.push(
                     std::thread::Builder::new()
@@ -675,11 +702,9 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                                             counters.capture_frames.fetch_add(total as u64, Ordering::Relaxed);
                                             counters.last_packet_frames.store(total as u32, Ordering::Relaxed);
                                             let bypass_now = by.load(Ordering::Relaxed);
+                                            // Main mix, apps captured on their own (none unless the
+                                            // user asked) and the processing chain on their sum.
                                             render_block(&se, &mut dsp, &fold, bypass_now, &in_buf, n, &mut out_buf);
-                                            // Apps captured on their own (none unless the user asked).
-                                            if let Some(b) = bank.as_mut() {
-                                                b.mix(&mut out_buf, n, bypass_now);
-                                            }
                                             note_levels(&sh, &se, &in_buf, n, ch, &out_buf);
                                             se.ring.write(&out_buf, n);
                                             counters.process.record(t0.elapsed());
@@ -815,8 +840,8 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
 /// set some app to be spatialised separately; None otherwise (the session then runs
 /// exactly as without the mixer).
 #[cfg_attr(not(windows), allow(dead_code))]
-fn app_bank(opt: &EngineOptions, apps: &Arc<crate::mixer::sources::AppSources>, sample_rate: u32, pose: &Arc<HeadPose>, say: &dyn Fn(String)) -> Option<crate::mixer::sources::SourceBank> {
-    use crate::mixer::sources::{FollowHead, SourceBank};
+fn app_bank(opt: &EngineOptions, apps: &Arc<crate::mixer::sources::AppSources>, sample_rate: u32, pose: &Arc<HeadPose>, say: &dyn Fn(String)) -> Option<SourceBank> {
+    use crate::mixer::sources::FollowHead;
     if opt.demo || !apps.wanted() {
         return None;
     }
@@ -846,7 +871,7 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
     let layout = if opt.demo_mask != 0 { SpeakerLayout::from_mask(opt.demo_mask.count_ones() as usize, opt.demo_mask) } else { demo_source(&opt) };
     let say = |m: String| events(EngineEvent::Log(m));
     let (dsp, renderer) = make_renderer(48000, &layout, pose, render, opt.simple_model, &opt.ear_profile, &say);
-    let dsp = with_fx(dsp, fx.as_ref(), 48000);
+    let dsp = SessionDsp::new(dsp, None, fx.as_ref(), 48000);
     let plan = LatencyPlan::resolve(opt.latency, &opt.buffering);
     let ring = make_ring(48000, 48000, &plan);
     let info = SessionInfo {
@@ -957,6 +982,246 @@ mod tests {
         assert!(host.view().is_none());
         let got: Vec<String> = rx.try_iter().collect();
         assert!(got.iter().all(|m| !m.starts_with("fault")), "{:?}", got);
+    }
+
+    // ---- separated apps and the processing chain (SessionDsp) ----
+
+    use crate::dsp::fx::biquad::FilterKind;
+    use crate::dsp::fx::eq::EqBand;
+    use crate::dsp::fx::{ProcessedRenderer, ProcessingConfig};
+    use crate::dsp::room::RoomConfig;
+    use crate::mixer::sources::{AppSources, SourcePlace};
+
+    const RATE: u32 = 48000;
+
+    /// A main "renderer" that passes stereo through, so the tests see exactly what the
+    /// bank and the chain do.
+    struct Pass;
+    impl Renderer for Pass {
+        fn process(&mut self, input: &[f32], frames: usize, output: &mut [f32]) {
+            output[..frames * 2].copy_from_slice(&input[..frames * 2]);
+        }
+    }
+
+    fn stereo_noise(frames: usize, amp: f64, seed: u64) -> Vec<f32> {
+        let mut rng = Rng::new(seed);
+        (0..frames).flat_map(|_| {
+            let l = (rng.signed() * amp) as f32;
+            let r = (rng.signed() * amp) as f32;
+            [l, 0.6 * l + 0.4 * r]
+        }).collect()
+    }
+
+    /// A bank with every slot in `slots` placed and fed by a capture at `capture_rate`.
+    fn bank(slots: usize, capture_rate: u32) -> (Arc<AppSources>, SourceBank) {
+        let sources = Arc::new(AppSources::default());
+        let head: Arc<dyn HeadProvider> = Arc::new(crate::dsp::FixedHead::default());
+        let b = SourceBank::build(sources.clone(), RATE, crate::dsp::hrtf_set::BUILT_IN, head).expect("built-in profile loads");
+        for (i, slot) in sources.slots.iter().take(slots).enumerate() {
+            slot.place(&SourcePlace { azimuth: 60.0 - 40.0 * i as f64, elevation: 0.0, distance: 2.0, gain_db: 0.0, width: 30.0, mute: false });
+            slot.attach(capture_rate);
+        }
+        (sources, b)
+    }
+
+    fn feed(sources: &AppSources, slots: usize, block: &[f32]) {
+        for slot in sources.slots.iter().take(slots) {
+            slot.fifo.push(Some(block), block.len() / 2);
+        }
+    }
+
+    /// Strong EQ, compressor and a modelled room: easy to tell processed from unprocessed.
+    fn strong_fx() -> (ProcessingConfig, RoomConfig) {
+        let mut p = ProcessingConfig::default();
+        p.eq.enabled = true;
+        p.eq.bands = vec![EqBand::new(FilterKind::LowShelf, 200.0, 9.0, 0.7), EqBand::new(FilterKind::Peaking, 3000.0, -8.0, 1.0)];
+        p.compressor.enabled = true;
+        let mut r = RoomConfig::default();
+        r.apply_preset("Living room").unwrap();
+        (p, r)
+    }
+
+    const SIZES: [usize; 6] = [480, 441, 1500, 64, 2048, 1];
+
+    /// A separated app goes through the same chain as the main mix: the session's output
+    /// equals one chain run on (main + app), bit for bit, and differs from the raw sum.
+    #[test]
+    fn separated_app_gets_the_main_mix_eq_room_and_dynamics() {
+        let (p, r) = strong_fx();
+        let h = FxHandle::new(&p, &r);
+        let (src_a, bank_a) = bank(1, RATE);
+        let (src_b, mut bank_b) = bank(1, RATE);
+        let (src_c, mut bank_c) = bank(1, RATE);
+        let mut dsp = SessionDsp::new(Box::new(Pass), Some(bank_a), Some(&h), RATE);
+        let mut reference = h.new_chain(RATE);
+        let fold = StereoFold::new(&SpeakerLayout::from_mask(2, 0x3));
+        let mut diff = 0f64;
+        let mut app_energy = 0f64;
+        for k in 0..60 {
+            let n = SIZES[k % SIZES.len()];
+            let main = stereo_noise(n, 0.1, 100 + k as u64);
+            let app = stereo_noise(n, 0.3, 200 + k as u64);
+            for s in [&src_a, &src_b, &src_c] {
+                feed(s, 1, &app);
+            }
+            let mut out = vec![0f32; n * 2];
+            dsp.process(&fold, false, &main, n, &mut out);
+            let mut want = main.clone();
+            bank_b.mix(&mut want, n, false);
+            reference.process(&mut want, n);
+            assert_eq!(out, want, "block {}: not one chain on the sum", k);
+            // the raw sum without any chain
+            let mut raw = main.clone();
+            bank_c.mix(&mut raw, n, false);
+            diff += out.iter().zip(&raw).map(|(a, b)| ((a - b) as f64).powi(2)).sum::<f64>();
+            app_energy += raw.iter().zip(&main).map(|(a, b)| ((a - b) as f64).powi(2)).sum::<f64>();
+        }
+        assert!(app_energy > 1.0, "the app was heard ({})", app_energy);
+        assert!(diff > 0.05 * app_energy, "the chain changed the sum ({} vs {})", diff, app_energy);
+    }
+
+    /// The EQ reaches a separated app on its own: with the main mix silent, a -12 dB
+    /// preamp on the Soundstage EQ lowers the app by 12 dB.
+    #[test]
+    fn eq_applies_to_a_separated_app_alone() {
+        let mut p = ProcessingConfig::default();
+        p.eq.enabled = true;
+        p.eq.auto_preamp = false;
+        p.eq.preamp_db = -12.0;
+        let h = FxHandle::new(&p, &RoomConfig::default());
+        let (src_a, bank_a) = bank(1, RATE);
+        let (src_b, bank_b) = bank(1, RATE);
+        let mut with_eq = SessionDsp::new(Box::new(Pass), Some(bank_a), Some(&h), RATE);
+        let mut without = SessionDsp::new(Box::new(Pass), Some(bank_b), None, RATE);
+        let fold = StereoFold::new(&SpeakerLayout::from_mask(2, 0x3));
+        let (mut e_eq, mut e_raw) = (0f64, 0f64);
+        for k in 0..40 {
+            let app = stereo_noise(960, 0.3, 300 + k);
+            feed(&src_a, 1, &app);
+            feed(&src_b, 1, &app);
+            let silence = vec![0f32; 960 * 2];
+            let (mut a, mut b) = (vec![0f32; 960 * 2], vec![0f32; 960 * 2]);
+            with_eq.process(&fold, false, &silence, 960, &mut a);
+            without.process(&fold, false, &silence, 960, &mut b);
+            if k >= 10 {
+                e_eq += a.iter().map(|&v| (v as f64).powi(2)).sum::<f64>();
+                e_raw += b.iter().map(|&v| (v as f64).powi(2)).sum::<f64>();
+            }
+        }
+        assert!(e_raw > 0.0);
+        let db = 10.0 * (e_eq / e_raw).log10();
+        assert!((db + 12.0).abs() < 0.5, "EQ preamp on the separated app: {:.2} dB", db);
+    }
+
+    /// One safety limiter, on the sum: a loud main mix plus a loud app stays under the
+    /// ceiling (adding the app after the chain would have gone over it).
+    #[test]
+    fn one_safety_limiter_holds_the_sum() {
+        let h = FxHandle::new(&ProcessingConfig::default(), &RoomConfig::default());
+        let (src_a, bank_a) = bank(2, RATE);
+        let (src_b, bank_b) = bank(2, RATE);
+        let mut dsp = SessionDsp::new(Box::new(Pass), Some(bank_a), Some(&h), RATE);
+        let mut raw_dsp = SessionDsp::new(Box::new(Pass), Some(bank_b), None, RATE);
+        let fold = StereoFold::new(&SpeakerLayout::from_mask(2, 0x3));
+        let ceiling = crate::dsp::fx::dynamics::db_to_lin(crate::dsp::fx::dynamics::SAFETY_CEILING_DB) as f32;
+        let (mut peak, mut raw_peak) = (0f32, 0f32);
+        for k in 0..40 {
+            let main = stereo_noise(960, 0.7, 400 + k);
+            let app = stereo_noise(960, 0.9, 500 + k);
+            feed(&src_a, 2, &app);
+            feed(&src_b, 2, &app);
+            let (mut a, mut b) = (vec![0f32; 960 * 2], vec![0f32; 960 * 2]);
+            dsp.process(&fold, false, &main, 960, &mut a);
+            raw_dsp.process(&fold, false, &main, 960, &mut b);
+            peak = a.iter().fold(peak, |m, v| m.max(v.abs()));
+            raw_peak = b.iter().fold(raw_peak, |m, v| m.max(v.abs()));
+        }
+        assert!(raw_peak > 1.0, "the unlimited sum goes over full scale ({})", raw_peak);
+        assert!(peak <= ceiling + 1e-6, "limited sum peak {} above {}", peak, ceiling);
+    }
+
+    /// With no app separated (no bank, a bank with no slot enabled, or a capture at
+    /// another rate) the session's output is bit for bit what the renderer plus the chain
+    /// gave before.
+    #[test]
+    fn without_separated_apps_the_output_is_unchanged() {
+        let (p, r) = strong_fx();
+        let h = FxHandle::new(&p, &r);
+        let fold = StereoFold::new(&SpeakerLayout::from_mask(2, 0x3));
+        let mut before = ProcessedRenderer::new(Box::new(Pass), &h, RATE);
+        let (_s_none, idle_bank) = bank(0, RATE);
+        let (s_other, other_rate) = bank(1, 44100);
+        let mut cases = [
+            SessionDsp::new(Box::new(Pass), None, Some(&h), RATE),
+            SessionDsp::new(Box::new(Pass), Some(idle_bank), Some(&h), RATE),
+            SessionDsp::new(Box::new(Pass), Some(other_rate), Some(&h), RATE),
+        ];
+        for k in 0..30 {
+            let n = SIZES[k % SIZES.len()];
+            let main = stereo_noise(n, 0.4, 600 + k as u64);
+            feed(&s_other, 1, &stereo_noise(n, 0.5, 700 + k as u64));
+            let mut want = vec![0f32; n * 2];
+            before.process(&main, n, &mut want);
+            for (i, dsp) in cases.iter_mut().enumerate() {
+                let mut out = vec![0f32; n * 2];
+                dsp.process(&fold, false, &main, n, &mut out);
+                assert_eq!(out, want, "case {} block {}", i, k);
+            }
+        }
+    }
+
+    /// The direct comparison stays plain stereo for every stream: main folded, apps added
+    /// unprocessed, the chain skipped.
+    #[test]
+    fn direct_comparison_skips_the_chain_for_separated_apps() {
+        let (p, r) = strong_fx();
+        let h = FxHandle::new(&p, &r);
+        let fold = StereoFold::new(&SpeakerLayout::from_mask(2, 0x3));
+        let (src_a, bank_a) = bank(1, RATE);
+        let (src_b, mut bank_b) = bank(1, RATE);
+        let mut dsp = SessionDsp::new(Box::new(Pass), Some(bank_a), Some(&h), RATE);
+        for k in 0..20 {
+            let main = stereo_noise(960, 0.2, 800 + k);
+            let app = stereo_noise(960, 0.2, 900 + k);
+            feed(&src_a, 1, &app);
+            feed(&src_b, 1, &app);
+            let mut out = vec![0f32; 960 * 2];
+            dsp.process(&fold, true, &main, 960, &mut out);
+            let mut want = vec![0f32; 960 * 2];
+            fold.process(&main, 960, &mut want);
+            bank_b.mix(&mut want, 960, true);
+            assert_eq!(out, want, "block {}", k);
+        }
+    }
+
+    /// The whole per-block path (renderer, four separated apps, chain with every stage
+    /// on and the room playing) makes no heap operations, in and out of the comparison.
+    #[test]
+    fn session_dsp_with_separated_apps_does_not_allocate() {
+        let (mut p, r) = strong_fx();
+        p.bass.enabled = true;
+        p.crossfeed.enabled = true;
+        p.loudness.enabled = true;
+        p.limiter.enabled = true;
+        p.width_percent = 140.0;
+        let h = FxHandle::new(&p, &r);
+        let fold = StereoFold::new(&SpeakerLayout::from_mask(2, 0x3));
+        let (src, b) = bank(crate::mixer::sources::MAX_SOURCES, RATE);
+        let mut dsp = SessionDsp::new(Box::new(Pass), Some(b), Some(&h), RATE);
+        let blocks: Vec<Vec<f32>> = (0..4).map(|k| stereo_noise(4096, 0.5, 1000 + k)).collect();
+        let mut out = vec![0f32; 4096 * 2];
+        // warm-up: the renderers prime their state
+        feed(&src, crate::mixer::sources::MAX_SOURCES, &blocks[0]);
+        dsp.process(&fold, false, &blocks[0], 2048, &mut out);
+        let ((), ops) = crate::dsp::hrtf::tests::heap_ops(|| {
+            for k in 0..48 {
+                let n = [1usize, 64, 441, 480, 1024, 1500, 4096, 7][k % 8];
+                let blk = &blocks[k % blocks.len()];
+                feed(&src, crate::mixer::sources::MAX_SOURCES, &blk[..n * 2]);
+                dsp.process(&fold, k % 11 == 5, &blk[..n * 2], n, &mut out[..n * 2]);
+            }
+        });
+        assert_eq!(ops, 0, "the session's block path made {} heap operations", ops);
     }
 
     #[cfg(not(windows))]

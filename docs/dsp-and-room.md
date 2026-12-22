@@ -18,6 +18,7 @@ Windows audio or headphones. The classic engine has no processing chain.
 
 ```
 renderer (binaural stereo)
+  + apps spatialised separately (app mixer, experimental; each rendered binaurally on its own)
   -> room: modelled room (early reflections + FDN late reverb) or impulse response
   -> Soundstage EQ: preamp (with automatic headroom), up to 16 bands
   -> bass management (mono bass below the crossover)
@@ -61,22 +62,31 @@ nothing below -0.3 dBFS.
 
 ## Engine integration
 
-`engine.rs` wraps the renderer each session makes in a `ProcessedRenderer`
-(`with_fx`, in `run()` and in the Linux stand-in `run()`), using the `FxHandle` that
-`AppService` hands to `EngineHost` at startup. Settings changes reach running sessions by
-themselves; nothing restarts.
+The app hands its `FxHandle` to the engine once (`EngineHost::set_fx`). Each session's
+processing thread then runs a `SessionDsp` (`engine.rs`) per block:
+
+1. the main renderer (binaural stereo of the captured device);
+2. the app mixer's `SourceBank`, when some app is spatialised separately: each separated
+   app is rendered binaurally on its own and **added to the same stereo bus**;
+3. one `FxChain` (made with `FxHandle::new_chain` at session start) on the sum.
+
+So apps captured on their own get exactly the same room stage, EQ, stereo tools and
+dynamics as the main mix, and there is one safety limiter for everything. Rooms: the
+built-in room (`RoomPercent`) lives inside each binaural renderer, so it is applied per
+source (each separated app follows the main mix's amount); the room stage of this chain
+works on the binaural sum, like the EQ. Without a separated app there is no bank and the
+renderer's output goes through the chain bit for bit as with `ProcessedRenderer` (a unit
+test checks this). Settings changes reach running sessions by themselves.
 
 Notes:
-- "Direct compare" skips the renderer, so it also skips this chain: direct compare means
-  plain stereo.
-- Apps that the mixer places at their own position (experimental, see
-  [app-mixer.md](app-mixer.md)) are added after the chain, so they do not pass through the
-  room stage, the Soundstage EQ or dynamics.
+- The "direct compare" bypass in the capture loop folds the main mix to stereo, adds
+  separated apps as plain stereo and skips this chain. That is consistent: direct compare
+  means plain stereo.
 - `ProcessedRenderer` adds delay only while the look-ahead limiter is on (look-ahead plus
   8 samples) or an impulse response is playing (one convolution block, 256 to 1024
   samples). The current amount is in the meters as `addedLatencyMs` (shown as "Added
-  latency" on the Soundstage EQ page); the engine's own delay figure (`latencyMs`) does not
-  include it.
+  latency" on the Soundstage EQ page); it applies equally to separated apps, which pass
+  through the same chain. The engine's own delay figure (`latencyMs`) does not include it.
 
 ## Built-in room ("RoomPercent") and the room presets
 
@@ -320,7 +330,9 @@ anti-aliasing; convolver against direct convolution (mono and stereo responses);
 stability, energy and RT60; damping; room bypass, compare and fades; triple buffer under
 contention; meters; chain bypass bit-exactness, updates reaching live chains, impulse
 response hand-over and release, zero allocations in `process`, spectrum stream, protocol
-patch/preset/file handling. `--selftest` has a short "processing chain" section.
+patch/preset/file handling; in `engine.rs`, separated apps going through the one chain
+(bit-exact against one chain on the sum, EQ on an app alone, one limiter, unchanged output
+without separated apps, zero allocations with four apps and every stage on). `--selftest` has a short "processing chain" section.
 
 The allocation test installs a counting `#[global_allocator]` in test builds only
 (`dsp/fx/chain.rs`, `alloc_probe`). It is the crate's only test allocator; other tests
