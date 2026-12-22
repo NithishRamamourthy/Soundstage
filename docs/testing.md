@@ -1,6 +1,6 @@
 # Testing
 
-Soundstage has five layers of automated checks, all of which run without audio hardware,
+Soundstage has several layers of automated checks, all of which run without audio hardware,
 and a manual hardware procedure. None of the automated checks proves that audio, head
 tracking or the headphone controls work on a real PC with real headphones; that is what
 [hardware-testing.md](hardware-testing.md) is for.
@@ -12,16 +12,19 @@ tracking or the headphone controls work on a real PC with real headphones; that 
 | C# unit tests | `dotnet test src/Soundstage.Tests/Soundstage.Tests.csproj -c Release` | Linux, Windows | blocking (both) |
 | Classic engine self-test | `soundstage-cli --selftest` | Linux, Windows | blocking (both) |
 | Cross-engine conformance | `python3 tests/conformance/conformance.py` | self-tests everywhere; protocol on Linux | contract blocking, parity reported |
-| Interface checks | `node --check app/ui/*.js`, `python3 tools/check-ui.py` | anywhere | blocking |
+| Interface checks | `node --check app/ui/*.js app/ui/pages/*.js`, `python3 tools/check-ui.py`, `node tools/test-ui-pages.js` | anywhere | blocking |
+| Shell unit tests | `rustc --edition 2021 --test app/src-tauri/src/<m>.rs` for `forward`, `shortcuts`, `files` | anywhere | blocking |
 | Package checks | the `Check the downloads` step | Windows CI | blocking |
 | Clippy, rustfmt | `cargo clippy ... -- -D warnings`, `cargo fmt --check` | anywhere | reported, not blocking yet |
 | Dependency audit | `cargo audit`, `dotnet list package --vulnerable` | anywhere | own workflow, not a build dependency |
 
 ## Rust unit tests
 
-`#[cfg(test)]` modules next to the code. At v0.5.0 there were none; the wave-1 work adds
-tests for every platform-independent piece it touches. They must pass on Linux with
-`cargo test --release`.
+`#[cfg(test)]` modules next to the code, covering the platform-independent parts (queue and
+resampler, formats, recovery, head pose and tracker, renderers, layouts, HRTF library,
+processing chain and room, protocol, settings and profiles, hardware layer, mixer logic,
+calibration scoring). There were none at v0.5.0; 0.7.1 has 330. They must pass on Linux
+with `cargo test --release`.
 
 ## Self-tests
 
@@ -51,7 +54,7 @@ test project compiles the engine's source files into the test assembly instead o
 referencing the project. Adding `<InternalsVisibleTo Include="Soundstage.Tests" />` to
 `Soundstage.Engine.csproj` would allow a normal project reference later.
 
-Result on 19 December 2026 (Linux): 70 passed, 1 skipped, about 3 seconds.
+Result on 22 December 2026 (Linux, 0.7.1): 70 passed, 1 skipped, about 3 seconds.
 
 ## Cross-engine conformance
 
@@ -60,11 +63,16 @@ tolerances, and on Linux drives both engines over the JSON-lines protocol in a s
 (every setting, ear profiles, the no-device error path, malformed input, shutdown) and
 compares the state they report and the settings files they write, including handing each
 engine's file to the other. Contract checks always fail the run; numeric parity checks fail
-with `--parity fail` (the default) and only warn with `--parity warn`, which CI uses while
-wave-1 DSP changes land in the Rust engine first. Full description, tolerances, intentional
+with `--parity fail` (the default) and only warn with `--parity warn`, which CI uses because
+the Rust engine's renderer changed in 0.6.0 and the classic one did not. Full description, tolerances, intentional
 differences and known divergences: [tests/conformance/README.md](../tests/conformance/README.md).
 
-Result on 19 December 2026: 151 checks passed, 3 known divergences (XFAIL), about 7 seconds.
+Result on 22 December 2026 (Linux, 0.7.1, `--parity warn`): 146 checks passed, 6 parity
+warnings, and 3 known divergences (XFAIL, all from the `setSetting` rounding difference).
+Five warnings are self-test figures of the measured renderer, which differ because the Rust
+renderer changed in 0.6.0; the sixth is the status after turning spatial audio on without
+headphones, where the Rust engine shows "Reconnecting…" (it waits for the device) and the
+classic engine shows "Stopped".
 
 ## CI
 
@@ -72,7 +80,8 @@ Result on 19 December 2026: 151 checks passed, 3 known divergences (XFAIL), abou
 
 1. `checks` (ubuntu-latest): Rust tests, Linux self-test, a Windows-target `cargo check`,
    C# build with warnings as errors, C# tests, classic self-test, conformance, interface
-   checks; clippy and rustfmt as reports in the job summary.
+   checks (scripts parse, ids and references, page modules mount and unmount), shell unit
+   tests; clippy and rustfmt as reports in the job summary.
 2. `audit`: calls `audit.yml` (also scheduled weekly). Fails on a known vulnerability, but
    the build does not wait for it.
 3. `build` (windows-latest) needs `checks`: builds both engines, reruns both self-tests,
@@ -87,10 +96,10 @@ Result on 19 December 2026: 151 checks passed, 3 known divergences (XFAIL), abou
 GitHub Actions cannot be run from a development checkout; the workflow YAML was validated
 with a YAML parser and its shell steps were run locally where they do not need Windows.
 
-**Making clippy and rustfmt blocking.** After the wave-1 branches are merged: run
-`cargo fmt` once on `engine/` and `app/src-tauri/` in its own commit, fix the clippy
-findings (10 on the Windows target at v0.5.0), then remove `continue-on-error: true` from
-the two report steps in `build.yml`.
+**Making clippy and rustfmt blocking.** Not done yet. Run `cargo fmt` once on `engine/` and
+`app/src-tauri/` in its own commit, fix the clippy findings (10 on the Windows target at
+v0.5.0; the current count is in each CI run's job summary), then remove
+`continue-on-error: true` from the two report steps in `build.yml`.
 
 **Making parity blocking.** Once the Rust and C# renderers are meant to match again (or the
 classic engine is retired), change `--parity warn` to `--parity fail` in `build.yml`, or
@@ -105,7 +114,8 @@ dotnet build Soundstage.slnx -c Release -p:EnableWindowsTargeting=true -warnaser
 dotnet test src/Soundstage.Tests/Soundstage.Tests.csproj -c Release --no-build
 dotnet src/Soundstage.Cli/bin/Release/net10.0-windows/soundstage-cli.dll --selftest
 python3 tests/conformance/conformance.py
-for f in app/ui/*.js; do node --check "$f"; done; python3 tools/check-ui.py
+for f in app/ui/*.js app/ui/pages/*.js; do node --check "$f"; done; python3 tools/check-ui.py; node tools/test-ui-pages.js
+for m in forward shortcuts files; do rustc --edition 2021 --test "app/src-tauri/src/$m.rs" -o "/tmp/shell-$m" && "/tmp/shell-$m"; done
 ```
 
 On Windows the same commands work (use `engine\target\release\soundstage-engine.exe` and

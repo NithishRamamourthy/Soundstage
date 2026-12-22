@@ -213,7 +213,7 @@ Sent whenever something the window shows changes.
 
 ```json
 {
-  "version": "0.5.0", "engine": "rust",
+  "version": "0.7.1", "engine": "rust",
   "isOn": false, "isRunning": false, "testing": false, "directCompare": false, "isFixing": false, "trackerMissing": false,
   "statusText": "Off", "statusKind": "idle",
   "error": null,
@@ -221,7 +221,7 @@ Sent whenever something the window shows changes.
   "outputId": "…", "sourceId": "…",
   "sourceLayoutText": "Set to 7.1 surround.", "canSetUpSurround": false, "noVirtualDevice": false, "sourceHint": "…",
   "layout": {"names": ["FL", "FR"], "azimuth": [-30, 30], "isLfe": [false, false]},
-  "update": {"version": "0.6.0", "url": "https://github.com/NithishRamamourthy/soundstage/releases/…"},
+  "update": {"version": "0.8.0", "url": "https://github.com/NithishRamamourthy/soundstage/releases/…"},
   "earProfiles": [{"id": "mit-kemar", "name": "…", "source": "…"}],
   "settings": {"tracking": true, "autoCenter": true, "predictionMs": 100, "measuredModel": true, "earProfile": "mit-kemar",
                "roomPercent": 15, "matchDirect": true, "autoSwitchOutput": true, "closeToTray": true, "hotkeys": true,
@@ -251,12 +251,14 @@ These are measured by the engine while it runs.
 Sent in answer to every `hello`, and the `result` of a `hello` with an id:
 
 ```json
-{"protocol": 2, "minProtocol": 1, "engine": "rust", "version": "0.5.0", "schemaVersion": 2,
- "capabilities": ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "headphones"],
- "client": "soundstage-app 0.5.0", "clientProtocol": 2}
+{"protocol": 2, "minProtocol": 1, "engine": "rust", "version": "0.7.1", "schemaVersion": 2,
+ "capabilities": ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "headphones", "audio.diagnostics", "…"],
+ "client": "soundstage-app 0.7.1", "clientProtocol": 2}
 ```
 
-`capabilities` lists what this engine supports; clients should check it rather than the engine name. The classic
+`capabilities` lists what this engine supports (the Rust engine's full list is `capabilities()` in
+`engine/src/service/protocol.rs`; the feature groups are in the table above); clients should check it rather than the
+engine name. The classic
 engine lists `protocol.ids`, `protocol.errors`, `protocol.health`, `settings.schema` and `headphones`. Other
 features add their own strings.
 
