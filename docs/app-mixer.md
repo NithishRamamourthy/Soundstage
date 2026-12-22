@@ -128,16 +128,25 @@ measured input level stays at zero.
   and mute). Moving an app publishes a new layout to the slot's own `RenderSettings`, which
   the renderer picks up between blocks without allocating. The bank follows the head pose
   the main renderer last used (without advancing its smoothing a second time) and the main
-  mix's room amount and tone-match setting.
-- The bank renders each source after the main renderer and adds it to the output before
-  the queue to the headphones. It waits for 20 ms of audio before it starts playing a
+  mix's built-in room amount (`RoomPercent`, applied per source inside each renderer, as
+  for the main mix) and tone-match setting.
+- The bank renders each source after the main renderer and adds it to the main mix's
+  binaural stereo **before** the processing chain (room stage or impulse response,
+  Soundstage EQ, bass management, crossfeed, width, loudness, compressor, limiters; see
+  [dsp-and-room.md](dsp-and-room.md)). The chain then runs once on the sum, so a separated
+  app gets exactly the same room stage, EQ and dynamics as the main mix, and there is still
+  one safety limiter. The meters, the spectrum and the chain's **Added latency** figure
+  cover the sum. The bank waits for 20 ms of audio before it starts playing a
   source, plays silence (counted as a dropout) when the FIFO runs dry, and skips back to
   20 ms when more than 120 ms has piled up (the capture and session clocks are not locked
-  together; skipped frames are counted). In the direct comparison (bypass) a source is
-  added as plain stereo.
+  together; skipped frames are counted). A capture at another sample rate than the
+  session's is not mixed (the capture asks for the session's rate; the slot shows it).
+  The bank renders in chunks of up to 1024 frames, so any capture or session block size
+  works. In the direct comparison (bypass) a source is added as plain stereo and, as for
+  the main mix, the chain is skipped.
 - The bank is built only when you have set some app or group to be spatialised separately.
   Without that, sessions are built and run exactly as before (no bank, no extra work in the
-  audio loop). Setting the first app while spatial audio runs restarts audio once so the
+  audio loop; the renderer's output goes through the chain bit for bit as it did). Setting the first app while spatial audio runs restarts audio once so the
   session is built with a bank.
 - Separate captures run only while live spatial audio runs (not during the test sound),
   and stop when spatial audio stops, when the app's audio session goes away, or when you
@@ -145,7 +154,9 @@ measured input level stays at zero.
   you change that app's settings.
 
 Estimated, not measured: a separated app reaches the headphones a little later than the
-main mix (its own 20 ms capture buffer plus the 20 ms start-up queue).
+main mix (its own 20 ms capture buffer plus the 20 ms start-up queue). The processing
+chain adds the same delay to both (its **Added latency** on the Soundstage EQ page), since
+they pass through it together.
 
 ## Groups, rules and app choices
 
@@ -190,9 +201,11 @@ muted it. A mute you make on a session Soundstage has already seen is never undo
   be separated.
 - **Apps with several processes** (browsers, for example) show one row per process that has
   a session. Process loopback includes the chosen process's children.
-- **Effects:** separated apps do not pass through the processing chain (Soundstage EQ,
-  dynamics, the room stage of `fx.`/`room.`); they get the built-in room amount and tone
-  match. Their levels appear in the output peak, not in the per-channel input meters.
+- **Effects:** separated apps pass through the same processing chain as the main mix
+  (Soundstage EQ, dynamics, the room stage of `fx.`/`room.`), mixed in before it, and get
+  the built-in room amount and tone match per source. Their levels appear in the output
+  peak and the processing meters, not in the per-channel input meters. Not yet checked on
+  real hardware.
 - **Session volume changes are Windows' own:** Windows keeps them per app, as with its
   volume mixer.
 
@@ -285,6 +298,11 @@ volume/mute targeting through an in-memory session backend, the lock-free FIFO (
 overflow, cross-thread transfer), the reader's pre-roll, drift trimming and flush, the
 source bank (a source placed right is louder in the right ear and left in the left, muted
 sources are silent, wrong-rate captures are ignored, mixing makes no heap allocation),
+the session's block path in `engine.rs` (separated apps go through the processing chain:
+the output equals one chain run on main plus apps, bit for bit; the Soundstage EQ reaches
+an app alone; one safety limiter holds the sum; without a separated app, or with only a
+wrong-rate capture, the output is bit for bit as before; direct compare stays plain
+stereo; renderer plus four apps plus every chain stage makes no heap operation),
 the two-speaker placement, the build check, and the protocol commands' validation. The
 Windows parts (sessions.rs, process_loopback.rs) compile for x86_64-pc-windows-msvc but
 need testing on Windows 11 with real apps.

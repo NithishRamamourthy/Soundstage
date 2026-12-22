@@ -211,7 +211,7 @@
         h("div", { class: "card-head" },
           h("div", null,
             h("h2", null, "Soundstage EQ", null /* the shell shows the Preview badge */),
-            h("p", { class: "hint", text: "Software EQ inside Soundstage, after spatial rendering. It is separate from the headphones' own EQ on the Headphones page; both can be used together." })),
+            h("p", { class: "hint", text: "Software EQ inside Soundstage, after spatial rendering. It also applies to apps spatialised separately on the App mixer page. It is separate from the headphones' own EQ on the Headphones page; both can be used together." })),
           h("div", { class: "eqp-headright" },
             h("label", { class: "eqp-inline" }, h("span", { text: "Processing" }), h("span", { class: "switch" }, masterToggle, h("span"))),
             h("label", { class: "eqp-inline" }, h("span", { text: "EQ" }), h("span", { class: "switch" }, eqToggle, h("span"))),

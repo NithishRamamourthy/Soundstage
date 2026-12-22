@@ -34,6 +34,7 @@ for any failure.
 | A5 | Step through every ear profile while the test sound plays. | Each loads without a gap longer than a restart; no error. |
 | A6 | Set room to 0 %, 50 %, 100 %. | Audible change, no clicks or level jumps. |
 | A7 | For each delay mode, measure the delay from the virtual device to the headphones' wired-equivalent (loopback recording or a clap test) and note the **Delay added** value the app shows. | Record measured and reported values; the app's value is the engine's own estimate of its queue, not including Bluetooth. |
+| A8 | On Windows 11, set an app to **Spatialise separately** on the App mixer page and play it with music in the main mix; pick a strong Soundstage EQ preset and a room preset (for example Concert hall), turn the processing off and on, and toggle **Direct**. | The separated app changes with the EQ and room exactly as the main mix does; loud passages of both together do not clip; Direct plays both as plain stereo. |
 
 ### B. Head tracking
 
