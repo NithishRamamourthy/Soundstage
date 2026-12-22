@@ -1,8 +1,8 @@
 # Hardware testing procedure
 
 The automated tests run without audio devices, Bluetooth or a head-tracking sensor. This
-procedure covers what they cannot. **As of 19 December 2026 none of these tests has been run
-by the project**; every result below reads "not yet run". Fill in a copy of the results
+procedure covers what they cannot. **As of release 0.7.1 (21 December 2026) none of these
+tests has been run by the project**; every result below reads "not yet run". Fill in a copy of the results
 table for each run and keep it with the release it tested (for example in the pull request
 or release notes).
 
@@ -55,7 +55,7 @@ for any failure.
 | C3 | Pick EQ presets and move bands. | Audible change; values survive reopening the page. |
 | C4 | Toggle speak-to-chat, DSEE, pause when taken off, the listed switches; change auto power off, connection priority and volume. | Each takes effect; no "The headphones did not accept that change." |
 | C5 | Power off from the app. | Confirmation asked; headphones power off. |
-| C6 | Turn the headphones off and on again during playback (and walk out of range and back). | Status shows the disconnect; Spatial audio stops and Windows output is restored; within about 5-10 s of reconnecting, audio and controls resume by themselves (resume gives up after 3 failed attempts, so note if it does). |
+| C6 | Turn the headphones off and on again during playback (and walk out of range and back). | Rust engine: status shows "Reconnecting…", Windows output stays on the virtual device, and audio and controls resume by themselves soon after the headphones reconnect; if they stay away for more than 2 minutes, the Windows output is restored and audio still resumes when they return. Classic engine: Spatial audio stops, the Windows output is restored, and it resumes within about 5-10 s of reconnecting (it gives up after 3 failed attempts, so note if it does). Note the time to resume (the Rust engine shows it under Diagnostics). |
 | C7 | Repeat C6 with the headphones connected to a phone as well (multipoint). | Note behaviour; multipoint switching is not implemented. |
 
 ### D. Windows audio device changes
@@ -65,7 +65,7 @@ for any failure.
 | D1 | During playback, change the virtual device from stereo to 7.1 in the Sound control panel. | The engine restarts with the new layout (channel meters change). |
 | D2 | During playback, change the headphones' or virtual device's default format (sample rate). | Playback continues or restarts by itself; note any error text. |
 | D3 | Disable and re-enable the virtual device. | Error shown, then resume; or note what is needed. |
-| D4 | Plug in another output (USB or HDMI) and make it the Windows default during playback. | Note what happens (from v0.6.0 the engine listens for device changes; check that it follows them). |
+| D4 | Plug in another output (USB or HDMI) and make it the Windows default during playback. | Note what happens. Expected from the code: playback to the headphones continues, Soundstage does not switch the default back, the Rust engine lists the change under Diagnostics (device events) and its troubleshooting assistant says Windows' default output is not the capture device. |
 | D5 | With **Switch the Windows output for me** off, follow the hint to choose the virtual device manually. | Works; turning Spatial audio off leaves the Windows output alone. |
 
 ### E. Endurance and power
@@ -86,6 +86,20 @@ for any failure.
 | F2 | Upgrade over the previous release. | Settings kept. |
 | F3 | Uninstall. | App removed; `%AppData%\Soundstage\settings.json` kept. |
 | F4 | Portable zip from a folder with spaces in its path. | Runs; both engines found; ear profiles listed (21). |
+
+### G. Features added in 0.6 and 0.7 (Rust engine)
+
+| Id | Steps | Pass when |
+|---|---|---|
+| G1 | On the Soundstage EQ page, pick presets, move bands, turn on the compressor and limiter, and toggle the whole chain off and on while music plays. | Audible changes without clicks; "Added latency" shows a value while the limiter is on; nothing clips. |
+| G2 | On the Room acoustics page, step through the presets, use A/B compare, then import a WAV impulse response and clear it. | Each preset sounds different; compare switches without a gap; the impulse response loads and plays. |
+| G3 | On the 3D speakers page, choose each layout preset, then move, mute and solo speakers while the test sound plays. | The test sound follows the speakers' new positions; mute and solo act on the right speaker. |
+| G4 | On the App mixer page, play audio from two apps and change their volume, mute and solo. | Live levels move; changes match Windows' own volume mixer; turning solo off restores exactly what it muted. |
+| G5 | (Windows build 20348 or later) Set one app to play at its own position, routing that app to a device nobody listens to, as [app-mixer.md](app-mixer.md) describes. | The app is heard from its own position, once (not also in the main mix); its separate input level moves. Experimental: note anything that differs. |
+| G6 | On the Devices page, check the headphones' feature table, set battery alerts, save and apply a preset. | The table matches the model; an alert appears at the chosen level; the preset restores the saved controls. |
+| G7 | On the Calibration page, run the listening test to the end. | Trials play from the expected directions; a result and history entry appear; a profile is suggested only when the results are clear. |
+| G8 | On the HRTF library page, preview and switch profiles while music plays; export one and import it back. | Switches without stopping audio; the imported copy is listed and works. |
+| G9 | Under Diagnostics, check the live figures while playing, then export a report. | Figures move; the report dialog shows device ids hashed and the saved file is in `Documents\Soundstage`. |
 
 ## Models
 
@@ -130,3 +144,12 @@ other Sony model, run at least A1, B1, B5, C1-C6 and E1 and add a row to
 | F2 | not yet run | n/a | n/a | |
 | F3 | not yet run | n/a | n/a | |
 | F4 | not yet run | n/a | n/a | |
+| G1 | not yet run | n/a | not yet run | |
+| G2 | not yet run | n/a | not yet run | |
+| G3 | not yet run | n/a | not yet run | |
+| G4 | not yet run | n/a | not yet run | |
+| G5 | not yet run | n/a | not yet run | |
+| G6 | not yet run | n/a | not yet run | |
+| G7 | not yet run | n/a | not yet run | |
+| G8 | not yet run | n/a | not yet run | |
+| G9 | not yet run | n/a | not yet run | |

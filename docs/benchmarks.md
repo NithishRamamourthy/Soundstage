@@ -30,8 +30,10 @@ engines in Release (see [development.md](development.md)).
 
 Machine: Linux 6.18 VM, "Intel(R) Xeon(R) Processor" (model not exposed), 4 vCPUs at
 2.7 GHz with AVX2 and AVX-512, 16 GB RAM. Rust 1.97.0 (release profile: LTO, one codegen
-unit, opt-level 3), .NET 10.0.16 runtime, Python 3.13. Repository at the start of the wave-1
-work (v0.5.0 engines).
+unit, opt-level 3), .NET 10.0.16 runtime, Python 3.13. Repository at v0.5.0, before the
+0.6.0 work. No results for later releases are recorded here yet; the Rust renderer's
+own before-and-after figures for the 0.6.0 rendering work are in
+[spatial-audio.md](spatial-audio.md#benchmark-soundstage-engine---bench).
 
 | Engine | 7.1 + room render, % of one core (min / median / max of 5) | Start to first state, ms (median of 3) | Idle CPU, % of one core (median of 3 x 10 s) | Idle RSS, MB |
 |---|---|---|---|---|

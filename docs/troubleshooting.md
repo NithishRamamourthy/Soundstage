@@ -3,32 +3,41 @@
 Messages in quotes are the exact texts Soundstage shows. The engine's own log is
 `%LocalAppData%\io.github.nithishramamourthy.soundstage\logs\engine.log` (it starts afresh
 after 1 MB); it lists the devices, formats, delay mode and ear profile of each session
-("Output :", "Source :", "Capture:", "Layout :", "Delay  :", "Sound  :" lines).
+("Output :", "Source :", "Capture:", "Layout :", "Delay  :", "Sound  :" lines; the Rust
+engine also writes "Rate   :" and "Apps   :"). With the Rust engine, the **Diagnostics**
+section has a troubleshooting assistant built from what the engine reports, and a report
+you can review and save.
 
 ## No sound
 
 | What you see | Cause and fix |
 |---|---|
-| "Choose your headphones first." | No output device picked. Connect the headphones; Soundstage picks a device named WH-1000X... or WF-1000X... by itself, otherwise choose it under Devices. |
-| "Choose a device to capture first." / "Pick a virtual audio device to capture..." | Choose the virtual device under **Capture from** (see [installation.md](installation.md)). |
+| "Choose your headphones first." | No output device picked. Connect the headphones; Soundstage picks a device named WH-1000X... or WF-1000X... by itself, otherwise choose it under **Headphones** in the Devices card of the Spatial audio page. |
+| "Choose a device to capture first." / "Pick a virtual audio device to capture..." | Choose the virtual device under **Capture from** in the same card (see [installation.md](installation.md)). |
 | "The source and the headphones must be different devices." | Capture from the virtual device, never from the headphones themselves. |
 | Spatial audio is on but silent | Your apps are not playing to the virtual device. With **Switch the Windows output for me** on, Soundstage makes the virtual device the Windows default while spatial audio is on; apps that pick their own output device (some games, DAWs, browsers' per-site settings) must be pointed at it too. With the switch off, set it in Windows sound settings yourself. |
 | Output keeps going to the virtual device after Soundstage closed | Soundstage restores the previous output when spatial audio is turned off or the app exits normally. After a crash or a forced shutdown, choose your headphones again in Windows sound settings. |
-| "The headphones' Windows format is not 32-bit float." / "The source device's Windows format is not 32-bit float." | The engine only accepts the 32-bit float shared-mode format (the Windows default for most devices). In Sound control panel > device > Properties > Advanced, choose a default format; if the device offers no float format, it cannot be used yet. |
+| "...'s Windows format is not supported. Pick 16, 24 or 32-bit in Windows sound settings." | Rust engine: the device's shared-mode format is one it cannot convert (8-bit, 64-bit float, 20-bit or compressed). In Sound control panel > device > Properties > Advanced, choose a 16, 24 or 32-bit default format. Audio resumes by itself when the device reports a format change. |
+| "Output mix format is not 32-bit float." / "Source mix format is not 32-bit float." | Classic engine: it accepts only 32-bit float. Choose a 32-bit float format for the device as above, or switch to the Rust engine (Settings > **Audio engine**). |
 
 ## Dropouts, crackles, delay
 
-- Look at **Dropouts** and **Delay added** on the Spatial page. A rising dropout count means
-  the PC could not keep up; at each dropout the queue grows by 5 ms by itself (up to 35 ms on
-  Lowest, 45 ms on Balanced, 60 ms on Safest).
+- Look at **Dropouts** and **Delay added** on the Spatial audio page (also on the Dashboard
+  and, in more detail, under Diagnostics). A rising dropout count means the PC could not
+  keep up. In the Rust engine each dropout makes the queue grow by 5 ms by itself (10 ms
+  when two come within 2 s), up to 35 ms on Lowest, 45 ms on Balanced and 60 ms on Safest;
+  after 30 s without a dropout it shrinks back 1 ms at a time
+  ([engine-diagnostics.md](engine-diagnostics.md#buffering)).
 - Switch **Delay** to Balanced or Safest. Lowest keeps 8 ms queued plus 10 ms in Windows'
   buffer; Safest keeps 35 ms plus 30 ms.
 - Close heavy background work. The audio threads run at Windows' Pro Audio priority, but
   very busy or power-saving systems can still starve them; on laptops use a balanced or
   performance power mode.
 - Bluetooth adds its own delay, which depends on the codec and the headphones and which
-  Soundstage cannot see or reduce (it has not been measured by the project). The **Delay added** figure is Soundstage's own part only,
-  and it is an estimate (assumed capture packet + current queue + output buffer).
+  Soundstage cannot see or reduce (it has not been measured by the project). The **Delay
+  added** figure is Soundstage's own part only, and it is an estimate (assumed capture
+  packet + current queue + output buffer). It leaves out the delay of the Soundstage EQ
+  page's look-ahead limiter or impulse response, shown there as "Added latency".
 - "The source device stopped responding." means capture produced no audio for a while
   (driver problem or device disabled).
 
@@ -56,7 +65,7 @@ ported tracker's axis convention is documented as correct for the WH-1000XM5 and
 | "<name>: The headphones did not answer on the control channel." / "Could not open the control channel (socket error N)." | The control channel (RFCOMM) did not open. Close Sony's own apps or other tools that may hold it, reconnect the headphones. |
 | "<name>: This model uses an older control protocol that is not supported yet." | The model answered with an older protocol; only the audio and tracking parts can work. |
 | "The headphones did not accept that change." | The headphones rejected a setting (not supported by the model, or a state that forbids it). |
-| "Headphones disconnected." (Headphones page) or "The headphones were disconnected." (Spatial page) | They went out of range or were turned off. Spatial audio stops and the Windows output is restored; it resumes by itself when they return (up to three attempts, every 4 seconds). If it does not, turn Spatial audio on again. |
+| "Headphones disconnected." (Headphones page) or "The headphones were disconnected." (Spatial page) | They went out of range or were turned off. Rust engine: the status shows "Reconnecting…", Windows stays pointed at the virtual device, and audio resumes as soon as Windows reports the headphones back, or at the next timed retry (0.5 s doubling to every 30 s). After 2 minutes without success the Windows output is restored, but spatial audio still resumes when the headphones return; **Retry now** under Diagnostics tries at once. Classic engine: spatial audio stops, the Windows output is restored, and it retries every 4 seconds, giving up after three failed starts. If it does not resume, turn Spatial audio on again. |
 
 ## Channels and surround
 
@@ -85,7 +94,9 @@ ported tracker's axis convention is documented as correct for the WH-1000XM5 and
   use, switches Windows to the virtual device while spatial audio is on, and switches back
   afterwards (to the remembered device, or to the headphones if that is gone).
 - If another program changes the Windows output while spatial audio is on, Soundstage does
-  not notice until the next start (there are no device-change notifications at v0.5.0).
+  not switch it back. The Rust engine records the change, and the Diagnostics assistant
+  says when Windows' default output is not the capture device; the classic engine does not
+  notice until the next start.
 - Changing the virtual device from stereo to surround while playing restarts the session
   with the new layout.
 
