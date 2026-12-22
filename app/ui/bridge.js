@@ -147,7 +147,7 @@ window.Bridge = (() => {
     speakToChat: false, dsee: true, pauseWhenRemoved: true, priority: 0, autoPowerOff: 16, autoPowerOffOptions: [16, 17], volume: 14,
     switches: [{ slot: 209, name: "Touch sensor control panel", on: true }, { slot: 210, name: "Connect to 2 devices at once", on: false }],
   };
-  const capabilities = ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "headphones",
+  const capabilities = ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "profiles.auto", "headphones",
     "audio.diagnostics", "audio.recovery", "audio.buffering", "audio.formats", "tracking.diagnostics", "tracking.config",
     "spatial.layouts", "spatial.liveSwitch", "hrtf.library", "fx.chain", "fx.spectrum", "room.acoustics", "room.impulseResponse"];
   const engineInfo = { protocol: 2, minProtocol: 1, engine: "rust", version: state.version, schemaVersion: 2, capabilities, client: "preview", clientProtocol: 2 };
@@ -271,18 +271,50 @@ window.Bridge = (() => {
   const findProfile = (name) => profiles.find((p) => p.name.toLowerCase() === String(name || "").toLowerCase());
   const profileList = () => ({ profiles: profiles.slice().sort((a, b) => a.name.localeCompare(b.name)).map((p) => ({ name: p.name, active: p.name === activeProfile })), active: activeProfile });
   const refuse = (code, message) => { throw fail(code, message); };
+  // Automatic switching, preview only: made-up apps; a rule whose app is "playing" here
+  // shows as switched (nothing is applied).
+  const autoCfg = { enabled: false, rules: [], revertTo: null };
+  const previewApps = [{ exe: "discord.exe", name: "Discord", active: false }, { exe: "game.exe", name: "", active: true }, { exe: "spotify.exe", name: "Spotify", active: true }];
+  const autoStatus = () => {
+    if (!autoCfg.enabled) return { enabled: false, state: "off", app: null, profile: null, previous: null, revertTo: autoCfg.revertTo, message: "Automatic switching is off.", sinceMs: Date.now() };
+    const hit = autoCfg.rules.find((r) => previewApps.some((x) => x.active && x.exe === r.app));
+    return hit
+      ? { enabled: true, state: "switched", app: hit.app, profile: hit.profile, previous: activeProfile, revertTo: autoCfg.revertTo, message: "Switched to " + hit.profile + " because " + hit.app + " is playing. (Preview)", sinceMs: Date.now() }
+      : { enabled: true, state: "watching", app: null, profile: null, previous: null, revertTo: autoCfg.revertTo, message: autoCfg.rules.length ? "Watching for the apps in your rules." : "Add a rule to switch profiles automatically.", sinceMs: Date.now() };
+  };
+  const autoReply = () => ({
+    config: { enabled: autoCfg.enabled, revertTo: autoCfg.revertTo, rules: autoCfg.rules.map((r) => ({ app: r.app, profile: r.profile, missing: !findProfile(r.profile) })) },
+    status: autoStatus(), apps: copy(previewApps), profiles: profiles.map((p) => p.name).sort(), activateAfterMs: 3000, releaseAfterMs: 10000,
+  });
+  const autoSet = (a) => {
+    if (typeof a.enabled === "boolean") autoCfg.enabled = a.enabled;
+    if ("rules" in a) {
+      if (!Array.isArray(a.rules)) refuse("invalid_argument", "\"rules\" must be a list of {app, profile}.");
+      autoCfg.rules = a.rules.map((r, i) => {
+        const key = String(r.app || "").trim().toLowerCase().replace(/\.exe$/, "");
+        if (!key || /[\\/:]/.test(key)) refuse("invalid_argument", "Rule " + (i + 1) + ": give the executable's file name, such as discord.exe");
+        const p = findProfile(r.profile) || refuse("not_found", "Rule " + (i + 1) + ": there is no profile called \u201c" + r.profile + "\u201d.");
+        return { app: key + ".exe", profile: p.name };
+      });
+    }
+    if ("revertTo" in a) autoCfg.revertTo = a.revertTo ? (findProfile(a.revertTo) || refuse("not_found", "There is no profile called \u201c" + a.revertTo + "\u201d.")).name : null;
+    setTimeout(() => fire("autoProfile", autoStatus()), 20);
+    return autoReply();
+  };
   const profileCmd = (cmd, a) => {
     const need = (n) => findProfile(n) || refuse("not_found", "There is no profile called \u201c" + n + "\u201d.");
     const free = (n) => { if (!n || !String(n).trim()) refuse("invalid_argument", "Give the profile a name."); if (findProfile(n)) refuse("already_exists", "A profile called \u201c" + n + "\u201d already exists."); return String(n).trim(); };
     let result;
     switch (cmd) {
       case "profile.list": return profileList();
+      case "profile.autoGet": return autoReply();
+      case "profile.autoSet": return autoSet(a);
       case "profile.create": profiles.push({ name: free(a.name) }); result = { name: a.name }; break;
       case "profile.saveCurrent": { const created = !findProfile(a.name); if (created) profiles.push({ name: free(a.name) }); result = { name: a.name, created }; break; }
       case "profile.apply": activeProfile = need(a.name).name; result = { name: activeProfile, changed: ["RoomPercent"], restarted: false, notes: [] }; break;
       case "profile.delete": { const p = need(a.name); profiles.splice(profiles.indexOf(p), 1); if (activeProfile === p.name) activeProfile = null; result = { name: p.name }; break; }
       case "profile.duplicate": need(a.name); profiles.push({ name: free(a.newName) }); result = { name: a.newName }; break;
-      case "profile.rename": { const p = need(a.name); if (p.name.toLowerCase() !== String(a.newName).toLowerCase()) free(a.newName); const from = p.name; p.name = a.newName; if (activeProfile === from) activeProfile = p.name; result = { name: p.name, from }; break; }
+      case "profile.rename": { const p = need(a.name); if (p.name.toLowerCase() !== String(a.newName).toLowerCase()) free(a.newName); const from = p.name; p.name = a.newName; if (activeProfile === from) activeProfile = p.name; for (const r of autoCfg.rules) if (r.profile === from) r.profile = p.name; if (autoCfg.revertTo === from) autoCfg.revertTo = p.name; result = { name: p.name, from }; break; }
       case "profile.import": case "profile.export": refuse("unsupported", "Files cannot be read or written in the browser preview."); break;
       default: refuse("unknown_command", "Unknown command " + cmd);
     }
