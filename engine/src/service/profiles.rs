@@ -56,10 +56,14 @@ pub fn built_ins() -> Vec<(&'static str, Value)> {
     ]
 }
 
-/// Removes the keys a profile must never carry.
+/// Removes the keys a profile must never carry, and the saved EQ presets inside
+/// `Processing`: those are the user's library, not part of one setup.
 pub fn sanitize(map: &mut Map<String, Value>) {
     for k in EXCLUDED {
         map.remove(*k);
+    }
+    if let Some(Value::Object(processing)) = map.get_mut("Processing") {
+        processing.remove("UserPresets");
     }
 }
 
@@ -74,7 +78,8 @@ pub fn snapshot(settings: &AppSettings) -> Map<String, Value> {
 }
 
 /// The current settings with a profile's keys laid over them. Fails if a value has the
-/// wrong type. App-only keys in the profile are ignored.
+/// wrong type. App-only keys in the profile are ignored, and the saved EQ presets stay as
+/// they are now.
 pub fn merged(current: &AppSettings, profile: &Map<String, Value>) -> Result<AppSettings, CmdError> {
     let mut base = match serde_json::to_value(current) {
         Ok(Value::Object(m)) => m,
@@ -88,6 +93,7 @@ pub fn merged(current: &AppSettings, profile: &Map<String, Value>) -> Result<App
     let mut next: AppSettings = serde_json::from_value(Value::Object(base)).map_err(|e| CmdError::invalid(format!("The profile has a setting of the wrong type: {}", e)))?;
     next.schema_version = current.schema_version;
     next.active_profile = current.active_profile.clone();
+    next.processing.user_presets = current.processing.user_presets.clone();
     Ok(next)
 }
 
@@ -504,6 +510,24 @@ mod tests {
         assert_eq!(settings.get("Latency"), Some(&json!(2)));
         assert!(!settings.contains_key("CloseToTray") && !settings.contains_key("SpatialOn"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn applying_a_profile_keeps_saved_eq_presets() {
+        let preset = |name: &str| crate::dsp::fx::eq::EqPreset { name: name.into(), ..Default::default() };
+        let mut current = AppSettings::default();
+        current.processing.user_presets = vec![preset("Before")];
+        let mut profile = snapshot(&current);
+        assert!(profile["Processing"].get("UserPresets").is_none(), "presets are not part of a profile");
+        current.processing.user_presets.push(preset("After"));
+        current.processing.width_percent = 150.0;
+        let names = |s: &AppSettings| s.processing.user_presets.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+        let next = merged(&current, &profile).unwrap();
+        assert_eq!(names(&next), ["Before", "After"]);
+        assert_eq!(next.processing.width_percent, 100.0, "the rest of the processing comes from the profile");
+        // A profile file written by an earlier version still carries a list.
+        profile["Processing"]["UserPresets"] = json!([]);
+        assert_eq!(names(&merged(&current, &profile).unwrap()), ["Before", "After"]);
     }
 
     #[test]
