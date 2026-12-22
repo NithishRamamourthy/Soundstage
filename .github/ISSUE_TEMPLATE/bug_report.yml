@@ -1,0 +1,88 @@
+name: Bug report
+description: Something in Soundstage does not work or sounds wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing Soundstage. The diagnostic report and the engine log are what make a bug fixable, so please attach them.
+        Before you attach anything, check it for things you do not want to post publicly. The diagnostic report hashes device ids and removes your user folder name; it keeps device names only if you tick that option.
+  - type: input
+    id: version
+    attributes:
+      label: Soundstage version
+      description: Shown at the bottom of the sidebar, for example 0.7.1.
+      placeholder: "0.7.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you run it
+      options:
+        - Installed (Soundstage-Setup.exe)
+        - Portable (Soundstage-portable.zip)
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Audio engine
+      description: Settings > Audio engine.
+      options:
+        - Rust engine (default)
+        - Classic engine
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: headphones
+    attributes:
+      label: Headphone model and firmware
+      description: For example WH-1000XM6, firmware 3.1.5 (shown on the Headphones page).
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Settings > System > About, for example Windows 11 24H2 (build 26100).
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Virtual playback device and its format
+      description: For example Virtual Audio Driver, 7.1, 48000 Hz (shown on the Dashboard under Audio route).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you heard or saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Turn on spatial audio
+        2. Play a 7.1 game
+        3. ...
+  - type: textarea
+    id: files
+    attributes:
+      label: Diagnostic report, engine log and screenshot
+      description: |
+        Drag the files into this box:
+        - Diagnostic report: Diagnostics page > Export report.
+        - Engine log: `%LocalAppData%\io.github.nithishramamourthy.soundstage\logs\engine.log`
+        - A screenshot of the page, if something looks wrong.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I looked at [troubleshooting](https://github.com/NithishRamamourthy/Soundstage/blob/main/docs/troubleshooting.md) and [known limitations](https://github.com/NithishRamamourthy/Soundstage/blob/main/docs/known-limitations.md).
