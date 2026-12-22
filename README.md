@@ -219,7 +219,7 @@ The full sequence (publishing the classic engine and copying both engines into
 CI in [docs/testing.md](docs/testing.md). Releasing is: raise `"version"` in
 `app/package.json` and `app/src-tauri/Cargo.toml`, merge to main; CI builds, checks and
 publishes the release with checksums and generated notes ([docs/releasing.md](docs/releasing.md)
-covers signed one-click updates).
+covers signed one-click updates, which are not switched on yet).
 
 ## Documentation
 
