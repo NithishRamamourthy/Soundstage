@@ -14,8 +14,10 @@ merged work should be removed from this list in the same pull request.
 
 ## Audio
 
-- Every app's audio has to go through a virtual playback device; there is no per-app
-  capture (Windows process loopback is not implemented).
+- Every app's audio has to go through a virtual playback device. Capturing an app on its own
+  (Windows process loopback, Windows build 20348 or later) is experimental and untested on
+  hardware; such apps go through the same Soundstage EQ, dynamics and room stage as the
+  main mix ([app-mixer.md](app-mixer.md)).
 - Only 32-bit float shared-mode formats are accepted for capture and output.
 - No Windows device-change notifications: recovery after a device disappears is a 4-second
   poll that gives up after three failed attempts, and a change of the Windows default output

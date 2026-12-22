@@ -10,13 +10,14 @@ The **Soundstage EQ** is a software EQ inside Soundstage. It is separate from th
 **Headphone EQ** on the Headphones page, which sets the headphones' own built-in EQ through
 the Sony protocol. Both can be used together.
 
-Status: implemented and unit-tested on Linux. Not yet tested with real Windows audio or
-headphones. The chain is not yet in the audio path: see "Engine integration" below.
+Status: implemented and unit-tested on Linux, and in the Rust engine's audio path (see
+"Engine integration" below). Not yet tested with real Windows audio or headphones.
 
 ## Chain order
 
 ```
 renderer (binaural stereo)
+  + apps spatialised separately (app mixer, experimental; each rendered binaurally on its own)
   -> room: modelled room (early reflections + FDN late reverb) or impulse response
   -> Soundstage EQ: preamp (with automatic headroom), up to 16 bands
   -> bass management (mono bass below the crossover)
@@ -58,27 +59,33 @@ nothing below -0.3 dBFS.
 - Meters are atomics written once per block. Gain-reduction meters hold their peak until
   the control side reads them.
 
-## Engine integration (for the integrator)
+## Engine integration
 
-`engine.rs` is not changed on this branch. To put the chain in the audio path, wrap the
-renderer the session already makes, in `run()` (and the Linux stand-in `run()`):
+The app hands its `FxHandle` to the engine once (`EngineHost::set_fx`). Each session's
+processing thread then runs a `SessionDsp` (`engine.rs`) per block:
 
-```rust
-let dsp = make_renderer(src_fmt.sample_rate, &layout, pose.clone(), render.clone(), opt.simple_model, &opt.ear_profile, &say);
-let dsp: Box<dyn Renderer> = Box::new(crate::dsp::fx::ProcessedRenderer::new(dsp, &fx, src_fmt.sample_rate));
-```
+1. the main renderer (binaural stereo of the captured device);
+2. the app mixer's `SourceBank`, when some app is spatialised separately: each separated
+   app is rendered binaurally on its own and **added to the same stereo bus**;
+3. one `FxChain` (made with `FxHandle::new_chain` at session start) on the sum.
 
-`fx` is the `FxHandle` from `AppService::fx_handle()` (cheap to clone); pass it to the
-engine, for example as a field in `EngineOptions` or `EngineHost`. Nothing else is needed:
-settings changes reach running sessions by themselves.
+So apps captured on their own get exactly the same room stage, EQ, stereo tools and
+dynamics as the main mix, and there is one safety limiter for everything. Rooms: the
+built-in room (`RoomPercent`) lives inside each binaural renderer, so it is applied per
+source (each separated app follows the main mix's amount); the room stage of this chain
+works on the binaural sum, like the EQ. Without a separated app there is no bank and the
+renderer's output goes through the chain bit for bit as with `ProcessedRenderer` (a unit
+test checks this). Settings changes reach running sessions by themselves.
 
 Notes:
-- The existing "direct compare" bypass in the capture loop skips the renderer, so it also
-  skips this chain. That is consistent: direct compare means plain stereo.
+- The "direct compare" bypass in the capture loop folds the main mix to stereo, adds
+  separated apps as plain stereo and skips this chain. That is consistent: direct compare
+  means plain stereo.
 - `ProcessedRenderer` adds delay only while the look-ahead limiter is on (look-ahead plus
   8 samples) or an impulse response is playing (one convolution block, 256 to 1024
-  samples). The current amount is in the meters as `addedLatencyMs`; the engine's own
-  latency figure does not include it yet.
+  samples). The current amount is in the meters as `addedLatencyMs`; it applies equally to
+  separated apps, which pass through the same chain. The engine's own latency figure does
+  not include it yet.
 
 ## Built-in room ("RoomPercent") and the room presets
 
@@ -322,7 +329,9 @@ anti-aliasing; convolver against direct convolution (mono and stereo responses);
 stability, energy and RT60; damping; room bypass, compare and fades; triple buffer under
 contention; meters; chain bypass bit-exactness, updates reaching live chains, impulse
 response hand-over and release, zero allocations in `process`, spectrum stream, protocol
-patch/preset/file handling. `--selftest` has a short "processing chain" section.
+patch/preset/file handling; in `engine.rs`, separated apps going through the one chain
+(bit-exact against one chain on the sum, EQ on an app alone, one limiter, unchanged output
+without separated apps, zero allocations with four apps and every stage on). `--selftest` has a short "processing chain" section.
 
 The allocation test installs a counting `#[global_allocator]` in test builds only
 (`dsp/fx/chain.rs`, `alloc_probe`). If another branch adds one, keep a single one.
