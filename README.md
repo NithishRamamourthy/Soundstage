@@ -154,7 +154,8 @@ It helps you choose among the installed profiles; it does not create a personal 
 - Custom title bar, tray icon with quick actions, close to tray, start with Windows, global
   hotkeys you can change (by default `Ctrl+Alt+S` spatial audio, `Ctrl+Alt+R` recentre,
   `Ctrl+Alt+N` noise cancelling or ambient), a single running copy, and an update check
-  against GitHub releases.
+  against GitHub releases with one-click, signature-checked updates for the installed app
+  once release signing is set up ([docs/releasing.md](docs/releasing.md)).
 - Everything runs on your PC; nothing about your audio, sensors or apps is sent anywhere
   ([SECURITY.md](SECURITY.md)).
 
@@ -217,7 +218,8 @@ The full sequence (publishing the classic engine and copying both engines into
 `app/src-tauri/binaries`) is in [docs/development.md](docs/development.md), and the tests and
 CI in [docs/testing.md](docs/testing.md). Releasing is: raise `"version"` in
 `app/package.json` and `app/src-tauri/Cargo.toml`, merge to main; CI builds, checks and
-publishes the release with checksums and generated notes.
+publishes the release with checksums and generated notes ([docs/releasing.md](docs/releasing.md)
+covers signed one-click updates).
 
 ## Documentation
 
@@ -225,7 +227,7 @@ publishes the release with checksums and generated notes.
 |---|---|
 | Using | [Installation](docs/installation.md) · [User interface](docs/user-interface.md) · [Troubleshooting](docs/troubleshooting.md) · [Compatibility](docs/compatibility.md) · [Calibration](docs/calibration.md) · [Known limitations](docs/known-limitations.md) |
 | Design | [Architecture](docs/architecture.md) · [Protocol](docs/protocol.md) · [Configuration](docs/configuration.md) · [Spatial audio](docs/spatial-audio.md) · [HRTF library](docs/hrtf-library.md) · [DSP and room](docs/dsp-and-room.md) · [Head tracking](docs/head-tracking.md) · [App mixer](docs/app-mixer.md) · [Hardware abstraction](docs/hardware-abstraction.md) · [Engine diagnostics](docs/engine-diagnostics.md) |
-| Project | [Development](docs/development.md) · [Testing](docs/testing.md) · [Hardware testing](docs/hardware-testing.md) · [Benchmarks](docs/benchmarks.md) · [Roadmap](docs/roadmap.md) · [Audit, December 2026](docs/audit-2026-12.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) |
+| Project | [Development](docs/development.md) · [Releasing and updates](docs/releasing.md) · [Testing](docs/testing.md) · [Hardware testing](docs/hardware-testing.md) · [Benchmarks](docs/benchmarks.md) · [Roadmap](docs/roadmap.md) · [Audit, December 2026](docs/audit-2026-12.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) |
 
 ## Credits
 

@@ -8,6 +8,7 @@ Soundstage runs on **Windows 11 x64**. Downloads are on the
 | `Soundstage-Setup.exe` | Installer (NSIS), per user |
 | `Soundstage-portable.zip` | The same program without installing |
 | `SHA256SUMS.txt` | SHA-256 of both files (also printed in the release notes) |
+| `latest.json`, `Soundstage-Setup.exe.sig` | Read by the installed app for one-click updates (no need to download them) |
 
 ## Check the download
 
@@ -39,7 +40,15 @@ Run `Soundstage-Setup.exe`.
   .NET runtime and bundled head tracker. Nothing else needs installing.
 - Coming from 0.1.x (the `.msi`): uninstall that first. Settings are kept.
 
-**Upgrade:** run the newer installer over the old one. Settings are kept.
+**Upgrade:** when a newer version is out, the title bar shows **Update to vX.Y.Z**. Click it
+(or Settings > General > **Update and restart**) and confirm. Soundstage downloads the
+installer from GitHub, checks its signature, closes, installs the new version and opens it
+again. Spatial audio stops for a few seconds and your settings are kept. No administrator
+rights are needed. If the pill reads **Update available** instead, your version can't
+update itself (0.7.1 and earlier, or a release made before update signing was set up):
+the pill opens the release page, where you download and run the newer installer over the
+old one. You only need to do that once. See [releasing.md](releasing.md) for how updates
+are signed.
 
 **Uninstall:** Settings > Apps > Installed apps > Soundstage. The settings file and logs
 stay behind (see below); delete them by hand for a clean removal.
@@ -49,6 +58,10 @@ stay behind (see below); delete them by hand for a clean removal.
 Unzip `Soundstage-portable.zip` anywhere and run `Soundstage.exe`. Keep these next to it:
 `soundstage-engine.exe`, `soundstage-engine-classic.exe` and the `ear-profiles` folder (and
 the licence files). The portable build uses the same settings file as the installed one.
+
+The portable copy can't update itself. When a newer version is out, its pill reads
+**Download vX.Y.Z** and opens the release page. Unzip the new `Soundstage-portable.zip`
+over the folder after you exit Soundstage, or switch to the installer for one-click updates.
 
 ## A virtual playback device
 

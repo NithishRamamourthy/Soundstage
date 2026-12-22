@@ -25,6 +25,18 @@ Fixes go into the next release; only the latest release is supported.
   ignored: offline, the "update available" link simply never appears.
 - The only link the app opens from that answer is a release page of this repository
   (`https://github.com/NithishRamamourthy/soundstage/releases/…`); both engines and the shell check the prefix.
+- **One-click updates (installed copy, after you confirm).** When you click **Update to vX.Y.Z**, the shell uses
+  Tauri's updater plugin to fetch
+  `https://github.com/NithishRamamourthy/Soundstage/releases/latest/download/latest.json`. After you confirm, it
+  downloads the `Soundstage-Setup.exe` that file names from the GitHub release. The installer must carry a valid
+  minisign signature made with the release key. The plugin checks it against the public key built into the app
+  (`plugins.updater.pubkey` in `tauri.conf.json`) and refuses anything else, so a changed or substituted download
+  is never run. Only then does the shell stop the engines and start the installer (per user, passive, no
+  administrator rights). The installer replaces the app and opens it again. Only versions newer than the running
+  one are accepted. The private signing key exists only on the owner's PC and as a GitHub Actions secret
+  (`TAURI_SIGNING_PRIVATE_KEY`); it is never in the repository, and CI never prints it. Builds without a public key,
+  the portable copy, and releases without a signature keep the old behaviour: the link opens the release page.
+  See docs/releasing.md.
 - **Installer.** The NSIS installer may download Microsoft's WebView2 runtime bootstrapper if Windows lacks it.
 - Nothing listens on the network. There is no server, socket or port.
 
@@ -38,15 +50,16 @@ window (WebView2, app/ui) --Tauri IPC--> shell (app/src-tauri) --stdin/stdout pi
   allows only its own scripts and styles and the Tauri IPC endpoint (`tauri.conf.json`). It talks to the shell only
   through Tauri commands defined in `lib.rs`. Each checks its input: `engine_send` accepts a JSON object with a
   valid command name, an optional short request id, at most 64 KiB, and refuses `shutdown` and the shell's own
-  request ids (`ipc.rs`); `open_release` opens only this repository's release pages; `open_sound_settings` opens
+  request ids (`ipc.rs`); `open_release` opens only this repository's release pages; `update_mode`, `update_check`
+  and `update_install` take no input and only fetch the fixed update endpoint and the signed installer it names; `open_sound_settings` opens
   only two fixed Windows pages; `set_shortcuts` accepts only the three known actions and key combinations that pass
   the rules in `shortcuts.rs`; `user_folder`, `open_user_folder` and `save_report` work only inside
   `Documents\Soundstage` (`files.rs`), and `save_report` writes a report the user reviewed first, with device ids
   hashed and user folder names removed.
 - **Window permissions** (`app/src-tauri/capabilities/default.json`), least privilege: the window may listen to the
   shell's events and minimise, maximise, drag, hide, close and query its own window. That is all the page uses.
-  It has no file system, shell, HTTP, opener, notification, autostart or global-shortcut permission; those plugins
-  are used only from Rust. (Earlier versions granted `core:default`; it was replaced by this explicit list.)
+  It has no file system, shell, HTTP, opener, notification, autostart, global-shortcut, updater or process
+  permission; those plugins are used only from Rust. (Earlier versions granted `core:default`; it was replaced by this explicit list.)
 - **Shell to engine.** The shell starts the engine as a child process with no window and talks to it over its
   stdin and stdout pipes, which only the shell holds. The protocol (docs/protocol.md) is one JSON object per line.
   Even so, the engine treats every line as untrusted input:
