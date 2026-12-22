@@ -59,7 +59,7 @@
     let alive = true;
     let list = null;          // {profiles: [{name, active}], active}
     let folder = null;        // Documents\Soundstage, from the shell
-    let editing = null;       // {name, mode: "rename" | "duplicate" | "export"}
+    let editing = null;       // {name, mode: "rename" | "duplicate" | "export", text: what was typed so far}
     let busy = false;
 
     // ------------------------------------------------------------ layout
@@ -141,7 +141,7 @@
       const ok = await api.confirm({ title: "Delete \u201c" + name + "\u201d?", body: "The profile is removed for good. Your current settings stay as they are.", ok: "Delete", icon: "trash" });
       if (ok) run("Delete", "profile.delete", { name }, () => { api.toast("\u201c" + name + "\u201d deleted.", "ok"); if (editing && editing.name === name) editing = null; refresh(); });
     }
-    function startEdit(name, mode) { editing = { name, mode }; render(); }
+    function startEdit(name, mode) { editing = { name, mode, fresh: true }; render(); }
 
     btnCreate.onclick = () => {
       const name = newName.value;
@@ -154,7 +154,7 @@
     newName.addEventListener("keydown", (e) => { if (e.key === "Enter") btnCreate.click(); });
     newName.addEventListener("input", () => { createErr.textContent = ""; newName.removeAttribute("aria-invalid"); });
     btnImport.onclick = () => {
-      const path = impPath.value.trim();
+      const path = api.cleanPath(impPath.value);
       const name = impName.value;
       const problem = pathProblem(path) || (name ? nameProblem(name) : null);
       impErr.textContent = problem || "";
@@ -186,12 +186,19 @@
       activeLine.innerHTML = "";
       if (list) activeLine.append(list.active ? h("span", { class: "tag ok", text: "Active: " + list.active }) : h("span", { class: "note", text: "No profile applied" }));
 
+      const field = listBox.querySelector(".prof-edit input");
+      const inEditor = !!(field && field.closest(".prof-edit").contains(document.activeElement));
+      const caret = field ? [field.selectionStart, field.selectionEnd] : null;
       listBox.innerHTML = "";
       if (!ok) { listBox.append(h("p", { class: "waiting", text: s ? "Not available." : "Waiting for the engine." })); return; }
       if (!list) { listBox.append(h("p", { class: "waiting", text: "Loading…" })); return; }
       const profiles = Array.isArray(list.profiles) ? list.profiles : [];
       if (!profiles.length) { listBox.append(h("p", { class: "waiting", text: "No profiles yet. Create one from your current settings." })); return; }
       for (const p of profiles) listBox.append(row(p, files));
+      // The list is rebuilt on every engine event: keep the caret in an editor in use.
+      const again = listBox.querySelector(".prof-edit input");
+      if (again && editing.fresh) { editing.fresh = false; again.focus(); if (editing.mode !== "export") again.select(); }
+      else if (again && inEditor) { again.focus(); again.setSelectionRange(caret[0], caret[1]); }
     }
 
     function row(p, files) {
@@ -217,21 +224,21 @@
       const isExport = mode === "export";
       const input = h("input", { class: "text-input", type: "text", spellcheck: "false", maxlength: isExport ? null : "64",
         "aria-label": isExport ? "Export path" : mode === "rename" ? "New name for " + p.name : "Name for the copy of " + p.name });
-      input.value = isExport ? joinPath(folder, fileName(p.name)) : mode === "rename" ? p.name : p.name + " copy";
+      input.value = editing.text != null ? editing.text : isExport ? joinPath(folder, fileName(p.name)) : mode === "rename" ? p.name : p.name + " copy";
       const err = h("p", { class: "prof-err", role: "alert" });
+      input.addEventListener("input", () => { if (editing) editing.text = input.value; });
       const cancel = () => { editing = null; render(); };
       const save = () => {
-        const v = input.value;
+        const v = isExport ? api.cleanPath(input.value) : input.value;
         const problem = isExport ? pathProblem(v) : nameProblem(v);
         err.textContent = problem || "";
         input.setAttribute("aria-invalid", String(!!problem));
         if (problem) { input.focus(); return; }
         if (mode === "rename") run("Rename", "profile.rename", { name: p.name, newName: v }, () => { editing = null; api.toast("Renamed to \u201c" + v + "\u201d.", "ok"); refresh(); });
         else if (mode === "duplicate") run("Duplicate", "profile.duplicate", { name: p.name, newName: v }, () => { editing = null; api.toast("\u201c" + v + "\u201d created.", "ok"); refresh(); });
-        else run("Export", "profile.export", { name: p.name, path: v.trim(), overwrite: false }, (r) => { editing = null; api.toast("Exported to " + ((r && r.path) || v), "ok"); render(); });
+        else run("Export", "profile.export", { name: p.name, path: v, overwrite: false }, (r) => { editing = null; api.toast("Exported to " + ((r && r.path) || v), "ok"); render(); });
       };
       input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); else if (e.key === "Escape") { e.stopPropagation(); cancel(); } });
-      setTimeout(() => { input.focus(); if (!isExport) input.select(); }, 0);
       const label = { rename: "Rename", duplicate: "Duplicate as", export: "Export to" }[mode];
       return h("div", { class: "prof-edit" },
         h("label", { class: "field" }, h("span", { class: "field-label", text: label }), input),
