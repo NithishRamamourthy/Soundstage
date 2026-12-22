@@ -50,7 +50,7 @@ first reached users in the 0.7.0 download.
 | Switch profiles automatically when an app starts | Not implemented | Needs process detection on Windows; design notes in [configuration.md](configuration.md#automatic-switching). |
 | Multipoint device switching, touch-control customisation, firmware updates | Not implemented | No verified protocol messages ([hardware-abstraction.md](hardware-abstraction.md)). |
 | Grey out unverified controls on the Headphones page | Not implemented | The engine already refuses them; the page still shows them as usable. |
-| Separated apps through the Soundstage EQ and room stage | Not implemented | Today they get only the built-in room and tone match ([app-mixer.md](app-mixer.md#limitations)). |
+| Separated apps through the Soundstage EQ and room stage | Experimental, hardware testing pending | Done on main after 0.7.1: they share the main mix's one effects chain ([app-mixer.md](app-mixer.md)). |
 | Include the processing chain's added delay in the delay figure | Not implemented | Shown separately as "Added latency" on the Soundstage EQ page. |
 | rustfmt and clippy blocking in CI | Not implemented | One formatting commit, fix the clippy findings, then remove `continue-on-error` ([testing.md](testing.md#ci)). |
 | Same half-value rounding in both engines' `setSetting` | Not implemented | Known divergence in the conformance suite. |
