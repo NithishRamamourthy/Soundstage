@@ -527,27 +527,31 @@ sealed class AppService
 
     // ------------------------------------------------------------- Windows output
 
+    /// <summary>The capture device Soundstage made the Windows output, until that is undone.</summary>
+    string? _routedOutput;
+
     void RouteOutputToSource()
     {
         string? source = _source?.Id;
         if (!_settings.AutoSwitchOutput || source == null) return;
         string? current = EngineHost.GetDefaultOutputId();
-        if (current == source) return;
-        if (current != null) { _settings.PreviousOutputId = current; _settings.Save(); }
-        EngineHost.SetDefaultOutput(source);
+        if (current == source) { _routedOutput = source; return; }
+        // Our own earlier switch (the capture device changed while on) is not the user's choice.
+        if (current != null && current != _routedOutput) { _settings.PreviousOutputId = current; _settings.Save(); }
+        if (EngineHost.SetDefaultOutput(source)) _routedOutput = source;
     }
 
     /// <summary>If Windows is still pointed at the capture device, send it back to what it
-    /// played to before Soundstage switched it, or to the headphones if that is gone.</summary>
+    /// played to before Soundstage switched it, or to the headphones if that is gone. A
+    /// switch made earlier is undone even if the setting has been turned off since.</summary>
     void RestoreOutput()
     {
         string? source = _source?.Id ?? _settings.SourceId;
-        if (!_settings.AutoSwitchOutput || source == null) return;
-        if (EngineHost.GetDefaultOutputId() != source) return;
-        string? previous = _settings.PreviousOutputId;
-        if (previous != null && previous != source && EngineHost.SetDefaultOutput(previous)) return;
-        string? headphones = _output?.Id ?? _settings.OutputId;
-        if (headphones != null && headphones != source) EngineHost.SetDefaultOutput(headphones);
+        string? ours = _routedOutput ?? (_settings.AutoSwitchOutput ? source : null);
+        _routedOutput = null;
+        if (ours == null || EngineHost.GetDefaultOutputId() != ours) return;
+        foreach (string? id in new[] { _settings.PreviousOutputId, _output?.Id ?? _settings.OutputId })
+            if (id != null && id != ours && id != source && EngineHost.SetDefaultOutput(id)) return;
     }
 
     void Shutdown()

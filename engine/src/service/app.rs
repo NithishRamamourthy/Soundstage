@@ -3,6 +3,7 @@
 //! command thread, in order, so two clicks (or a click and a shortcut) never race.
 
 use super::headphones::HeadphonesService;
+use super::output_route;
 use super::profiles;
 use super::protocol::{self, emit, log, Args, CmdError, Code, Responder};
 use super::settings::AppSettings;
@@ -56,6 +57,8 @@ pub struct AppService {
     is_on: bool,
     testing: bool,
     direct_compare: bool,
+    /// The capture device Soundstage made the Windows output, until that is undone.
+    routed_output: Option<String>,
     is_fixing: bool,
     refreshing: bool,
     tracker_missing: bool,
@@ -123,6 +126,7 @@ impl AppService {
             is_on: false,
             testing: false,
             direct_compare: false,
+            routed_output: None,
             is_fixing: false,
             refreshing: false,
             tracker_missing: false,
@@ -599,6 +603,10 @@ impl AppService {
         // Processing chain, room stage and speaker layout apply live.
         self.settings.processing.sanitize();
         self.settings.room.sanitize();
+        if let Err(e) = self.fx.sync_ir(self.settings.room.ir_path.as_deref()) {
+            log(&format!("profile: {}", e));
+            notes.push(format!("The profile's impulse response could not be loaded: {}", e));
+        }
         self.fx.update(&self.settings.processing, &self.settings.room);
         self.apply_builtin_room();
         self.publish_spatial();
@@ -1218,33 +1226,34 @@ impl AppService {
         }
         let current = wasapi::default_render_id();
         if current.as_deref() == Some(source.as_str()) {
+            self.routed_output = Some(source);
             return;
         }
-        if let Some(c) = current {
+        if let Some(c) = output_route::to_remember(current.as_deref(), self.routed_output.as_deref()) {
             self.settings.previous_output_id = Some(c);
             self.settings.save();
         }
-        wasapi::set_default_render(&source);
+        if wasapi::set_default_render(&source) {
+            self.routed_output = Some(source);
+        }
     }
 
     /// If Windows is still pointed at the capture device, send it back to what it played
-    /// to before Soundstage switched it, or to the headphones if that is gone.
+    /// to before Soundstage switched it, or to the headphones if that is gone. A switch made
+    /// earlier is undone even if the setting has been turned off since.
     fn restore_output(&mut self) {
-        let Some(source) = self.source.as_ref().map(|s| s.id.clone()).or_else(|| self.settings.source_id.clone()) else { return };
-        if !self.settings.auto_switch_output {
-            return;
-        }
-        if wasapi::default_render_id().as_deref() != Some(source.as_str()) {
-            return;
-        }
-        if let Some(previous) = self.settings.previous_output_id.clone() {
-            if previous != source && wasapi::set_default_render(&previous) {
+        let routed = self.routed_output.take();
+        let candidates = output_route::restore_candidates(&output_route::Restore {
+            current: wasapi::default_render_id().as_deref(),
+            routed: routed.as_deref(),
+            source: self.source.as_ref().map(|s| s.id.as_str()).or(self.settings.source_id.as_deref()),
+            auto_switch: self.settings.auto_switch_output,
+            previous: self.settings.previous_output_id.as_deref(),
+            headphones: self.output.as_ref().map(|o| o.id.as_str()).or(self.settings.output_id.as_deref()),
+        });
+        for id in &candidates {
+            if wasapi::set_default_render(id) {
                 return;
-            }
-        }
-        if let Some(h) = self.output.as_ref().map(|o| o.id.clone()).or_else(|| self.settings.output_id.clone()) {
-            if h != source {
-                wasapi::set_default_render(&h);
             }
         }
     }

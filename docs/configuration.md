@@ -102,6 +102,9 @@ Every `settings.json` key except these, which belong to the app or to the moment
 `SchemaVersion`, `ActiveProfile`, `CloseToTray`, `Hotkeys`, `CheckForUpdates`, `PreviousOutputId`, `SpatialOn`,
 `Devices` (the headphone selection, battery alerts and per-headphone presets; see [hardware-abstraction.md](hardware-abstraction.md#settings)).
 
+The EQ presets you saved (`UserPresets` inside `Processing`) are not part of a profile either: applying one leaves
+them as they are, and a list in a profile file from an earlier version is ignored.
+
 That includes the audio devices (`OutputId`, `SourceId`), the engine choice, the delay mode, the ear profile and every head tracking and sound
 option, and, without any change to the profile code, the settings objects that later features add.
 

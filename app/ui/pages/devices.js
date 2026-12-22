@@ -219,7 +219,6 @@
       root.classList.add("pg-devices");
       unsubs = [
         api.on("devices", (d) => { data = d; render(); }),
-        api.on("devices.batteryAlert", (a) => api.toast((a && a.message) || "Headphone battery is low.", "warn")),
       ];
       render();
       api.request("devices.list", {}, 10000).then((d) => { data = d; render(); }).catch((e) => {

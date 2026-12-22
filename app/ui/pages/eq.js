@@ -340,7 +340,7 @@
       try { applyFx(await request("fx.deletePreset", { name })); api.toast(`Deleted “${name}”.`); } catch (e) { /* toasted */ }
     }
     async function fileCmd(cmd) {
-      const path = pathIn.value.trim();
+      const path = api.cleanPath(pathIn.value);
       if (!path) { pathIn.focus(); api.toast("Type the full path of the EQ file (for example C:\\Users\\you\\Documents\\eq.json).", "error"); return; }
       sendSoon.flush();
       try {
@@ -419,6 +419,10 @@
       delBtn.textContent = `Delete “${current}”`;
     }
 
+    // The rows are kept while the number of bands stays the same and only their values are
+    // updated: replacing a field inside its own change event would drop the Tab or click
+    // that ended the edit.
+    let bandRows = [];
     function renderBands() {
       const graphic = isGraphic();
       bandList.hidden = graphic;
@@ -426,30 +430,34 @@
       graphicRow.hidden = !graphic;
       if (graphic) return;
       const list = bands();
-      const focus = document.activeElement;
-      const focusKey = focus && focus.dataset ? focus.dataset.k : null;
+      addBandBtn.disabled = !fx || unsupported || list.length >= MAX_BANDS;
+      if (list.length && bandRows.length === list.length) {
+        list.forEach((b, i) => bandRows[i](b));
+        markSel();
+        return;
+      }
+      bandRows = [];
       bandList.textContent = "";
       if (!list.length) bandList.append(h("p", { class: "hint", text: fx ? "No bands. Add one, double-click the curve, or pick a preset." : "" }));
       list.forEach((b, i) => {
         const kind = h("select", { "aria-label": `Band ${i + 1} type`, "data-k": `${i}:kind` }, KINDS.map((k) => h("option", { value: k }, KIND_LABEL[k])));
-        kind.value = b.kind;
         kind.addEventListener("change", () => editBand(i, { kind: kind.value }, true));
+        const fields = [];
         const num = (key, label, min, max, step, digits, unit) => {
-          const inp = h("input", { type: "number", class: "eqp-num", min, max, step, "aria-label": `Band ${i + 1} ${label}`, "data-k": `${i}:${key}`, value: fmt(b[key], digits) });
-          inp.addEventListener("change", () => { const v = parseFloat(inp.value); if (Number.isFinite(v)) editBand(i, { [key]: v }, true); });
+          const inp = h("input", { type: "number", class: "eqp-num", min, max, step, "aria-label": `Band ${i + 1} ${label}`, "data-k": `${i}:${key}` });
+          let typing = false; // an engine event must not overwrite a value being typed
+          const show = (band) => { const v = fmt(band[key], digits); if (!typing && inp.value !== v) inp.value = v; };
+          fields.push(show);
+          inp.addEventListener("input", () => { typing = true; });
+          inp.addEventListener("change", () => { typing = false; const v = parseFloat(inp.value); if (Number.isFinite(v)) editBand(i, { [key]: v }, true); else show(bands()[i]); });
+          inp.addEventListener("blur", () => { typing = false; });
           inp.addEventListener("focus", () => { selBand = i; markSel(); dirty = true; });
           return h("label", { class: "eqp-cell" }, h("span", { class: "eqp-celll", text: label }), h("span", { class: "eqp-numwrap" }, inp, h("span", { class: "eqp-unit", text: unit })));
         };
         const en = h("input", { type: "checkbox", "aria-label": `Band ${i + 1} on`, "data-k": `${i}:en` });
-        en.checked = !!b.enabled;
         en.addEventListener("change", () => editBand(i, { enabled: en.checked }, true));
         const gainCell = num("gainDb", "Gain", -24, 24, 0.1, 1, "dB");
-        if (!GAIN_KINDS.has(b.kind)) {
-          gainCell.classList.add("eqp-na");
-          gainCell.querySelector("input").disabled = true;
-          gainCell.title = "This filter type has no gain.";
-        }
-        const row = h("div", { class: "eqp-band" + (i === selBand ? " sel" : "") + (b.enabled ? "" : " off"), role: "listitem", "data-i": String(i) },
+        const row = h("div", { class: "eqp-band", role: "listitem", "data-i": String(i) },
           h("span", { class: "eqp-dot", text: String(i + 1) }),
           h("label", { class: "switch eqp-bandsw" }, en, h("span")),
           h("div", { class: "select-wrap compact" }, kind),
@@ -457,10 +465,21 @@
           h("button", { class: "icon-btn", type: "button", "aria-label": `Remove band ${i + 1}`, title: "Remove", onclick: () => removeBand(i) }, "×"));
         row.querySelector(".eqp-dot").style.background = COLORS[i % COLORS.length];
         row.addEventListener("click", (ev) => { if (ev.target === row) { selBand = i; markSel(); dirty = true; } });
+        const update = (band) => {
+          kind.value = band.kind;
+          en.checked = !!band.enabled;
+          row.classList.toggle("off", !band.enabled);
+          const noGain = !GAIN_KINDS.has(band.kind);
+          gainCell.classList.toggle("eqp-na", noGain);
+          gainCell.querySelector("input").disabled = noGain;
+          gainCell.title = noGain ? "This filter type has no gain." : "";
+          for (const show of fields) show(band);
+        };
+        update(b);
+        bandRows.push(update);
         bandList.append(row);
       });
-      if (focusKey) { const again = bandList.querySelector(`[data-k="${focusKey}"]`); if (again && again !== focus) again.focus(); }
-      addBandBtn.disabled = !fx || unsupported || list.length >= MAX_BANDS;
+      markSel();
     }
     function markSel() {
       for (const row of bandList.querySelectorAll(".eqp-band")) row.classList.toggle("sel", +row.dataset.i === selBand);
