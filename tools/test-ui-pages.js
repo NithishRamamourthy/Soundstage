@@ -26,6 +26,12 @@ r = D.troubleshoot({ state: base, conn: "ok", diag: { session }, underrunsRecent
 ok(r.dropouts[0].level === "bad" && /4 dropouts/.test(r.dropouts[0].title), "recent dropouts are a problem: " + r.dropouts[0].title);
 ok(r.latency[0].level === "warn" && /75 ms/.test(r.latency[0].title), "high engine delay flagged");
 ok(r.latency.some((f) => /queue grew/.test(f.title)), "queue growth explained");
+const breakdown = { totalMs: { value: 36.9 }, engineMs: { value: 36.9 }, capturePacketMs: { value: 10 }, queueMs: { value: 8 }, outputBufferMs: { value: 10.5 }, processingMs: { value: 2.2 }, renderMs: { value: 5.7 } };
+r = D.troubleshoot({ state: base, conn: "ok", diag: { session: Object.assign({}, session, { latency: breakdown }) }, status: { running: true, inputDb: -20, outputDb: -18 } }, act);
+const totalLine = r.latency.find((f) => /Soundstage adds/.test(f.title));
+ok(totalLine && totalLine.level === "ok" && /37 ms/.test(totalLine.title) && /renderer/.test(totalLine.detail), "total delay includes processing and renderer");
+ok(r.latency.some((f) => /Processing adds 2.2 ms/.test(f.title)) && r.latency.some((f) => /renderer adds 5.7 ms/.test(f.title) && /Match direct sound/.test(f.detail)), "processing and tone match delays explained");
+ok(r.latency.some((f) => /Bluetooth delay is not included/.test(f.title)), "Bluetooth still excluded");
 r = D.troubleshoot({ state: base, conn: "ok", diag: { session: null, devices: { source: { id: "b", state: "active" }, output: { id: "a", state: "active" }, windowsDefaultId: "a" } }, status: { running: true, inputDb: -120, outputDb: -120 } }, act);
 ok(r.audio[0].level === "warn" && /default output is not the capture device/.test(r.audio[0].detail), "silent input explained by Windows default output");
 r = D.troubleshoot({ state: Object.assign({}, base, { recovering: true, isRunning: false }), conn: "ok", diag: { recovery: { phase: "gaveUp", reason: "deviceInvalidated", attempts: 9 } } }, act);

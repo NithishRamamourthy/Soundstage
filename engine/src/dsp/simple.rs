@@ -265,6 +265,12 @@ impl Renderer for SimpleBinaural {
             output[f * 2 + 1] = limit(out_r as f32);
         }
     }
+
+    /// The interaural delay is offset so the nearer ear of a source at 90° gets none, so a
+    /// source straight ahead reaches both ears `HEAD_RADIUS / SPEED_OF_SOUND` late.
+    fn latency_frames(&self) -> f64 {
+        HEAD_RADIUS / SPEED_OF_SOUND * self.sr
+    }
 }
 
 #[cfg(test)]
@@ -276,6 +282,23 @@ mod tests {
     fn ild(out: &[f32]) -> f64 {
         let e = |ear: usize| out.chunks(2).skip(500).map(|s| (s[ear] as f64).powi(2)).sum::<f64>().max(1e-30);
         10.0 * (e(1) / e(0)).log10()
+    }
+
+    #[test]
+    fn latency_is_where_a_front_impulse_arrives() {
+        for rate in [44100u32, 48000, 96000] {
+            let mut r = SimpleBinaural::new(rate, SpeakerLayout::single(0.0), Arc::new(FixedHead::default()));
+            r.pinna_amount = 0.0; // the direct path alone
+            let mut impulse = vec![0f32; 2048];
+            impulse[0] = 1.0;
+            let mut out = vec![0f32; 4096];
+            r.process(&impulse, 2048, &mut out);
+            let first = out.chunks(2).position(|f| f[0].abs() > 1e-6 || f[1].abs() > 1e-6).unwrap();
+            let want = r.latency_frames();
+            assert!((want - HEAD_RADIUS / SPEED_OF_SOUND * rate as f64).abs() < 1e-9);
+            // the fractional delay spreads the impulse over two samples: floor and floor + 1
+            assert_eq!(first, want.floor() as usize, "{} Hz", rate);
+        }
     }
 
     #[test]

@@ -39,6 +39,14 @@ impl HeadProvider for FixedHead {
 /// Anything that turns interleaved speaker channels into interleaved stereo.
 pub trait Renderer: Send {
     fn process(&mut self, input: &[f32], frames: usize, output: &mut [f32]);
+
+    /// The delay the renderer itself adds right now, in samples at its rate: how long a
+    /// sound from a speaker straight ahead takes to reach the nearer ear (fixed filter and
+    /// delay-line offsets, plus any linear-phase correction). Cheap and allocation-free,
+    /// so the audio thread can publish it after each block.
+    fn latency_frames(&self) -> f64 {
+        0.0
+    }
 }
 
 /// Settings that can change while audio is running, read by the audio thread.

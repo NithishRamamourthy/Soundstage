@@ -401,6 +401,16 @@
   let lastStatus = null;
   let statusTick = 0;
   function toMeter(db) { return Math.min(1, Math.max(0, (db + 60) / 60)); }
+  // What the delay figure is made of, for its tooltip (`status.latency`; an engine
+  // without the breakdown sends only the total).
+  function delayTip(s) {
+    const L = s && s.running ? s.latency : null;
+    const ms = (v) => (v >= 10 ? Math.round(v) : Math.round(v * 10) / 10) + " ms";
+    const tail = " Bluetooth delay is not included: Windows does not report it.";
+    if (!L || !(L.totalMs > 0)) return "Everything Soundstage adds between the app's audio and your headphones." + tail;
+    return "Captured packet " + ms(L.captureMs) + " + queue " + ms(L.queueMs) + " + Windows buffer " + ms(L.outputBufferMs) +
+      " + processing " + ms(L.processingMs) + " + renderer " + ms(L.renderMs) + " = " + ms(L.totalMs) + "." + tail;
+  }
   function renderStatus(s) {
     lastStatus = s;
     Stage.setStatus(s);
@@ -408,6 +418,8 @@
     text("yawText", Math.round(s.yaw) + "°");
     text("pitchText", Math.round(s.pitch) + "°");
     text("rollText", Math.round(s.roll) + "°");
+    const tip = delayTip(s);
+    for (const id of ["bufferText", "delayText"]) { const el = $(id); if (el && el.dataset.tip !== tip) el.dataset.tip = tip; }
     if (!s.running) {
       text("trackerText", "—"); text("bufferText", "—"); text("dropoutText", "—"); text("delayText", "—");
       return;

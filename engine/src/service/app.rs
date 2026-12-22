@@ -1435,6 +1435,7 @@ fn emit_status(engine: &EngineHost, tracking: &AtomicBool) {
             "bufferMs": s.buffer_ms,
             "underruns": s.underruns,
             "latencyMs": s.latency_ms,
+            "latency": s.latency.to_json(),
             "targetMs": s.target_ms,
         }),
     );

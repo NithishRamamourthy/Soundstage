@@ -23,6 +23,16 @@
   }
   const set = (el, value) => { value = value == null ? "" : String(value); if (el.textContent !== value) el.textContent = value; };
   const toMeter = (db) => Math.min(1, Math.max(0, (db + 60) / 60));
+  // What the delay figure is made of, for its tooltip (`status.latency`; an engine
+  // without the breakdown sends only the total).
+  const delayTip = (s) => {
+    const L = s && s.running ? s.latency : null;
+    const ms = (v) => (v >= 10 ? Math.round(v) : Math.round(v * 10) / 10) + " ms";
+    const tail = " Bluetooth delay is not included: Windows does not report it.";
+    if (!L || !(L.totalMs > 0)) return "Everything Soundstage adds between the app's audio and your headphones." + tail;
+    return "Captured packet " + ms(L.captureMs) + " + queue " + ms(L.queueMs) + " + Windows buffer " + ms(L.outputBufferMs) +
+      " + processing " + ms(L.processingMs) + " + renderer " + ms(L.renderMs) + " = " + ms(L.totalMs) + "." + tail;
+  };
   const errText = (e) => (e && e.message) || String(e);
   const ENGINE_STATE = {
     Idle: ["Idle", ""], Starting: ["Starting", "warn"], Running: ["Running", "ok"], Recovering: ["Reconnecting", "warn"], Faulted: ["Stopped by a fault", "bad"],
@@ -129,7 +139,7 @@
     const mIn = meterRow("In"), mOut = meterRow("Out");
     const tDelay = h("span", { class: "v" }), tDrop = h("span", { class: "v" }), tRate = h("span", { class: "v" });
     const tiles = h("div", { class: "tiles" },
-      h("div", { class: "tile" }, h("span", { class: "k" }, "Engine delay", h("span", { class: "tag estimated", "data-tip": "The engine's own part, added up from measured and estimated pieces; Bluetooth is not included" }, "Estimated")), tDelay),
+      h("div", { class: "tile" }, h("span", { class: "k" }, "Engine delay", h("span", { class: "tag estimated", "data-tip": "Everything Soundstage adds: captured packet, queue and Windows buffer (measured) plus processing and renderer (computed from your settings); Bluetooth is not included" }, "Estimated")), tDelay),
       h("div", { class: "tile" }, h("span", { class: "k" }, "Dropouts", h("span", { class: "tag measured" }, "Measured")), tDrop),
       h("div", { class: "tile" }, h("span", { class: "k" }, "Tracker updates", h("span", { class: "tag measured" }, "Measured")), tRate));
     const liveDot = h("span", { class: "live" }, "Idle");
@@ -285,6 +295,7 @@
         const delay = run ? (status.latencyMs > 0 ? status.latencyMs : status.bufferMs) : null;
         tDelay.innerHTML = "";
         tDelay.append(delay ? Math.round(delay) + "" : "–", delay ? h("small", { text: "ms" }) : "");
+        tDelay.dataset.tip = delayTip(status);
         set(tDrop, run ? String(status.underruns) : "–");
         tRate.innerHTML = "";
         tRate.append(run && status.trackerRate >= 1 ? String(Math.round(status.trackerRate)) : "–", run && status.trackerRate >= 1 ? h("small", { text: "/s" }) : "");
