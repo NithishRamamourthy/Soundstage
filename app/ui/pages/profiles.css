@@ -1,6 +1,6 @@
 /* Profiles page (pages/profiles.js). Scoped under .pg-profiles. */
 .pg-profiles .prof-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 1fr); gap: var(--s4); align-items: start; }
-.pg-profiles .prof-side { display: flex; flex-direction: column; gap: var(--s4); min-width: 0; }
+.pg-profiles .prof-side, .pg-profiles .prof-main { display: flex; flex-direction: column; gap: var(--s4); min-width: 0; }
 .pg-profiles .card-head { gap: 10px; flex-wrap: wrap; }
 .pg-profiles .prof-list { display: flex; flex-direction: column; }
 .pg-profiles .prof-row { display: flex; flex-direction: column; gap: 8px; padding: 12px 10px; margin: 0 -10px; border-radius: 12px; border-top: 1px solid var(--line); transition: background .2s; }
@@ -20,6 +20,24 @@
 .pg-profiles .prof-off { opacity: .55; }
 .pg-profiles .field .text-input { display: block; }
 .pg-profiles .note { margin-top: 12px; }
+.pg-profiles .prof-auto-state { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 11px; background: rgba(255, 255, 255, .03); border: 1px solid var(--line); font-size: 13px; }
+.pg-profiles .prof-auto-msg { color: var(--text-2); min-width: 0; }
+.pg-profiles .prof-auto-rules { display: flex; flex-direction: column; margin-top: 10px; }
+.pg-profiles .prof-auto-rule { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--line); }
+.pg-profiles .prof-auto-rule:first-child { border-top: 0; }
+.pg-profiles .prof-auto-n { flex: none; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11.5px; color: var(--text-3); border: 1px solid var(--line); }
+.pg-profiles .prof-auto-app { display: flex; align-items: center; gap: 8px; font-weight: 600; min-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.pg-profiles .prof-auto-arrow { color: var(--text-3); }
+.pg-profiles .prof-auto-rule .select-wrap { min-width: 140px; }
+.pg-profiles .prof-auto-rule .prof-actions { margin-left: auto; }
+.pg-profiles .prof-auto-add { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: end; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.pg-profiles .prof-auto-add .field { margin: 0; }
+.pg-profiles .prof-auto-add .btn-row { grid-column: 1 / -1; }
+.pg-profiles .prof-auto-revert { margin-top: 12px; max-width: 360px; }
+@media (max-width: 700px) {
+  .pg-profiles .prof-auto-add { grid-template-columns: minmax(0, 1fr); }
+  .pg-profiles .prof-auto-rule .prof-actions { margin-left: 0; }
+}
 @media (max-width: 1100px) {
   .pg-profiles .prof-grid { grid-template-columns: minmax(0, 1fr); }
 }

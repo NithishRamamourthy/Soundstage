@@ -101,7 +101,14 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
 - The two engines round half values in `setSetting` differently (Rust away from zero, C# to
   even). The app sends whole numbers, so this is not visible today
   ([tests/conformance/README.md](../tests/conformance/README.md#known-divergences)).
-- Profiles cannot switch automatically when an app starts; they are applied by hand
+- Automatic profile switching (Rust engine only) has not been tried on Windows yet. It
+  reacts to an app's audio session being *active*, not to the app running or being
+  audible: an app that keeps a silent stream open counts as playing, one that opens its
+  stream only now and then may switch late. An app running as administrator (some games
+  and anti-cheat launchers) may not reveal its executable name to Soundstage, and then its
+  rule cannot match. Switches take 3 to 5 seconds and the way back
+  10 to 12 seconds. The settings to go back to are kept in memory only, so after a restart
+  of Soundstage during a switch the switched profile stays
   ([configuration.md](configuration.md#automatic-switching)).
 
 ## Distribution and updates

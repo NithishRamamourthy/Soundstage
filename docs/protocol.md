@@ -171,6 +171,8 @@ The classic engine answers every `profile.*` command with `unsupported`. Profile
 | `profile.rename` | `name`, `newName` (required) | `{"name", "from"}`; a change of case only is allowed |
 | `profile.import` | `path` (required), `name` (optional), `overwrite` (bool, optional) | `{"name"}` |
 | `profile.export` | `name`, `path` (required), `overwrite` (bool, optional) | `{"name", "path"}` |
+| `profile.autoGet` | none | The automatic switching data below (capability `profiles.auto`) |
+| `profile.autoSet` | any of `enabled` (bool), `rules` (list of `{"app", "profile"}`, replaces the whole list), `revertTo` (profile name, or `null` / `""` for "what was there before") | The automatic switching data below |
 
 `profile.apply` merges the profile over the current settings and puts them into effect through the same paths as
 `setSetting`. A running session restarts only when something that needs a restart changed (`restarted` says
@@ -183,6 +185,38 @@ this engine understands. Export writes only into a folder that exists, and repla
 `overwrite: true` and only if that file is itself a Soundstage profile.
 
 After every profile change except `list`, a `profiles` event carries the new list.
+
+#### Automatic switching (capability `profiles.auto`)
+
+Rules that apply a profile while an app plays sound and go back when it stops; behaviour and settings in
+[configuration.md](configuration.md#automatic-switching). `profile.autoSet` checks everything before it changes
+anything: at most 32 rules; each `app` an executable file name without folders (stored in lower case with `.exe`,
+so `"Game"` becomes `"game.exe"`), one rule per app; each `profile` and `revertTo` an existing profile
+(`not_found` otherwise, `invalid_argument` for bad names or types). The list order is the priority: the first rule
+whose app is playing wins. Both commands answer:
+
+```json
+{
+  "config": {"enabled": true, "rules": [{"app": "game.exe", "profile": "Gaming", "missing": false}], "revertTo": null},
+  "status": {"enabled": true, "state": "switched", "app": "game.exe", "profile": "Gaming", "previous": "Music",
+             "revertTo": null, "message": "Switched to Gaming because game.exe is playing.", "sinceMs": 1797976789591},
+  "apps": [{"exe": "game.exe", "name": "", "active": true}, {"exe": "spotify.exe", "name": "Spotify", "active": false}],
+  "profiles": ["Communication", "Gaming", "General", "Movies", "Music"],
+  "activateAfterMs": 3000,
+  "releaseAfterMs": 10000
+}
+```
+
+- `missing`: the rule names a profile that has since been deleted (renaming a profile updates the rules).
+- `apps`: every other app with an audio session in the mixer's last scan (scanned now if that is over a second
+  old), once per executable, `active` when a session is in Windows' Active state. For picking a rule's app.
+- `status.state`: `off`, `watching`, `switched` (a rule is in effect), `held` (the user chose a profile by hand
+  while a rule's app played; nothing switches until that app stops and starts again) or `error` (a switch or the
+  way back failed, for example a deleted profile; `message` says why). `previous` is the profile that was active
+  before the rule switched.
+
+The same `status` object is the `autoProfile` field of `state` and the data of the `autoProfile` event, sent
+whenever it changes. An automatic switch also sends `profiles` (the active profile changed).
 
 ### Feature commands (Rust engine only)
 
@@ -252,7 +286,7 @@ Sent in answer to every `hello`, and the `result` of a `hello` with an id:
 
 ```json
 {"protocol": 2, "minProtocol": 1, "engine": "rust", "version": "0.7.1", "schemaVersion": 2,
- "capabilities": ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "headphones", "audio.diagnostics", "…"],
+ "capabilities": ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "profiles.auto", "headphones", "audio.diagnostics", "…"],
  "client": "soundstage-app 0.7.1", "clientProtocol": 2}
 ```
 
@@ -281,6 +315,11 @@ thread; a value that keeps growing means it is stuck. `lastError` is `null` unti
 ### `profiles` (protocol 2, Rust engine)
 
 The same data as the `profile.list` result, after each change.
+
+### `autoProfile` (protocol 2, Rust engine)
+
+What automatic profile switching is doing, whenever that changes: the `status` object of
+[`profile.autoGet`](#automatic-switching-capability-profilesauto). `state.autoProfile` carries the same object.
 
 ### `error`, `fatal`, `bye`
 

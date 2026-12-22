@@ -47,7 +47,7 @@ first reached users in the 0.7.0 download.
 | Item | Status | Notes |
 |---|---|---|
 | Run the [hardware procedure](hardware-testing.md) on a WH-1000XM6 and publish the results | Not implemented | Needed before any feature can move to "Implemented and tested" for hardware behaviour. |
-| Switch profiles automatically when an app starts | Not implemented | Needs process detection on Windows; design notes in [configuration.md](configuration.md#automatic-switching). |
+| Switch profiles automatically when an app plays | Implemented, hardware testing pending | Done on main after 0.8.0. Triggered by the app's Windows audio session being active (the mixer's scans), with debounce, rule priority, manual choices respected and a way back; Rust engine only ([configuration.md](configuration.md#automatic-switching)). Needs a check on Windows with real games and players. |
 | Multipoint device switching, touch-control customisation, firmware updates | Not implemented | No verified protocol messages ([hardware-abstraction.md](hardware-abstraction.md)). |
 | Grey out unverified controls on the Headphones page | Not implemented | The engine already refuses them; the page still shows them as usable. |
 | Separated apps through the Soundstage EQ and room stage | Experimental, hardware testing pending | Done on main after 0.7.1: they share the main mix's one effects chain ([app-mixer.md](app-mixer.md)). |
