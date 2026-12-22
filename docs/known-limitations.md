@@ -1,63 +1,126 @@
 # Known limitations
 
-Facts about the current version (v0.5.0 plus the wave-1 work in progress). Items fixed by
-merged work should be removed from this list in the same pull request.
+What is known not to work, not to be checked, or not to exist in Soundstage 0.7.1. Each
+item was checked against the code of that release. A pull request that fixes one should
+remove it from this list. Planned work is in [roadmap.md](roadmap.md).
 
 ## Testing
 
-- **No real-hardware testing by the project yet.** All audio, Bluetooth and head-tracking
-  behaviour has only been checked by offline self-tests, unit tests and the conformance
-  suite, which run without devices. The manual procedure and its empty results table are in
-  [hardware-testing.md](hardware-testing.md).
-- The protocol part of the conformance suite runs on Linux only; on Windows it would touch
-  real devices.
+- **No real-hardware testing by the project yet.** Every audio, Bluetooth, head-tracking,
+  mixer and headphone-control feature has only been checked by unit tests, the engines'
+  self-tests and the cross-engine conformance suite, which run without audio devices,
+  Bluetooth or a head-tracking sensor. The manual procedure and its empty results table are
+  in [hardware-testing.md](hardware-testing.md). Features that need hardware are labelled
+  *Implemented, hardware testing pending*.
+- Timing constants that depend on real devices (tracker timeouts, recovery delays, queue
+  sizes) are reasoned defaults that may need tuning once hardware results exist.
+- The protocol part of the conformance suite runs on Linux only; on Windows it would use
+  real audio devices and could change the Windows default output.
+- The window has been checked with static checks and a scripted run of its browser
+  preview, not observed in the real app for this release
+  ([user-interface.md](user-interface.md#known-limitations)).
 
 ## Audio
 
-- Every app's audio has to go through a virtual playback device; there is no per-app
-  capture (Windows process loopback is not implemented).
-- Only 32-bit float shared-mode formats are accepted for capture and output.
-- No Windows device-change notifications: recovery after a device disappears is a 4-second
-  poll that gives up after three failed attempts, and a change of the Windows default output
-  made by another program is not noticed while spatial audio is on.
-- At v0.5.0 the output queue and the head pose are guarded by mutexes shared with the audio
-  threads (being replaced by the reliability work).
-- The delay figure in the app is Soundstage's own estimate (assumed capture packet, queue
-  and output buffer); Bluetooth delay is not included and has not been measured.
+- Apps must play into a **virtual playback device**, which Soundstage captures in loopback.
+  Windows mixes everything on that device into one stream, so the main mix cannot be split
+  by app. Soundstage does not install a virtual device itself.
+- **Delay figure.** The delay the app shows (`latencyMs`) is Soundstage's own estimate:
+  capture packet plus queue plus the headphones' Windows buffer. It does not include
+  Bluetooth delay (not visible to Soundstage and not measured), and it does not include the
+  delay the processing chain adds (look-ahead limiter, impulse response block), which is
+  shown separately as "Added latency" on the Soundstage EQ page (`addedLatencyMs`).
+- **Sample formats.** The Rust engine accepts 16, 24 and 32-bit PCM and 32-bit float;
+  8-bit, 64-bit float, 20-bit and compressed formats are refused. The classic engine
+  accepts only 32-bit float.
+- **Other programs changing the Windows output.** The Rust engine records a change of the
+  Windows default output in its diagnostics, and the Diagnostics page points it out, but
+  it does not switch the output back or follow the change while spatial audio is on.
+- The output thread waits by polling every millisecond rather than with an event-driven
+  render stream ([engine-diagnostics.md](engine-diagnostics.md#known-limitations)).
+- Downsampling from 192 kHz sources rejects aliasing less well than from 88.2 or 96 kHz,
+  because the resampler's kernel length is fixed.
 
 ## Spatial audio
 
-- None of the ear profiles is your own ears (non-individual HRTFs), so front/back and height
-  vary from person to person.
-- For some SADIE II directions the stored delay split between the ears is not clean (see the
-  [audit](audit-2026-12.md#4-technical-debt)); rendered cues are still correct.
+- None of the 21 ear profiles is your own ears (non-individual HRTFs), so front/back and
+  height cues vary from person to person. The listening test on the Calibration page helps
+  choose among the installed profiles; it does not measure your ears or make a personal
+  HRTF ([calibration.md](calibration.md#limitations)).
+- For some SADIE II directions the stored delay split between the ears is not clean (see
+  the [audit](audit-2026-12.md#4-technical-debt)); rendered cues are still correct, and the
+  C# test for it is skipped as a known issue.
+- Ear profiles must be in Soundstage's own pack format; SOFA files have to be converted
+  first. Ear profiles you import are known only to the Rust engine
+  ([hrtf-library.md](hrtf-library.md#known-limitations)).
+
+## App mixer
+
+- **Placing one app at its own position is experimental** ([app-mixer.md](app-mixer.md)).
+  It needs Windows build 20348 or later (process loopback), handles up to four apps at
+  once, and has not been run on real Windows audio.
+- Separated apps do **not** go through the Soundstage EQ, dynamics or the room stage; they
+  get only the built-in room amount and the tone match.
+- To avoid hearing a separated app twice, you have to send that app to a device nobody
+  listens to (in Windows' volume mixer); Soundstage only warns when it is still heard in the
+  main mix.
+- Exclusive-mode and ASIO apps, and protected (DRM) audio, are outside Windows' shared mixer
+  and cannot be controlled or captured. A per-app default output device is not
+  implemented: Windows offers no documented API for it.
+- The mixer is Rust engine only.
+
+## Head tracking
+
+- Only headphones that expose the Android Head Tracker sensor to Windows can be tracked.
+  The ported tracker's axis convention is documented as correct for the WH-1000XM5 and
+  later; the project has not checked it against real head movement.
+- The sensor's reset counter is not read, and the gyro units are assumed to be rad/s as in
+  the original port ([head-tracking.md](head-tracking.md#known-limitations)).
 
 ## Headphones
 
-- The control protocol was written against the WH-1000XM6; other models are unverified
-  ([compatibility.md](compatibility.md)). Models with the older protocol are refused.
-- Not built: multipoint device switching, touch-control customisation, firmware updates.
+- The control protocol was written against the **WH-1000XM6**; no model has been tested
+  ([compatibility.md](compatibility.md)). Models that answer with the older protocol are
+  refused.
+- **WH-1000XM5 and WH-1000XM4 controls are not verified.** In the Rust engine they are off
+  unless you turn on *Allow unverified controls* on the Devices page (labelled
+  experimental). The Headphones page does not grey these controls out: the engine refuses
+  them with an error message instead. The classic engine has no such check and sends every
+  control to any connected model.
+- Not implemented: multipoint device switching, touch-control customisation, firmware
+  updates ([hardware-abstraction.md](hardware-abstraction.md)).
 
 ## Engines and settings
 
+- The **classic engine** is a fallback with fewer features. It has no Soundstage EQ, room
+  stage, speaker layouts, ear profile import, app mixer, `devices.*` commands, listening
+  test, profiles or detailed diagnostics. After a device goes away it retries every
+  4 seconds and gives up after three failed starts, and it does not receive Windows
+  device-change notifications.
 - The two engines round half values in `setSetting` differently (Rust away from zero, C# to
-  even); the app sends whole numbers, so this is not visible today.
-- Neither engine keeps unknown keys when it saves `settings.json`: a key only one engine
-  knows is lost when the other one saves. Switching engines can therefore reset settings that
-  only the Rust engine has.
-- No settings schema version and no protocol version at v0.5.0 (added by the protocol work;
-  see [protocol.md](protocol.md) and [configuration.md](configuration.md)).
+  even). The app sends whole numbers, so this is not visible today
+  ([tests/conformance/README.md](../tests/conformance/README.md#known-divergences)).
+- Profiles cannot switch automatically when an app starts; they are applied by hand
+  ([configuration.md](configuration.md#automatic-switching)).
 
-## Distribution
+## Distribution and updates
 
-- Not code-signed: SmartScreen warns on first run. Signing costs money and is on the roadmap.
-- x64 only.
-- Licences of the Rust crates compiled into the app are not yet listed in the package (all
+- **Not code-signed**: SmartScreen warns on first run. Signing needs a paid certificate.
+- **No automatic updates.** If *Check for updates* is on, the app asks GitHub for a newer
+  release at startup and shows a link that opens the release page; you download and install
+  the new version yourself.
+- x64 only; Windows 11 is the only targeted version.
+- The licences of the Rust crates compiled into the app are not listed in the package (all
   permit redistribution; see the [audit](audit-2026-12.md#6-licensing)).
+- **Virtual Audio Driver.** Its project documents the sample rates and bit depths it offers
+  but not how many channels its speaker supports, so whether it can be set to 5.1 or 7.1 is
+  unverified. Its README also describes it as a beta that needs Windows test signing unless
+  the driver is production-signed.
 
 ## CI
 
-- Clippy and rustfmt are reports, not blocking, until the code is cleaned after the wave-1
-  integration.
+- Clippy and rustfmt run as reports in CI but do not fail the build: the code has not yet
+  been run through rustfmt or cleaned of clippy findings.
+- Numeric parity between the two engines' self-tests only warns in CI (`--parity warn`).
 - GitHub Actions workflows cannot be run outside GitHub; changes to them are verified on the
   first pull request.

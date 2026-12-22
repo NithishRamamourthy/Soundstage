@@ -10,8 +10,9 @@ The **Soundstage EQ** is a software EQ inside Soundstage. It is separate from th
 **Headphone EQ** on the Headphones page, which sets the headphones' own built-in EQ through
 the Sony protocol. Both can be used together.
 
-Status: implemented and unit-tested on Linux. Not yet tested with real Windows audio or
-headphones. The chain is not yet in the audio path: see "Engine integration" below.
+Status: **implemented, hardware testing pending**. The chain runs in the Rust engine's live
+audio path (since 0.6.0) and is unit-tested on Linux; it has not been tested with real
+Windows audio or headphones. The classic engine has no processing chain.
 
 ## Chain order
 
@@ -58,27 +59,24 @@ nothing below -0.3 dBFS.
 - Meters are atomics written once per block. Gain-reduction meters hold their peak until
   the control side reads them.
 
-## Engine integration (for the integrator)
+## Engine integration
 
-`engine.rs` is not changed on this branch. To put the chain in the audio path, wrap the
-renderer the session already makes, in `run()` (and the Linux stand-in `run()`):
-
-```rust
-let dsp = make_renderer(src_fmt.sample_rate, &layout, pose.clone(), render.clone(), opt.simple_model, &opt.ear_profile, &say);
-let dsp: Box<dyn Renderer> = Box::new(crate::dsp::fx::ProcessedRenderer::new(dsp, &fx, src_fmt.sample_rate));
-```
-
-`fx` is the `FxHandle` from `AppService::fx_handle()` (cheap to clone); pass it to the
-engine, for example as a field in `EngineOptions` or `EngineHost`. Nothing else is needed:
-settings changes reach running sessions by themselves.
+`engine.rs` wraps the renderer each session makes in a `ProcessedRenderer`
+(`with_fx`, in `run()` and in the Linux stand-in `run()`), using the `FxHandle` that
+`AppService` hands to `EngineHost` at startup. Settings changes reach running sessions by
+themselves; nothing restarts.
 
 Notes:
-- The existing "direct compare" bypass in the capture loop skips the renderer, so it also
-  skips this chain. That is consistent: direct compare means plain stereo.
+- "Direct compare" skips the renderer, so it also skips this chain: direct compare means
+  plain stereo.
+- Apps that the mixer places at their own position (experimental, see
+  [app-mixer.md](app-mixer.md)) are added after the chain, so they do not pass through the
+  room stage, the Soundstage EQ or dynamics.
 - `ProcessedRenderer` adds delay only while the look-ahead limiter is on (look-ahead plus
   8 samples) or an impulse response is playing (one convolution block, 256 to 1024
-  samples). The current amount is in the meters as `addedLatencyMs`; the engine's own
-  latency figure does not include it yet.
+  samples). The current amount is in the meters as `addedLatencyMs` (shown as "Added
+  latency" on the Soundstage EQ page); the engine's own delay figure (`latencyMs`) does not
+  include it.
 
 ## Built-in room ("RoomPercent") and the room presets
 
@@ -156,8 +154,8 @@ Model:
   each way per block). Block 256 (up to 1 s), 512 (up to 3 s) or 1024 samples (longer). The
   dry signal is delayed by the same block so it stays aligned with the response.
 - Loading happens on the command thread (a few tens of ms for long files).
-- Another branch adds a general `dsp/convolve.rs`; this convolver is self-contained and can
-  be merged with it later.
+- This convolver (`dsp/ir.rs`) is self-contained; it does not use the general partitioned
+  convolver in `dsp/convolve.rs`. The two could be merged later.
 
 ### Soundstage EQ (`Processing.Eq`)
 
@@ -230,7 +228,7 @@ current EQ.
 
 ## Settings (settings.json)
 
-Two new keys, both optional (missing keys use defaults), PascalCase like the rest:
+Two keys, both optional (missing keys use defaults), PascalCase like the rest:
 
 - `Processing`: `Enabled`, `Eq` {`Enabled`, `Mode`, `Preset`, `Bands`, `GraphicGains`,
   `PreampDb`, `AutoPreamp`}, `Bass` {`Enabled`, `CrossoverHz`}, `Crossfeed` {`Enabled`,
@@ -325,4 +323,5 @@ response hand-over and release, zero allocations in `process`, spectrum stream, 
 patch/preset/file handling. `--selftest` has a short "processing chain" section.
 
 The allocation test installs a counting `#[global_allocator]` in test builds only
-(`dsp/fx/chain.rs`, `alloc_probe`). If another branch adds one, keep a single one.
+(`dsp/fx/chain.rs`, `alloc_probe`). It is the crate's only test allocator; other tests
+(for example in `dsp/hrtf.rs`) use it too, so do not add a second one.
