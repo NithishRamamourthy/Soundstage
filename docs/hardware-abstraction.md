@@ -73,9 +73,34 @@ How a row is resolved for the connected headset (`capabilities::resolve_one`):
   experimental.
 - **Not supported**: never enabled.
 
-The gate on `hp.*` commands uses only the model table: on a model where a feature is not
-verified (and the opt-in is off), the command is not sent and an `error` event explains why.
-On the WH-1000XM6 every command behaves exactly as before.
+The gate on `hp.*` commands (`capabilities::check`) uses only the model table: on a model
+where a feature is not verified (and the opt-in is off), the command is not sent and an
+`error` event explains why: `{"message", "code": "unverified_control", "feature"}` (`code`
+is `"unsupported"` for a feature the model does not support at all; no control command maps
+to one today). The command's reply is still `{"accepted": true}`, as for every `hp.*`
+command (docs/protocol.md). On the WH-1000XM6 every command behaves exactly as before.
+
+**Classic engine.** The C# engine has the same model check (`src/Soundstage.Engine/HeadphoneModels.cs`,
+a port of `models.rs` detection and the gate, with the same evidence, reasons and messages).
+It identifies the model the same way (reported model, else Bluetooth name), reads the same
+opt-in from settings.json (`Devices.AllowUnverified`, when it starts), and refuses with the
+same `error` event and code. It does not publish the capability table (`devices.*` answers
+`unknown_command`), so the Headphones page cannot grey controls out while it runs. Both
+engines print the gate's answer for every control command on the XM6, XM5, XM4, a model not
+in the table and an unknown one, with the opt-in off and on, in their self-tests, and the
+conformance suite requires the two transcripts to be identical.
+
+**Headphones page.** For each control the page reads the connected model's row from the
+`devices` event (`app/ui/hp-access.js`): *supported* shows it as before; *not verified* with
+the opt-in off greys it out (disabled, `aria-disabled`, described by a hint with the reason
+and a button that opens the Devices page; the button stays reachable with the keyboard and
+shows the full reason as a tooltip); *not verified* with the opt-in on shows it with a small
+"not verified" mark; *not supported* hides it. Without the table (classic engine, engine not
+ready, no headset in the event, model "unknown") the page behaves as before and the engine's
+refusal explains itself. Controls map to features as the gate does: noise card
+(`noiseControl`), equaliser (`eqPresets` and `equalizer`), speak-to-chat, DSEE, pause when
+taken off, device switches (`namedSwitches`), volume, connection priority, automatic power
+off and power off.
 
 Model detection (`models::identify`): the model string the headset reports wins; otherwise
 the Bluetooth name. Spaces, hyphens, underscores and case are ignored, so "LE_WH-1000XM5" and
@@ -153,7 +178,8 @@ Events:
 Capabilities in `engineInfo`: `devices.management`, `devices.capabilities`,
 `devices.batteryAlerts`, `devices.presets`.
 
-The classic C# engine does not implement `devices.*` (it answers `unknown_command`).
+The classic C# engine does not implement `devices.*` (it answers `unknown_command`), but it
+applies the same gate to `hp.*` commands (see [Capability evidence](#capability-evidence)).
 
 ## Settings
 
@@ -177,7 +203,7 @@ The classic C# engine does not implement `devices.*` (it answers `unknown_comman
 
 `Devices` is not part of configuration profiles (it is in the profile exclusion list), so
 applying a profile never changes device presets or the selection. The C# engine keeps the key
-unchanged when it saves.
+unchanged when it saves, and reads `AllowUnverified` from it for its own control gate.
 
 ## Adding a backend
 

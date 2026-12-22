@@ -130,10 +130,15 @@ PROFILE_HEAD = re.compile(r"^== ear profiles: (?P<n>\d+) ==$")
 PROFILE = re.compile(r"^(?P<name>\S.*?)\s+right source (?P<db>[+-]\d+\.\d) dB in the right ear, front/back up to (?P<fb>\d+\.\d) dB\s+(?P<ok>ok|FAILED)\s*$")
 
 
+# The model check on headphone control commands (both engines print one line per model and
+# opt-in state, listing every hp.* control command with "ok" or the refusal's error code).
+GATE = re.compile(r"^control gate (?P<model>.+?), unverified (?P<allow>off|on): (?P<answers>.+?)\s+(?P<ok>ok|FAILED)\s*$")
+
+
 def parse_selftest(text):
     """Turns a self-test transcript into comparable values; unknown lines are ignored, so
     either engine may print extra checks."""
-    out = {"cases": {}, "layout": [], "profiles": {}, "passed": False}
+    out = {"cases": {}, "layout": [], "profiles": {}, "gate": {}, "passed": False}
     section = None
     for raw in text.splitlines():
         line = raw.rstrip()
@@ -176,6 +181,10 @@ def parse_selftest(text):
         m = SPEED.search(line)
         if m:
             out["speed"] = (float(m.group("cpu")), float(m.group("peak")))
+        m = GATE.match(line)
+        if m:
+            out["gate"][(m.group("model"), m.group("allow"))] = m.group("answers")
+            continue
         m = PROFILE.match(line)
         if m and section == "profiles":
             out["profiles"][m.group("name").strip()] = (float(m.group("db")), float(m.group("fb")))
@@ -252,6 +261,14 @@ def compare_selftests(rust, classic, res):
         gap = abs(rust["speed"][1] - classic["speed"][1])
         res.add("parity", f"self-test: 7.1 room render output peak within {TOL['peak']}", gap <= TOL["peak"],
                 f"rust {rust['speed'][1]} / classic {classic['speed'][1]} (CPU: rust {rust['speed'][0]}%, classic {classic['speed'][0]}%, not compared)")
+
+    # Both engines refuse the same headphone controls on the same models, with the same
+    # error code, and let them through once unverified controls are allowed.
+    gate_diff = sorted(k for k in set(rust["gate"]) | set(classic["gate"]) if rust["gate"].get(k) != classic["gate"].get(k))
+    xm5_off = classic["gate"].get(("WH-1000XM5", "off"), "")
+    res.add("contract", "self-test: headphone control gate (models x unverified off/on) identical",
+            not gate_diff and len(classic["gate"]) >= 10 and "hp.noise unverified_control" in xm5_off,
+            f"{len(rust['gate'])} rust / {len(classic['gate'])} classic lines; differing: {gate_diff}")
 
     res.add("contract", "self-test: same number of ear profiles", rust.get("profile_count") == classic.get("profile_count"),
             f"rust {rust.get('profile_count')} / classic {classic.get('profile_count')}")

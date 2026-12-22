@@ -284,8 +284,10 @@ The same data as the `profile.list` result, after each change.
 
 ### `error`, `fatal`, `bye`
 
-- `error`: `{"message": "…"}`, sometimes with a `code` (`settings_unreadable`). Something failed that the user should
-  know about.
+- `error`: `{"message": "…"}`, sometimes with a `code`: `settings_unreadable`, or `unverified_control` (with
+  `feature`, the capability id) when a headphone control was not sent because it is not verified on the connected
+  model and *Allow unverified controls* is off ([hardware-abstraction.md](hardware-abstraction.md#capability-evidence)).
+  Something failed that the user should know about.
 - `fatal` (classic engine): `{"message": "…"}` just before the process exits on an unhandled exception.
 - `bye`: `null`, the last event after `shutdown`.
 
