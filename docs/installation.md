@@ -40,15 +40,15 @@ Run `Soundstage-Setup.exe`.
   .NET runtime and bundled head tracker. Nothing else needs installing.
 - Coming from 0.1.x (the `.msi`): uninstall that first. Settings are kept.
 
-**Upgrade:** when a newer version is out, the title bar shows **Update to vX.Y.Z**. Click it
-(or Settings > General > **Update and restart**) and confirm. Soundstage downloads the
-installer from GitHub, checks its signature, closes, installs the new version and opens it
-again. Spatial audio stops for a few seconds and your settings are kept. No administrator
-rights are needed. If the pill reads **Update available** instead, your version can't
-update itself (0.7.1 and earlier, or a release made before update signing was set up):
-the pill opens the release page, where you download and run the newer installer over the
-old one. You only need to do that once. See [releasing.md](releasing.md) for how updates
-are signed.
+**Upgrade:** when a newer version is out, the title bar shows **Update available**. It
+opens the release page, where you download the new `Soundstage-Setup.exe` and run it over
+the old version; your settings are kept and no administrator rights are needed.
+
+Soundstage can also update itself in one click (**Update to vX.Y.Z**, or Settings > General >
+**Update and restart**: it downloads the installer, checks its signature, installs it and
+reopens). That only works once releases are signed with the project's update key, which is
+not set up yet ([releasing.md](releasing.md)); the first signed release will say so, and
+copies older than it update by hand once more.
 
 **Uninstall:** Settings > Apps > Installed apps > Soundstage. The settings file and logs
 stay behind (see below); delete them by hand for a clean removal.
@@ -61,7 +61,7 @@ the licence files). The portable build uses the same settings file as the instal
 
 The portable copy can't update itself. When a newer version is out, its pill reads
 **Download vX.Y.Z** and opens the release page. Unzip the new `Soundstage-portable.zip`
-over the folder after you exit Soundstage, or switch to the installer for one-click updates.
+over the folder after you exit Soundstage, or switch to the installer.
 
 ## A virtual playback device
 

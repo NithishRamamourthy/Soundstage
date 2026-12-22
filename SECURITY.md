@@ -19,13 +19,13 @@ Fixes go into the next release; only the latest release is supported.
 
 - **No telemetry, analytics or crash reporting.** Soundstage sends nothing about you or your use of it anywhere.
 - **Update check (opt-out).** At startup the running engine sends one HTTPS GET to
-  `https://api.github.com/repos/NithishRamamourthy/soundstage/releases/latest`, with the user agent `Soundstage` and
+  `https://api.github.com/repos/NithishRamamourthy/Soundstage/releases/latest`, with the user agent `Soundstage` and
   no other identifying data, to see whether a newer release exists. GitHub sees your IP address, as with any web
   request. Turn it off with **Check for updates** in Settings (`CheckForUpdates` in settings.json). Failures are
   ignored: offline, the "update available" link simply never appears.
 - The only link the app opens from that answer is a release page of this repository
-  (`https://github.com/NithishRamamourthy/soundstage/releases/…`); both engines and the shell check the prefix.
-- **One-click updates (installed copy, after you confirm).** When you click **Update to vX.Y.Z**, the shell uses
+  (`https://github.com/NithishRamamourthy/Soundstage/releases/…`); both engines and the shell check the prefix.
+- **One-click updates (installed copy, after you confirm; only for releases signed with the project's update key, which is not set up yet).** When you click **Update to vX.Y.Z**, the shell uses
   Tauri's updater plugin to fetch
   `https://github.com/NithishRamamourthy/Soundstage/releases/latest/download/latest.json`. After you confirm, it
   downloads the `Soundstage-Setup.exe` that file names from the GitHub release. The installer must carry a valid
