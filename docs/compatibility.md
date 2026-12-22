@@ -51,11 +51,12 @@ Notes:
 | Windows 11 x64 | Target platform. Implemented, hardware testing pending. |
 | Windows 10 x64 | Not targeted; not tested. |
 | Windows on Arm | Not built (x64 binaries only). |
-| Virtual devices: Virtual Audio Driver, Steam Streaming Speakers | Recognised by name; hardware testing pending. |
-| Other virtual devices (Voicemeeter, ...) | Should work with a 32-bit float format; unverified. |
-| Capture or output device without a 32-bit float shared-mode format | Not supported ("...Windows format is not 32-bit float."). |
+| Virtual devices: Virtual Audio Driver, Steam Streaming Speakers | Recognised by name and picked automatically; hardware testing pending. The Virtual Audio Driver's channel count is not documented by its project, so surround on it is unverified. |
+| Other virtual devices (Voicemeeter, ...) | Should work with a 16, 24 or 32-bit shared-mode format; unverified. |
+| Shared-mode formats | Rust engine: 16, 24 and 32-bit PCM and 32-bit float (tested offline); 8-bit, 64-bit float, 20-bit and compressed formats are refused ("...'s Windows format is not supported. Pick 16, 24 or 32-bit in Windows sound settings."). Classic engine: 32-bit float only. |
+| Per-app capture (process loopback) for the mixer's separated apps | Windows build 20348 or later; experimental, hardware testing pending ([app-mixer.md](app-mixer.md)). |
 | Stereo, quad, 5.1, 7.1, height channels (from the channel mask) | Implemented and tested offline. |
-| Sample rates | The renderer runs at the capture device's rate and resamples to the output's; HRIRs are resampled on load (HRIR loading is unit-tested at 44.1, 48 and 96 kHz; playback at other rates is unverified). |
+| Sample rates | The renderer runs at the capture device's rate and resamples to the output's; HRIRs are resampled on load (HRIR loading is unit-tested at 44.1, 48 and 96 kHz; the Rust engine's resampler is unit-tested from 44.1, 48, 88.2, 96 and 192 kHz sources; playback on real devices is unverified). |
 | Bluetooth adapters | Any Windows-supported adapter with RFCOMM; unverified. |
 | Microsoft Edge WebView2 | Part of Windows 11; the installer fetches it if missing. |
 
@@ -64,4 +65,4 @@ Notes:
 | Engine | Status |
 |---|---|
 | Rust engine (default) | Implemented, hardware testing pending |
-| Classic C# engine (fallback, Settings > Audio engine) | Implemented, hardware testing pending; uses the bundled sony-head-tracker 2.2.0 |
+| Classic C# engine (fallback, Settings > Audio engine) | Implemented, hardware testing pending; uses the bundled sony-head-tracker 2.2.0. Has fewer features than the Rust engine (see [known-limitations.md](known-limitations.md#engines-and-settings)). |

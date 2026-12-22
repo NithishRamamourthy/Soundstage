@@ -190,4 +190,5 @@ Events:
 - Only the SSHR pack format is accepted; SOFA files must be converted first (as
   `tools/ear-profiles/build.py` does for SADIE II). There is no in-engine SOFA reader.
 - User profiles are known only to the Rust engine.
-- The app UI has no import/export screen yet; the commands are ready for it.
+- The HRTF library page imports and exports through a typed or pasted absolute path; the
+  app has no file picker.

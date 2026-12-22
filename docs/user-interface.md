@@ -6,7 +6,8 @@ to the page and owns the tray, the system-wide shortcuts and the few files the w
 write. This page describes the window as the user sees it and how it is put together.
 
 Status: implemented and checked with the static checks and a scripted run of the browser
-preview. **Not yet tested in the real app on Windows**, with real devices or headphones.
+preview. The 0.7 interface has **not yet been tested by the project in the real app on
+Windows** with real devices or headphones.
 
 ## Sections
 
@@ -287,8 +288,8 @@ rustc --edition 2021 --test src/files.rs -o /tmp/files && /tmp/files
 ```
 
 The three shell modules use only the standard library so their tests run without the
-Tauri toolchain (which needs WebView2 or WebKitGTK); `cargo test` in `app/src-tauri` on
-Windows should run them as well (not run here, and CI does not run it yet).
+Tauri toolchain (which needs WebView2 or WebKitGTK); CI's `checks` job runs them this way.
+`cargo test` in `app/src-tauri` on Windows should run them as well, but CI does not run it.
 
 ## Known limitations
 
@@ -297,6 +298,7 @@ Windows should run them as well (not run here, and CI does not run it yet).
   folder are reasoned, not observed.
 - The window cannot tell which app holds a shortcut Windows refuses; it only reports that
   one does.
-- Import paths are typed or pasted; there is no file picker.
+- Import and export paths (profiles, EQ files, impulse responses, ear profiles) are typed
+  or pasted; there is no file picker.
 - Sign conventions of the head pose drawing (pitch up, roll right) follow the engine's
   angles as documented; they have not been checked against real head movement.

@@ -95,8 +95,9 @@ page.
 
 - Improve what is there; do not rewrite working parts without a reason.
 - The Rust code is not rustfmt-formatted yet; match the surrounding style by hand and do not
-  reformat whole files (it would conflict with parallel work). A single formatting commit
-  will follow the wave-1 integration, after which `cargo fmt --check` becomes blocking.
+  reformat whole files (it would conflict with parallel work). The plan is one formatting
+  commit, after which `cargo fmt --check` becomes blocking in CI (see
+  [testing.md](testing.md#ci)).
 - Real-time audio paths: no allocation, blocking locks, file I/O or logging inside audio
   loops.
 - Keep `settings.json` compatible with both engines: never rename or drop keys.

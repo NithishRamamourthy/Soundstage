@@ -73,7 +73,9 @@ window (WebView2, app/ui) --Tauri IPC--> shell (app/src-tauri) --stdin/stdout pi
 
 ## Files
 
-- Everything lives in `%AppData%\Soundstage` (settings, profiles, backups) and the app's log folder.
+- Everything lives in `%AppData%\Soundstage` (settings, profiles, backups, imported ear profiles, listening test
+  results) and the app's log folder; the shell keeps its shortcuts in its own config folder and saves reports under
+  `Documents\Soundstage`.
 - Writes are atomic (a temporary file in the same folder, then a rename), so a crash never leaves half a file.
 - A settings file that cannot be read is copied aside (`settings.corrupt-<time>.json`) and reported, never silently
   discarded. Unknown keys are preserved by both engines.
@@ -83,6 +85,12 @@ window (WebView2, app/ui) --Tauri IPC--> shell (app/src-tauri) --stdin/stdout pi
 - **Profile import/export paths** must be absolute, end in `.json`, contain no `..` and not be network (UNC) or
   device paths. Imports are capped at 256 KiB and must be valid Soundstage profiles; their app-only keys are
   dropped. Exports go only into an existing folder and never replace a file that is not itself a Soundstage profile.
+- **Other files the user names** (EQ files, WAV impulse responses, ear profile packs) go through the same kind of
+  checks: absolute path, no `..`, no device namespaces or reserved names, the right extension, a regular file and a
+  size limit ([dsp-and-room.md](docs/dsp-and-room.md), [hrtf-library.md](docs/hrtf-library.md)). An imported ear
+  profile is copied into Soundstage's own folder under a name Soundstage chooses.
+- **Listening test results** hold the test plan, each trial's target and answer, and the result; no audio
+  ([calibration.md](docs/calibration.md#results-history)). At most 50 are kept.
 
 ## Elevation and Windows changes
 
@@ -91,8 +99,13 @@ window (WebView2, app/ui) --Tauri IPC--> shell (app/src-tauri) --stdin/stdout pi
   driver. In the Rust engine the elevated step runs Soundstage's own engine program with `--repair-tracker`; the
   classic engine runs the bundled `sony-head-tracker.exe repair`, which asks for the permission itself. Nothing else
   runs elevated.
-- With **Auto switch output** on, Soundstage changes the Windows default playback device while spatial audio is on
-  and restores it afterwards.
+- With **Switch the Windows output for me** on (`AutoSwitchOutput`), Soundstage changes the Windows default playback
+  device while spatial audio is on and restores it afterwards.
+- The **App mixer** (Rust engine) changes other apps' Windows session volume and mute when you ask it to. Solo mutes
+  the other sessions, records what it changed first, and undoes exactly that, also after a crash. Separating an app
+  (experimental) captures that app's audio with Windows process loopback, only while spatial audio runs; the audio
+  stays in memory and is played to your headphones, never stored or sent
+  ([app-mixer.md](docs/app-mixer.md)).
 - **Start with Windows** adds a per-user startup entry through Tauri's autostart plugin, only when turned on.
 
 ## Bundled third-party code

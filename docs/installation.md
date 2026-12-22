@@ -73,9 +73,11 @@ to the headphones. Any of these works:
   release, then in Device Manager choose *Action > Add legacy hardware*, *Have Disk...* and
   pick `VirtualAudioDriver.inf`. It adds a speaker called **Virtual Audio Driver** (and a
   microphone, *Virtual Mic Driver*, which Soundstage does not use). Capture the speaker;
-  Soundstage picks it automatically if it finds it. Its project describes the latest
-  release as signed; its earlier builds needed Windows test signing turned on, so use the
-  latest release. Installing a driver needs administrator rights.
+  Soundstage picks it automatically if it finds it. Its README describes it as a beta and
+  says a test-signed build needs Windows test signing turned on (a production-signed build
+  does not); check the notes of the release you download. Its README does not say how many
+  channels the speaker supports, so 5.1 or 7.1 on it is unverified. Installing a driver
+  needs administrator rights.
 - **Steam Streaming Speakers** (installed with Steam): picked automatically when present.
 - Other virtual devices (Voicemeeter and similar) work if they offer a shared-mode format
   (16, 24 or 32-bit, any common sample rate).
@@ -87,7 +89,8 @@ which opens the Windows Sound panel (select the device, Configure, choose the la
 ## First start
 
 1. Pair and connect the headphones (Windows Settings > Bluetooth & devices).
-2. In Soundstage, choose the headphones and the device to capture under Devices.
+2. In Soundstage, choose the headphones and the device to capture (the setup guide on first
+   start asks for both; later, the Devices card on the Spatial audio page).
 3. Leave **Switch the Windows output for me** on (Soundstage makes the virtual device the
    Windows output while spatial audio is on and switches back afterwards), or set the output
    yourself in Windows sound settings.
@@ -100,6 +103,9 @@ which opens the Windows Sound panel (select the device, Configure, choose the la
 |---|---|
 | Settings (both engines) | `%AppData%\Soundstage\settings.json` |
 | Engine log | `%LocalAppData%\io.github.nithishramamourthy.soundstage\logs\engine.log` |
+| Profiles, imported ear profiles, listening test results (Rust engine) | `%AppData%\Soundstage\profiles`, `...\ear-profiles`, `...\calibration` |
+| Keyboard shortcuts | `%AppData%\io.github.nithishramamourthy.soundstage\shortcuts.json` |
+| Saved diagnostic reports, exported profiles (default) | `Documents\Soundstage` |
 | Classic engine's unpacked head tracker | `%LocalAppData%\Soundstage\tools` |
 | Start with Windows | per-user startup entry made by the app when the option is on |
 
