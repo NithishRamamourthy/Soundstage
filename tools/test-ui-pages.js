@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Unit tests for the pure parts of the page modules (app/ui/pages): the diagnostics
-// troubleshooting rules and report privacy, and the profiles name and path checks.
+// troubleshooting rules and report privacy, the profiles name and path checks, and the
+// Headphones page's control states (hp-access.js) with the browser preview's devices data
+// (pages/preview-data.js) for each previewed model, and automatic switching rule edits.
 // Node only, no packages: node tools/test-ui-pages.js [path/to/app/ui]
 "use strict";
 const fs = require("fs");
@@ -48,5 +50,54 @@ ok(rep.state.devices[0].id.startsWith("dev-"), "device id hashed");
 ok(P.nameProblem("CON") && P.nameProblem("a.") && P.nameProblem("x/y") && !P.nameProblem("Late night"), "profile name rules");
 ok(P.pathProblem("relative.json") && P.pathProblem("C:\\a\\..\\b.json") && P.pathProblem("\\\\srv\\s\\a.json") && P.pathProblem("C:\\a\\b.txt") && !P.pathProblem("C:\\Users\\x\\Documents\\Soundstage\\Music.json"), "path rules");
 ok(P.joinPath("C:\\Users\\x\\Documents\\Soundstage", P.fileName("My: mix")) === "C:\\Users\\x\\Documents\\Soundstage\\My_ mix.json", "export path");
+ok(P.exeName("Game") === "game.exe" && P.exeName(" Discord.EXE ") === "discord.exe" && P.exeName("C:\\x\\a.exe") === null && P.exeName("") === null && P.exeName(".exe") === null && P.exeName("x".repeat(129)) === null, "auto rule app names match the engine");
+let w = P.withRule([{ app: "game.exe", profile: "Gaming", missing: false }], "Discord", "Communication");
+ok(w.rules && w.rules.length === 2 && w.rules[1].app === "discord.exe" && !("missing" in w.rules[0]), "auto rule added at the end, without display fields");
+ok(P.withRule(w.rules, "GAME.exe", "Music").error && P.withRule([], "a/b", "Music").error && P.withRule([], "a", "").error, "auto rule refusals (repeat, folder, no profile)");
+ok(P.withRule(Array.from({ length: 32 }, (_, i) => ({ app: "a" + i + ".exe", profile: "P" })), "b", "P").error, "at most 32 auto rules");
+const mv = P.moveRule(w.rules, 1, -1);
+ok(mv[0].app === "discord.exe" && mv[1].app === "game.exe" && w.rules[0].app === "game.exe", "auto rule moved up without changing the original");
+ok(P.moveRule(w.rules, 0, -1)[0].app === "game.exe" && P.moveRule(w.rules, 1, 1)[1].app === "discord.exe", "auto rule moves stop at the ends");
+// Headphones page: which controls are normal, greyed out, marked or hidden (hp-access.js).
+vm.runInContext(fs.readFileSync(path.join(ui, "hp-access.js"), "utf8"), ctxv);
+const HA = win.HpAccess;
+const caps = (status) => [{ id: "noiseControl", status, reason: "Not verified on this model." }, { id: "volume", status: "supported", reason: "" }];
+const dev = (model, status, allow) => ({ model, current: { model }, allowUnverified: allow, capabilities: caps(status) });
+ok(HA.forFeature(null, "noiseControl").state === "normal" && HA.forFeature({}, "noiseControl").state === "normal", "no capability table: controls behave as before");
+ok(HA.forFeature({ capabilities: "x" }, "noiseControl").state === "normal" && HA.forFeature({ model: "WH-1000XM5", current: {}, capabilities: [null, 3] }, "noiseControl").state === "normal", "malformed data does not throw");
+ok(HA.forFeature(dev("unknown", "unverified", false), "noiseControl").state === "normal", "unknown model: unchanged");
+ok(HA.forFeature(Object.assign(dev("WH-1000XM5", "unverified", false), { current: null }), "noiseControl").state === "normal", "no headset in the devices data: unchanged");
+ok(HA.forFeature(dev("WH-1000XM6", "supported", false), "noiseControl").state === "normal", "supported: normal");
+const blocked = HA.forFeature(dev("WH-1000XM5", "unverified", false), "noiseControl");
+ok(blocked.state === "blocked" && /WH-1000XM5/.test(HA.hintText(blocked)) && /Not verified/.test(HA.tipText(blocked)), "unverified and not allowed: greyed out with the reason");
+const marked = HA.forFeature(dev("WH-1000XM4", "unverified", true), "noiseControl");
+ok(marked.state === "unverified" && /allowed unverified/.test(HA.tipText(marked)), "unverified and allowed: marked");
+ok(HA.forFeature(dev("WH-1000XM6", "unsupported", false), "noiseControl").state === "hidden", "unsupported: hidden");
+ok(HA.forFeature(dev("WH-1000XM5", "unverified", false), "missingFeature").state === "normal", "a feature the table does not list: unchanged");
+ok(HA.combine([{ state: "normal" }, { state: "blocked" }]).state === "blocked" && HA.combine([{ state: "hidden" }, { state: "unverified" }]).state === "unverified" && HA.combine([{ state: "hidden" }, { state: "hidden" }]).state === "hidden", "combined groups");
+ok(Object.keys(HA.COMMAND_FEATURE).length === 13 && HA.COMMAND_FEATURE["hp.eqBands"] === "equalizer", "every control command maps to a capability");
+// The browser preview's devices data, for each previewed model.
+function previewFor(model, allow) {
+  const R = {}, events = [], subs = {};
+  let gate = null;
+  const B = { preview: true, previewResponders: R, previewModel: model, previewAllowUnverified: allow, previewEmit: (t, d) => events.push([t, d]),
+    on: (t, fn) => { (subs[t] = subs[t] || []).push(fn); return () => {}; }, setPreviewHpGate: (fn) => { gate = fn; } };
+  const pw = { Bridge: B, HpAccess: HA };
+  const pctx = vm.createContext({ window: pw, console, JSON, Math, Object, Array, String, Number, setTimeout: (fn) => fn(), clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {}, performance: { now: () => 0 }, Promise, Error, URLSearchParams, Float32Array, Float64Array, Map, Set, Date });
+  vm.runInContext(fs.readFileSync(path.join(ui, "pages", "preview-data.js"), "utf8"), pctx);
+  return { R, events, gate: (cmd) => gate && gate(cmd) };
+}
+let pv = previewFor("WH-1000XM6", false);
+ok(HA.forFeature(pv.R["devices.list"](), "noiseControl").state === "normal" && !pv.gate("hp.noise"), "preview XM6: controls normal and sent");
+ok(pv.events.some((e) => e[0] === "devices"), "preview sends a devices event");
+pv = previewFor("WH-1000XM5", false);
+ok(HA.forFeature(pv.R["devices.list"](), "volume").state === "blocked", "preview XM5: greyed out");
+ok((pv.gate("hp.volume") || {}).code === "unverified_control" && !pv.gate("hp.connect"), "preview XM5: refused with the engine's error code");
+pv.R["devices.setAllowUnverified"]({ on: true });
+ok(HA.forFeature(pv.R["devices.list"](), "volume").state === "unverified" && !pv.gate("hp.volume"), "preview XM5 with unverified allowed: marked and sent");
+ok(pv.R["devices.list"]().capabilities.find((c) => c.id === "headTracking").status === "supported", "preview XM5: head tracking supported as in the table");
+pv = previewFor("WF-1000XM5", true);
+ok(HA.forFeature(pv.R["devices.list"](), "noiseControl").state === "unverified" && pv.R["devices.list"]().modelInTable === false, "preview model not in table, allowed: marked");
+ok(pv.R["devices.list"]().capabilities.find((c) => c.id === "firmwareUpdate").status === "unsupported", "preview: firmware update never offered");
 console.log(fails ? "test-ui-pages: FAIL (" + fails + ")" : "test-ui-pages: PASS");
 process.exit(fails ? 1 : 0);

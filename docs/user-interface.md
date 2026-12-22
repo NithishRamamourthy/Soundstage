@@ -23,7 +23,7 @@ left out of the sidebar, never shown empty.
 | Sound | Soundstage EQ | `pages/eq.js` | Soundstage's own processing, separate from the headphones' EQ |
 | | App mixer | `pages/mixer.js` | |
 | | Room acoustics | `pages/room.js` | |
-| Hardware | Headphones | built in | The headphones' own controls |
+| Hardware | Headphones | built in | The headphones' own controls; controls not verified on the connected model are greyed out (below) |
 | | Devices | `pages/devices.js` | |
 | | HRTF library | `pages/hrtf.js` | |
 | | Calibration | `pages/calibration.js` | |
@@ -101,6 +101,24 @@ demand (**Check now**, which also works with Check for updates off) or installs
 (no signed update on the release, network, signature), a dialog explains why and offers
 the release page. The installer opens the new version afterwards, with the window shown
 even when Soundstage had started in the tray.
+
+## Headphones page and unverified controls
+
+The Headphones page shows each control according to the connected model's capability table
+(the Rust engine's `devices` event; `hp-access.js` decides, `app.js` applies it):
+
+| Capability | Control |
+|---|---|
+| Supported | Shown as before |
+| Not verified, *Allow unverified controls* off | Greyed out: disabled with `aria-disabled`, and a hint under it ("Not verified on the WH-1000XM5, so Soundstage does not send it.") with a button, **Allow unverified controls on the Devices page**, that opens the Devices page. The disabled control is described by the hint; Tab reaches the button, which shows the full reason as a tooltip |
+| Not verified, allowed | Shown with a small "not verified" mark (focusable, the reason as its tooltip) |
+| Not supported | Hidden |
+
+Without the table (classic engine, engine not ready, model not identified) every control
+behaves as before. The table arrives with every headphones change; the page asks for it
+(`devices.list`) when it opens if it has not come yet, and forgets it when the engine stops
+or a different engine starts. The engines refuse such a control anyway, with an error toast
+(code `unverified_control`).
 
 Actions that cannot be undone ask first, in one dialog: powering off the headphones,
 deleting a profile, saving the current settings over a profile, resetting the shortcuts or
@@ -212,6 +230,17 @@ connected, appear as toasts), Save current (asked first), Duplicate, Rename, Exp
 Delete (asked first), and a New profile form (from the current settings or the defaults).
 Names are checked against the engine's rules before they are sent.
 
+The **Automatic switching** card (shown only when the engine reports `profiles.auto`, so
+not with the classic engine) has an on/off switch, the current state ("Switched to Gaming
+because game.exe is playing", "Waiting" after a profile was chosen by hand, a problem such
+as a deleted profile), the rules in priority order (change a rule's profile, move it up or
+down, remove it; a rule whose app is playing now is marked), a form to add a rule (type an
+executable name or pick one of the apps that have an audio session now, with Refresh apps
+to look again) and what to switch to when the app stops (a profile, or "the profile and
+settings from before"). It uses `profile.autoGet` / `profile.autoSet` and follows the
+`autoProfile` event and `state.autoProfile`; see
+[configuration.md](configuration.md#automatic-switching) for the behaviour.
+
 There is no file dialog: export writes to `Documents\Soundstage\<name>.json` by default
 (the shell creates the folder and reports its path; the path can be edited), and import
 takes a pasted absolute path (in File Explorer, Shift + right-click > Copy as path). The
@@ -276,7 +305,11 @@ both and fires each event once, under its protocol name; `engineInfo` also fires
 
 Opening `app/ui/index.html` in a browser (or serving `app/ui`) runs the page without the
 shell, with made-up values from `bridge.js`: devices, headphones, a moving head, status,
-tracking, diagnostics, health and in-memory profiles. Page modules show a **Preview**
+tracking, diagnostics, health and in-memory profiles. `?model=xm5` (or `xm4`, `wf` for a
+model not in the table; default `xm6`) previews other headphones, with the capability table
+from `pages/preview-data.js` and the engine's refusal of unverified controls, so the
+Headphones page's greyed-out state can be seen; `?unverified=1` starts with *Allow unverified
+controls* on (the Devices page switch changes it too). Page modules show a **Preview**
 badge. Page workers can add their own preview data in `pages/preview-data.js`, which is
 loaded only in the preview, through two hooks:
 
@@ -296,7 +329,7 @@ is downloaded by the browser instead.
 ```sh
 for f in app/ui/*.js app/ui/pages/*.js; do node --check "$f"; done
 python3 tools/check-ui.py        # ids, references, page modules, page CSS scoping
-node tools/test-ui-pages.js      # troubleshooting rules, report privacy, profile name/path checks
+node tools/test-ui-pages.js      # troubleshooting rules, report privacy, profile name/path checks, Headphones control states, auto rule edits
 cd app/src-tauri
 rustc --edition 2021 --test src/shortcuts.rs -o /tmp/shortcuts && /tmp/shortcuts
 rustc --edition 2021 --test src/forward.rs -o /tmp/forward && /tmp/forward

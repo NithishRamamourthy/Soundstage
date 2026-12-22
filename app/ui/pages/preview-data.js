@@ -1,4 +1,4 @@
-// Browser preview only: made-up engine answers for the speakers, eq, room and hrtf pages,
+// Browser preview only: made-up engine answers for the speakers, eq, room, hrtf and devices pages,
 // so their design can be worked on in a plain browser without Windows or the engine.
 // Nothing here runs inside the Soundstage app: it registers only when bridge.js runs its
 // preview (window.Bridge.preview === true) and offers the preview hooks
@@ -261,4 +261,71 @@
   R["room.compare"] = (a) => { compare = !!a.on; return fxData(); };
   R["room.importIr"] = notInPreview;
   R["room.clearIr"] = () => fxData();
+
+  // ------------------------------------------------------------ devices.*
+  // The capability table the Rust engine publishes for the connected model (engine/src/hal,
+  // docs/hardware-abstraction.md), for the model bridge.js previews (?model=xm5 and so on),
+  // so the Devices page and the Headphones page's greyed-out controls can be seen in every
+  // state. The statuses follow hal/models.rs; nothing here claims more than that table.
+  const FEATURES = [
+    ["battery", "Battery level", true], ["codec", "Codec reporting", true], ["firmware", "Firmware version", true],
+    ["noiseControl", "Noise control modes"], ["ambientLevel", "Ambient sound level"], ["focusOnVoice", "Focus on voice"],
+    ["autoAmbient", "Adaptive ambient level"], ["equalizer", "Headphone equalizer bands"], ["eqPresets", "Headphone equalizer presets"],
+    ["dsee", "DSEE upscaling"], ["speakToChat", "Speak-to-chat"], ["pauseWhenRemoved", "Pause when taken off"],
+    ["autoPowerOff", "Automatic power off"], ["connectionPriority", "Connection quality priority"], ["volume", "Headphone volume"],
+    ["namedSwitches", "Device switches"], ["multipoint", "Multipoint (2 devices)"], ["touchControls", "Touch controls"],
+    ["headTracking", "Head tracking sensor", true], ["powerOff", "Power off"], ["firmwareUpdate", "Firmware update"],
+  ];
+  const COMMAND_FEATURE = (window.HpAccess && window.HpAccess.COMMAND_FEATURE) || {};
+  const model = B.previewModel || "WH-1000XM6";
+  const inTable = ["WH-1000XM6", "WH-1000XM5", "WH-1000XM4"].includes(model);
+  const devicesState = { allowUnverified: !!B.previewAllowUnverified, connected: true, selection: "auto" };
+  function tableEntry(id) {
+    if (id === "firmwareUpdate") return ["unsupported", "Not implemented: no documented, safe firmware update protocol is known. Update with Sony's own app."];
+    if (model === "WH-1000XM6") return ["supported", "Written and checked against this model's published protocol tables."];
+    if (model === "WH-1000XM5" && id === "headTracking") return ["supported", "The ported sony-head-tracker documents its axis convention as correct for the WH-1000XM5 and later; detected at runtime."];
+    if (inTable) return ["unverified", "Not verified on this model"];
+    return ["unverified", "Model not in the compatibility table; not verified on this model"];
+  }
+  function capabilities() {
+    return FEATURES.map(([id, label, readOnly]) => {
+      const [status, why] = tableEntry(id);
+      const live = devicesState.connected && id !== "headTracking";
+      const enabled = live && (status === "supported" || (status === "unverified" && devicesState.allowUnverified));
+      const reason = status === "unverified"
+        ? why.replace(/\.?$/, ".") + (enabled ? " Enabled because unverified controls are allowed." : "")
+        : status === "supported" ? "Reported by the headphones. " + why : why;
+      return { id, label, status, enabled, reported: devicesState.connected ? id !== "firmwareUpdate" : null, readOnly: !!readOnly, reason };
+    });
+  }
+  function devicesData() {
+    const device = { id: "3f1c0a9b7d2e4c51", name: model, vendor: "sony", model, modelInTable: inTable, connected: devicesState.connected, active: devicesState.connected, selected: false, address: "\u2022\u2022:\u2022\u2022:\u2022\u2022:\u2022\u2022:AB:CD" };
+    return {
+      selection: devicesState.selection, devices: [device], connected: devicesState.connected, connecting: false, status: devicesState.connected ? "Connected" : "Headphones disconnected.",
+      current: devicesState.connected ? { id: device.id, name: model, vendor: "sony", model, reportedModel: model, firmware: "3.1.5", codec: "LDAC", codecReported: true, battery: 82, charging: false, address: device.address } : null,
+      model, modelInTable: inTable, capabilities: capabilities(), allowUnverified: devicesState.allowUnverified,
+      batteryAlerts: { enabled: true, thresholds: [20, 10], hysteresis: 5 }, presets: [], presetDevice: device.id,
+      firmwareUpdate: { supported: false, reason: tableEntry("firmwareUpdate")[1] },
+    };
+  }
+  const emitDevices = () => setTimeout(() => emit("devices", devicesData()), 10);
+  // The engine sends `devices` with every `headphones` event.
+  B.on("headphones", (h) => { const on = !!(h && h.connected); if (on !== devicesState.connected) devicesState.connected = on; emitDevices(); });
+  // The engine's model check on hp.* commands (capabilities::check), with its error code.
+  if (typeof B.setPreviewHpGate === "function") {
+    B.setPreviewHpGate((cmd) => {
+      const f = COMMAND_FEATURE[cmd];
+      if (!f || devicesState.allowUnverified || tableEntry(f)[0] === "supported") return null;
+      return { message: tableEntry(f)[1].replace(/\.$/, "") + " (" + model + "). Allow unverified controls on the Devices page to try it anyway.", code: "unverified_control", feature: f };
+    });
+  }
+  R["devices.list"] = () => devicesData();
+  R["devices.capabilities"] = () => ({ model, modelInTable: inTable, capabilities: capabilities() });
+  R["devices.select"] = (a) => { devicesState.selection = a.deviceId || a.id || "auto"; emitDevices(); return { selection: devicesState.selection }; };
+  R["devices.setAllowUnverified"] = (a) => { devicesState.allowUnverified = !!a.on; emitDevices(); return { allowUnverified: devicesState.allowUnverified }; };
+  R["devices.setBatteryAlerts"] = (a) => ({ enabled: a.enabled !== false, thresholds: Array.isArray(a.thresholds) ? a.thresholds : [20, 10] });
+  R["devices.savePreset"] = notInPreview;
+  R["devices.applyPreset"] = notInPreview;
+  R["devices.deletePreset"] = notInPreview;
+  emitDevices();
 })();

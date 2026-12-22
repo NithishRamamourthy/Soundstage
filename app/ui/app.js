@@ -8,6 +8,8 @@
 
   let state = null;
   let hp = null;
+  // The Rust engine's `devices` event (capability table of the connected model), or null.
+  let hpDevices = null;
 
   // ------------------------------------------------------------------ helpers
 
@@ -484,7 +486,7 @@
   }
   function updateAmbientRow(mode) {
     mode = mode || (hp && hp.noise.mode);
-    const enabled = mode === "ambient" && !$("autoAmbient").checked;
+    const enabled = mode === "ambient" && !$("autoAmbient").checked && $("noiseCard").dataset.access !== "blocked";
     $("ambientLevel").disabled = !enabled;
     $("ambientRow").classList.toggle("disabled", !enabled);
   }
@@ -517,6 +519,7 @@
   const bandValues = () => $$("#eqBands .vslider").map((el) => +el.dataset.value);
 
   function setBand(el, value, user) {
+    if (user && $("eqCard").dataset.access === "blocked") return;
     const max = +el.dataset.max;
     value = Math.max(0, Math.min(max, Math.round(value)));
     if (!user && isBusy(el)) return;
@@ -690,7 +693,120 @@
       fillSelect($("autoPowerOff"), codes.map((c) => ({ value: c, label: APO[c] })), h.autoPowerOff);
     }
     $("systemCard").hidden = h.volume < 0 && h.priority < 0 && h.autoPowerOff < 0;
+    applyAccess();
   }
+
+  // What the connected model supports (hp-access.js): controls the engine would refuse are
+  // greyed out with the reason and a way to the Devices page setting, controls sent only
+  // because the user allowed unverified ones carry a "not verified" mark, and controls the
+  // model does not support are hidden. Without the capability table (classic engine, engine
+  // not ready, model not identified) every control behaves as before.
+  const A = window.HpAccess;
+  const firstIn = (el, sel) => (el ? el.querySelector(sel) : null);
+  const ACCESS_GROUPS = [
+    { key: "noise", features: ["noiseControl"], el: () => $("noiseCard"), hint: "card",
+      controls: () => [...$$("#noiseSeg button"), $("ambientLevel"), $("autoAmbient"), $("focusOnVoice")], mark: (el) => firstIn(el, ".card-head h2") },
+    { key: "eq", features: ["eqPresets", "equalizer"], el: () => $("eqCard"), hint: "card",
+      controls: () => [$("eqPreset"), ...$$("#eqBands .vslider")], mark: (el) => firstIn(el, ".card-head h2") },
+    ...["speakToChat", "dsee", "pauseWhenRemoved"].map((f) => ({ key: f, features: [f], el: () => document.querySelector(`[data-feature="${f}"]`), hint: "rowText",
+      controls: (el) => $$("input", el), mark: (el) => firstIn(el, ".row-title") })),
+    { key: "switches", features: ["namedSwitches"], el: () => $("switches"), hint: "prepend", ownsHidden: true,
+      controls: (el) => $$("input", el), mark: (el) => firstIn(el, ".row-title") },
+    { key: "volume", features: ["volume"], el: () => $("volumeRow"), hint: "append", controls: () => [$("volume")], mark: (el) => firstIn(el, ".row-title") },
+    { key: "priority", features: ["connectionPriority"], el: () => $("priorityRow"), hint: "after", controls: () => [$("priority")], mark: (el) => firstIn(el, ".field-label") },
+    { key: "autoPowerOff", features: ["autoPowerOff"], el: () => $("autoPowerOffRow"), hint: "after", controls: () => [$("autoPowerOff")], mark: (el) => firstIn(el, ".field-label") },
+    { key: "powerOff", features: ["powerOff"], el: () => $("btnPowerOff"), hint: () => document.querySelector("#hpBody .device-info"), ownsHidden: true,
+      controls: () => [$("btnPowerOff")], mark: () => document.querySelector("#hpBody .device-info .chips"), markText: "Power off not verified" },
+  ];
+
+  function accessHint(g, a) {
+    const hint = Shell.h("div", { class: "hp-access-hint", role: "note", id: "hpAccess-" + g.key },
+      Shell.h("span", { class: "hp-access-text", text: A.hintText(a) }),
+      Shell.h("button", { class: "link-btn", type: "button", "data-tip": A.tipText(a), text: "Allow unverified controls on the Devices page",
+        onclick: () => { if (!Shell.navigate("devices")) toast("The Devices page is not available in this version.", "error"); } }));
+    return hint;
+  }
+
+  function lockControl(c, hintId, tip) {
+    if (!c) return;
+    if (c.classList.contains("vslider")) { c.tabIndex = -1; } else { c.disabled = true; }
+    c.setAttribute("aria-disabled", "true");
+    c.setAttribute("aria-describedby", hintId);
+    c.dataset.hpLocked = "1";
+    const look = c.closest(".switch, .select-wrap, .segmented, .eq") || c;
+    look.classList.add("hp-locked");
+    look.title = tip;
+  }
+
+  function unlockControl(c) {
+    if (!c || !c.dataset.hpLocked) return;
+    delete c.dataset.hpLocked;
+    if (c.classList.contains("vslider")) c.tabIndex = 0; else c.disabled = false;
+    c.removeAttribute("aria-disabled");
+    c.removeAttribute("aria-describedby");
+    const look = c.closest(".switch, .select-wrap, .segmented, .eq") || c;
+    look.classList.remove("hp-locked");
+    look.removeAttribute("title");
+  }
+
+  function applyGroup(g) {
+    const el = g.el();
+    if (!el) return false;
+    let a;
+    try { a = A.combine(g.features.map((f) => A.forFeature(hpDevices, f))); } catch (e) { console.error(e); a = { state: "normal", reason: "", model: "" }; }
+    const prev = el.dataset.access || "normal";
+    el.dataset.access = a.state;
+    // Old hint and mark go; they are rebuilt below when still needed.
+    document.getElementById("hpAccess-" + g.key)?.remove();
+    for (const m of $$(`.hp-unverified-mark[data-group="${g.key}"]`)) m.remove();
+    const controls = g.controls(el).filter(Boolean);
+    el.classList.toggle("hp-access-blocked", a.state === "blocked");
+    if (a.state !== "blocked") controls.forEach(unlockControl);
+    if (a.state === "hidden") { el.hidden = true; return false; }
+    if (prev === "hidden") {
+      // The headphones render decides whether its own rows show; ask it again.
+      if (g.ownsHidden) el.hidden = false; else return true;
+    }
+    if (a.state === "blocked") {
+      const hint = accessHint(g, a);
+      if (typeof g.hint === "function") (g.hint() || el.parentElement).append(hint);
+      else if (g.hint === "card") el.querySelector(".card-head").after(hint);
+      else if (g.hint === "rowText") el.querySelector(".row-text").append(hint);
+      else if (g.hint === "prepend") el.prepend(hint);
+      else if (g.hint === "append") el.append(hint);
+      else el.after(hint);
+      controls.forEach((c) => lockControl(c, hint.id, A.tipText(a)));
+    } else if (a.state === "unverified") {
+      const targets = g.key === "switches" ? $$(".row-title", el) : [g.mark(el)];
+      for (const t of targets.filter(Boolean)) {
+        t.append(Shell.h("span", { class: "tag warn hp-unverified-mark", "data-group": g.key, tabindex: "0", role: "note", "data-tip": A.tipText(a), "aria-label": A.tipText(a), text: g.markText || "not verified" }));
+      }
+    }
+    return false;
+  }
+
+  let applying = false;
+  function applyAccess() {
+    if (applying) return;
+    applying = true;
+    let again = false;
+    try {
+      for (const g of ACCESS_GROUPS) again = applyGroup(g) || again;
+      if (hp && hp.connected && hp.noise && hp.noise.supported) updateAmbientRow(hp.noise.mode);
+    } finally { applying = false; }
+    if (again && hp) renderHeadphones(hp);
+  }
+
+  function renderDevices(d) {
+    hpDevices = d && typeof d === "object" ? d : null;
+    applyAccess();
+  }
+  // The table comes with every headphones change; ask once when the page opens if it has
+  // not come yet. The classic engine has no devices.* commands, which leaves the page as it was.
+  Shell.onShow("headphones", () => {
+    if (hpDevices) return;
+    B.request("devices.list", {}, 10000).then(renderDevices).catch(() => {});
+  });
 
   // ----------------------------------------------------------- settings page
 
@@ -705,9 +821,12 @@
 
   B.on("state", renderState);
   B.on("headphones", renderHeadphones);
+  B.on("devices", renderDevices);
+  // Another engine (or a restarted one) may not publish the table: forget the old one.
+  B.on("engineInfo", (info) => { if (!info || !Array.isArray(info.capabilities) || !info.capabilities.includes("devices.capabilities")) renderDevices(null); });
   B.on("status", renderStatus);
   B.on("error", (e) => toast(e.message || "Something went wrong.", "error"));
-  B.on("down", (e) => toast(e.message, "error"));
+  B.on("down", (e) => { renderDevices(null); toast(e.message, "error"); });
   B.on("notice", (e) => { forcedClassic = true; toast(e.message); });
   window.addEventListener("error", (e) => toast("Something went wrong in the window: " + e.message, "error"));
   window.addEventListener("unhandledrejection", (e) => toast(String(e.reason), "error"));

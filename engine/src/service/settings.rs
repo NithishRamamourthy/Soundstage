@@ -96,6 +96,10 @@ pub struct AppSettings {
     /// Per-app mixer: groups, rules, per-app choices (see mixer/config.rs).
     #[serde(default)]
     pub mixer: crate::mixer::config::MixerConfig,
+    /// Automatic profile switching: rules "while this app plays, use that profile" (see
+    /// auto_profiles.rs). App behaviour, so never part of a profile.
+    #[serde(default)]
+    pub auto_profiles: super::auto_profiles::AutoProfilesConfig,
 }
 
 impl Default for AppSettings {
@@ -128,6 +132,7 @@ impl Default for AppSettings {
             buffering: crate::ring::BufferConfig::default(),
             devices: Default::default(),
             mixer: Default::default(),
+            auto_profiles: Default::default(),
         }
     }
 }
@@ -492,6 +497,42 @@ mod tests {
         assert_eq!(saved["SchemaVersion"], json!(7));
         assert_eq!(saved["Future"], json!({"X": true}));
         assert!(!dir.join("settings.v1.bak.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn automatic_profile_rules_round_trip() {
+        let dir = temp_dir("settings-auto");
+        let path = dir.join("settings.json");
+        // A file from before the key existed gets the defaults: off, no rules.
+        write(&path, V1);
+        let (s, _) = AppSettings::load_from(&path);
+        assert!(!s.auto_profiles.enabled && s.auto_profiles.rules.is_empty());
+        s.save_to(&path).unwrap();
+        assert_eq!(read_json(&path)["AutoProfiles"], json!({ "Version": 1, "Enabled": false, "Rules": [], "RevertTo": null }));
+
+        let text = r#"{"SchemaVersion": 2, "AutoProfiles": {"Version": 1, "Enabled": true,
+            "Rules": [{"App": "game.exe", "Profile": "Gaming"}, {"App": "discord.exe", "Profile": "Communication"}],
+            "RevertTo": "General", "Later": [1]}}"#;
+        write(&path, text);
+        let (s, o) = AppSettings::load_from(&path);
+        assert!(o.issue.is_none() && !o.changed);
+        let a = &s.auto_profiles;
+        assert!(a.enabled);
+        assert_eq!(a.rules.len(), 2);
+        assert_eq!(a.rules[1].profile, "Communication", "order is priority and is kept");
+        assert_eq!(a.revert_to.as_deref(), Some("General"));
+        s.save_to(&path).unwrap();
+        let saved = read_json(&path);
+        let original: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(saved["AutoProfiles"], original["AutoProfiles"], "saved exactly as read, unknown fields included");
+
+        // A value of the wrong type resets only this key.
+        write(&path, "{\"SchemaVersion\": 2, \"RoomPercent\": 33, \"AutoProfiles\": {\"Rules\": \"game.exe\"}}");
+        let (s, o) = AppSettings::load_from(&path);
+        assert_eq!(s.room_percent, 33.0);
+        assert!(s.auto_profiles.rules.is_empty());
+        assert!(o.issue.unwrap().contains("AutoProfiles"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

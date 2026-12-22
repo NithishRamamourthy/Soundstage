@@ -35,6 +35,7 @@ sealed class AppService
         _engine.Render.Room = (float)(Math.Clamp(_settings.RoomPercent, 0, 100) / 100.0);
         _engine.Render.MatchDirect = _settings.MatchDirect;
         ApplyPoseSettings();
+        Headphones.AllowUnverified = _settings.AllowUnverifiedControls();
         // A settings file that could not be read is shown, not silently replaced.
         _error = AppSettings.TakeLoadIssue();
 

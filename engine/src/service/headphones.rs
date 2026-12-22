@@ -256,9 +256,9 @@ impl HeadphonesService {
             if let Some(f) = feature {
                 let allow = lock(&inner.config).allow_unverified;
                 let model = active.model(&active.device.snapshot());
-                if let Err(why) = capabilities::gate(&model, f, allow) {
-                    log(&format!("headphones: refused {}: {}", f.id(), why));
-                    emit("error", json!({ "message": why }));
+                if let Err(refused) = capabilities::check(&model, f, allow) {
+                    log(&format!("headphones: refused {}: {}", f.id(), refused.message));
+                    emit("error", json!({ "message": refused.message, "code": refused.code, "feature": f.id() }));
                     return;
                 }
             }
