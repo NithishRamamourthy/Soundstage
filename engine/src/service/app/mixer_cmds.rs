@@ -10,7 +10,7 @@ use crate::wasapi::DeviceInfo;
 
 /// What the mixer needs to know, borrowed field by field so the mixer and its settings
 /// can be borrowed mutably at the same time.
-fn context<'a>(source: &'a Option<DeviceInfo>, output: &'a Option<DeviceInfo>, engine: &'a EngineHost, is_on: bool, testing: bool) -> Context<'a> {
+pub(super) fn context<'a>(source: &'a Option<DeviceInfo>, output: &'a Option<DeviceInfo>, engine: &'a EngineHost, is_on: bool, testing: bool) -> Context<'a> {
     Context {
         capture: source.as_ref().map(|d| (d.id.as_str(), d.name.as_str())),
         headphones: output.as_ref().map(|d| (d.id.as_str(), d.name.as_str())),
@@ -58,5 +58,7 @@ impl AppService {
             protocol::log("mixer: restarting audio once to add apps captured on their own");
             self.restart_if_running();
         }
+        // Automatic profile switching reads the sessions this tick may have scanned.
+        self.auto_profiles_tick();
     }
 }

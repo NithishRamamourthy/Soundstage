@@ -22,6 +22,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod auto_cmds;
 mod calib_cmds;
 mod devices_cmds;
 mod mixer_cmds;
@@ -88,6 +89,8 @@ pub struct AppService {
     mixer: crate::mixer::Mixer,
     /// The reply for the `mixer.*` command just run.
     mixer_reply: Option<Result<Value, CmdError>>,
+    /// Automatic profile switching (see auto_profiles.rs and app/auto_cmds.rs).
+    auto: super::auto_profiles::Switcher,
 }
 
 fn contains_ci(hay: &str, needle: &str) -> bool {
@@ -109,6 +112,7 @@ impl AppService {
         let engine = Arc::new(EngineHost::new(events));
         let mut settings = AppSettings::load();
         settings.mixer.sanitize();
+        settings.auto_profiles.sanitize();
         let mixer = crate::mixer::Mixer::new(engine.app_sources.clone(), &settings.mixer);
         let fx = crate::dsp::fx::FxHandle::new(&settings.processing, &settings.room);
         let app = AppService {
@@ -146,6 +150,7 @@ impl AppService {
             calib: Default::default(),
             mixer,
             mixer_reply: None,
+            auto: Default::default(),
         };
         app.engine.render.set_room((app.settings.room_percent.clamp(0.0, 100.0) / 100.0) as f32);
         app.engine.render.set_match_direct(app.settings.match_direct);
@@ -495,6 +500,7 @@ impl AppService {
         let new_name = a.str("newName").unwrap_or_default();
         let result = match a.cmd().as_str() {
             "profile.list" => return self.profile_list(&store),
+            "profile.autoGet" | "profile.autoSet" => return self.auto_command(a, &store),
             "profile.create" => {
                 let base = if a.str("from").as_deref() == Some("default") { AppSettings::default() } else { self.settings.clone() };
                 json!({ "name": store.create(&name, &profiles::snapshot(&base))? })
@@ -506,6 +512,8 @@ impl AppService {
             "profile.apply" => {
                 let (stored, map) = store.read(&name)?;
                 let mut result = self.apply_profile(&map)?;
+                // A choice made by hand: automatic switching must not undo it.
+                self.auto.manual();
                 self.settings.active_profile = Some(stored.clone());
                 self.settings.save();
                 self.emit_state();
@@ -523,8 +531,11 @@ impl AppService {
             "profile.duplicate" => json!({ "name": store.duplicate(&name, &new_name)? }),
             "profile.rename" => {
                 let (old, new) = store.rename(&name, &new_name)?;
+                let renamed_rules = self.settings.auto_profiles.rename_profile(&old, &new);
                 if self.settings.active_profile.as_deref() == Some(old.as_str()) {
                     self.settings.active_profile = Some(new.clone());
+                }
+                if renamed_rules || self.settings.active_profile.as_deref() == Some(new.as_str()) {
                     self.settings.save();
                 }
                 json!({ "name": new, "from": old })
@@ -1342,6 +1353,7 @@ impl AppService {
                 "update": self.update.as_ref().map(|(v, u)| json!({ "version": v, "url": u })),
                 "earProfiles": crate::dsp::hrtf_set::profiles().iter().map(|p| p.summary_json()).collect::<Vec<_>>(),
                 "spatial": self.spatial_state(),
+                "autoProfile": self.auto.status_json(&self.settings.auto_profiles),
                 "settings": {
                     "tracking": self.settings.tracking,
                     "autoCenter": self.settings.auto_center,

@@ -176,12 +176,15 @@ static class ProtocolSelfTest
                 && newerSaved["Future"]?.ToJsonString() == "{\"X\":true}");
 
             // What the Rust engine writes: floats for whole numbers, ActiveProfile, nested objects.
-            File.WriteAllText(path, "{\"SchemaVersion\":2,\"ActiveProfile\":\"Gaming\",\"PredictionMs\":100.0,\"RoomPercent\":15.0,\"Latency\":0,\"Room\":{\"Size\":3.5}}");
+            const string autoProfiles = "{\"Version\":1,\"Enabled\":true,\"Rules\":[{\"App\":\"game.exe\",\"Profile\":\"Gaming\"}],\"RevertTo\":null}";
+            File.WriteAllText(path, "{\"SchemaVersion\":2,\"ActiveProfile\":\"Gaming\",\"PredictionMs\":100.0,\"RoomPercent\":15.0,\"Latency\":0,\"Room\":{\"Size\":3.5},\"AutoProfiles\":" + autoProfiles + "}");
             var rust = AppSettings.LoadFrom(path, out var o5);
             rust.SaveTo(path);
             var rustSaved = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
             Check("the Rust engine's file reads cleanly and keeps its keys", o5.Issue == null && rust.ActiveProfile == "Gaming"
                 && rustSaved["Room"]?.ToJsonString() == "{\"Size\":3.5}");
+            // Automatic profile switching is Rust-only; this engine keeps its rules untouched.
+            Check("the automatic profile rules are kept unchanged", rustSaved["AutoProfiles"]?.ToJsonString() == autoProfiles);
         }
         finally
         {

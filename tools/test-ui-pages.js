@@ -2,7 +2,7 @@
 // Unit tests for the pure parts of the page modules (app/ui/pages): the diagnostics
 // troubleshooting rules and report privacy, the profiles name and path checks, and the
 // Headphones page's control states (hp-access.js) with the browser preview's devices data
-// (pages/preview-data.js) for each previewed model.
+// (pages/preview-data.js) for each previewed model, and automatic switching rule edits.
 // Node only, no packages: node tools/test-ui-pages.js [path/to/app/ui]
 "use strict";
 const fs = require("fs");
@@ -44,6 +44,14 @@ ok(rep.state.devices[0].id.startsWith("dev-"), "device id hashed");
 ok(P.nameProblem("CON") && P.nameProblem("a.") && P.nameProblem("x/y") && !P.nameProblem("Late night"), "profile name rules");
 ok(P.pathProblem("relative.json") && P.pathProblem("C:\\a\\..\\b.json") && P.pathProblem("\\\\srv\\s\\a.json") && P.pathProblem("C:\\a\\b.txt") && !P.pathProblem("C:\\Users\\x\\Documents\\Soundstage\\Music.json"), "path rules");
 ok(P.joinPath("C:\\Users\\x\\Documents\\Soundstage", P.fileName("My: mix")) === "C:\\Users\\x\\Documents\\Soundstage\\My_ mix.json", "export path");
+ok(P.exeName("Game") === "game.exe" && P.exeName(" Discord.EXE ") === "discord.exe" && P.exeName("C:\\x\\a.exe") === null && P.exeName("") === null && P.exeName(".exe") === null && P.exeName("x".repeat(129)) === null, "auto rule app names match the engine");
+let w = P.withRule([{ app: "game.exe", profile: "Gaming", missing: false }], "Discord", "Communication");
+ok(w.rules && w.rules.length === 2 && w.rules[1].app === "discord.exe" && !("missing" in w.rules[0]), "auto rule added at the end, without display fields");
+ok(P.withRule(w.rules, "GAME.exe", "Music").error && P.withRule([], "a/b", "Music").error && P.withRule([], "a", "").error, "auto rule refusals (repeat, folder, no profile)");
+ok(P.withRule(Array.from({ length: 32 }, (_, i) => ({ app: "a" + i + ".exe", profile: "P" })), "b", "P").error, "at most 32 auto rules");
+const mv = P.moveRule(w.rules, 1, -1);
+ok(mv[0].app === "discord.exe" && mv[1].app === "game.exe" && w.rules[0].app === "game.exe", "auto rule moved up without changing the original");
+ok(P.moveRule(w.rules, 0, -1)[0].app === "game.exe" && P.moveRule(w.rules, 1, 1)[1].app === "discord.exe", "auto rule moves stop at the ends");
 // Headphones page: which controls are normal, greyed out, marked or hidden (hp-access.js).
 vm.runInContext(fs.readFileSync(path.join(ui, "hp-access.js"), "utf8"), ctxv);
 const HA = win.HpAccess;
