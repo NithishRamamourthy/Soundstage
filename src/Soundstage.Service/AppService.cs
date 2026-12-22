@@ -614,6 +614,15 @@ sealed class AppService
             bufferMs = s.BufferMs,
             underruns = s.Underruns,
             latencyMs = s.LatencyMs,
+            latency = new
+            {
+                totalMs = s.LatencyMs,
+                captureMs = s.CaptureMs,
+                queueMs = s.BufferMs,
+                outputBufferMs = s.OutputBufferMs,
+                processingMs = s.ProcessingMs,
+                renderMs = s.RenderMs,
+            },
             targetMs = s.TargetMs,
         });
     }

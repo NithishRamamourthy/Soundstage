@@ -130,6 +130,13 @@
     limiter: { enabled: false, ceilingDb: -1, lookaheadMs: 2, releaseMs: 80 },
   });
   let processing = defaults();
+  // The chain's delay for the preview's status and diagnostics (bridge.js), as the engine
+  // computes it: the limiter's look-ahead plus its 8-sample true-peak interpolator at
+  // 48 kHz (no impulse response loads in the preview).
+  B.previewProcessingMs = () => {
+    const l = processing.limiter;
+    return processing.enabled && l.enabled ? (Math.round(l.lookaheadMs * 48) + 8) / 48 : 0;
+  };
   const userPresets = {};
   const ROOM_PRESETS = ["Neutral", "Classic", "Studio", "Living room", "Cinema", "Concert hall", "Small room", "Large room", "Custom"];
   const ROOM_VALUES = {

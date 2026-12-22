@@ -653,6 +653,7 @@ body.engine-down .content .card { filter: saturate(.6); }
 }
 .tag.measured { color: var(--accent-1); border-color: rgba(94, 234, 212, .35); }
 .tag.estimated { color: #c4b5fd; border-color: rgba(167, 139, 250, .4); }
+.tag.computed { color: #93c5fd; border-color: rgba(96, 165, 250, .4); }
 .tag.unavailable { color: var(--text-3); border-style: dashed; }
 .tag.ok { color: var(--ok); border-color: rgba(74, 222, 128, .35); }
 .tag.warn { color: var(--warn); border-color: rgba(251, 191, 36, .4); }

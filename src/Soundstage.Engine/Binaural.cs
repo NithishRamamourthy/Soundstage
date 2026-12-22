@@ -263,6 +263,13 @@ namespace Soundstage.Engine
         }
 
         /// <summary>Renders interleaved multichannel input to interleaved stereo.</summary>
+        /// <summary>The interaural delay is offset so the nearer ear of a source at 90° gets
+        /// none, so a source straight ahead reaches both ears HeadRadius / SpeedOfSound late.</summary>
+        public double LatencyFrames
+        {
+            get { return HeadRadius / SpeedOfSound * _sr; }
+        }
+
         public void Process(float[] input, int frames, float[] output)
         {
             int n = _n;
