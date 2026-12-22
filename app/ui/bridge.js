@@ -131,7 +131,7 @@ window.Bridge = (() => {
     sourceHint: "While spatial audio is on, Soundstage makes “Speakers (Steam Streaming Speakers)” the Windows output and switches back when you turn it off.",
     earProfiles: [{ id: "mit-kemar", name: "KEMAR dummy head (MIT)" }, { id: "sadie-d1", name: "KEMAR dummy head (SADIE)" }, { id: "sadie-d2", name: "Neumann KU 100 dummy head" }]
       .concat([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map((n) => ({ id: "sadie-h" + n, name: "Listener " + n }))),
-    layout: layout71, update: { version: "0.8.0", url: "https://github.com/NithishRamamourthy/soundstage/releases/latest" },
+    layout: layout71, update: { version: "0.8.0", url: "https://github.com/NithishRamamourthy/Soundstage/releases/latest" },
     settings: {
       tracking: true, autoCenter: true, predictionMs: 100, measuredModel: true, earProfile: "mit-kemar", roomPercent: 15, matchDirect: true,
       autoSwitchOutput: true, closeToTray: true, hotkeys: true, checkForUpdates: true, latency: 0, engine: 0,

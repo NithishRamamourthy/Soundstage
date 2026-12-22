@@ -110,7 +110,7 @@
   //   portable  the portable zip cannot update itself: "Download" opens the release page;
   //   manual    no signing key yet: opens the release page, as before.
   // Anything that goes wrong in auto mode falls back to the release page.
-  const RELEASES_LATEST = "https://github.com/NithishRamamourthy/soundstage/releases/latest";
+  const RELEASES_LATEST = "https://github.com/NithishRamamourthy/Soundstage/releases/latest";
   const upd = { mode: "manual", phase: null, pct: null, offer: null };
   const releaseUrl = () => (state && state.update && state.update.url) || RELEASES_LATEST;
   const openReleasePage = () => B.openRelease(releaseUrl()).catch((e) => toast(String((e && e.message) || e), "error"));

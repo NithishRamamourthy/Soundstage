@@ -26,7 +26,7 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 
 /// Only release pages of this repository are ever opened from the update link.
-const RELEASES: &str = "https://github.com/NithishRamamourthy/soundstage/releases/";
+const RELEASES: &str = "https://github.com/NithishRamamourthy/Soundstage/releases/";
 
 /// Flags shared between the window, the tray and the engine bridge.
 #[derive(Default)]
@@ -376,7 +376,7 @@ fn window_ready(app: AppHandle, shell: tauri::State<'_, Shell>) {
 
 #[tauri::command]
 fn open_release(app: AppHandle, url: String) -> Result<(), String> {
-    if !url.starts_with(RELEASES) || url.contains(char::is_whitespace) {
+    if !url.to_ascii_lowercase().starts_with(&RELEASES.to_ascii_lowercase()) || url.contains(char::is_whitespace) {
         return Err("Only Soundstage release pages can be opened.".into());
     }
     let _ = app;
