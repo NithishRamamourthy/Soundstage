@@ -939,8 +939,35 @@ namespace Soundstage.Engine
                 ProfileChecks();
             }
             else Console.WriteLine("(measured ear responses not built in; skipped)");
+            ControlGate();
             Console.WriteLine(_failures == 0 ? "PASS" : "FAIL (" + _failures + ")");
             return _failures == 0 ? 0 : 1;
+        }
+
+        /// <summary>The model check on headphone control commands: what each hp.* command
+        /// gets on each model, with unverified controls off and on. The Rust engine prints the
+        /// same lines (selftest.rs, control_gate) and the conformance suite compares them.</summary>
+        static void ControlGate()
+        {
+            foreach (string name in new[] { "WH-1000XM6", "WH-1000XM5", "WH-1000XM4", "WF-1000XM5", "unknown" })
+            {
+                HeadphoneModel model = HeadphoneModels.Detect(name);
+                foreach (bool allow in new[] { false, true })
+                {
+                    // Only the WH-1000XM6 has verified controls; every other model needs the opt-in.
+                    string expected = allow || name == "WH-1000XM6" ? "ok" : HeadphoneModels.UnverifiedControl;
+                    bool ok = true;
+                    foreach (string cmd in HeadphoneModels.ControlCommands)
+                    {
+                        HeadphoneFeature? f = HeadphoneModels.FeatureOfCommand(cmd);
+                        ControlRefusal r = f.HasValue ? HeadphoneModels.Check(model, f.Value, allow) : null;
+                        string answer = !f.HasValue ? "none" : r == null ? "ok" : r.Code;
+                        ok &= answer == expected;
+                    }
+                    if (!ok) _failures++;
+                    Console.WriteLine("control gate " + model + ", unverified " + (allow ? "on" : "off") + ": " + HeadphoneModels.GateLine(model, allow) + "   " + (ok ? "ok" : "FAILED"));
+                }
+            }
         }
 
         /// <summary>The output queue at the lowest delay: steady input and output must play

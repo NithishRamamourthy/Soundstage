@@ -92,17 +92,57 @@ pub fn resolve(model: &Model, snapshot: Option<&DeviceSnapshot>, head_tracking: 
     ALL_FEATURES.iter().map(|&f| resolve_one(model, f, snapshot, head_tracking, allow_unverified)).collect()
 }
 
+/// Error code of the `error` event for a control refused because it is not verified on
+/// the connected model (and unverified controls are not allowed). The classic engine sends
+/// the same code (HeadphoneModels.cs).
+pub const UNVERIFIED_CONTROL: &str = "unverified_control";
+/// Error code for a control the model does not support at all.
+pub const UNSUPPORTED_CONTROL: &str = "unsupported";
+
+/// Why a control command was not sent: an error code and the message for the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub code: &'static str,
+    pub message: String,
+}
+
 /// Whether a control command for `feature` may be sent to this model. Only the model
 /// table decides (not what the headset reported), so a supported model behaves exactly
 /// as before: the backend itself refuses features the headset never reported.
-pub fn gate(model: &Model, feature: Feature, allow_unverified: bool) -> Result<(), String> {
+pub fn check(model: &Model, feature: Feature, allow_unverified: bool) -> Result<(), Refusal> {
     match table(model, feature) {
         (CapStatus::Supported, _) => Ok(()),
         (CapStatus::Unverified, _) if allow_unverified => Ok(()),
-        (CapStatus::Unverified, why) => Err(format!("{} ({}). Allow unverified controls on the Devices page to try it anyway.", why.trim_end_matches('.'), model)),
-        (CapStatus::Unsupported, why) => Err(why.to_string()),
+        (CapStatus::Unverified, why) => Err(Refusal {
+            code: UNVERIFIED_CONTROL,
+            message: format!("{} ({}). Allow unverified controls on the Devices page to try it anyway.", why.trim_end_matches('.'), model),
+        }),
+        (CapStatus::Unsupported, why) => Err(Refusal { code: UNSUPPORTED_CONTROL, message: why.to_string() }),
     }
 }
+
+/// `check` with the message only.
+pub fn gate(model: &Model, feature: Feature, allow_unverified: bool) -> Result<(), String> {
+    check(model, feature, allow_unverified).map_err(|r| r.message)
+}
+
+/// Every `hp.*` command that changes a headset setting, in a fixed order (the self-test
+/// prints the gate's answer for each, and the classic engine prints the same list).
+pub const CONTROL_COMMANDS: [&str; 13] = [
+    "hp.noise",
+    "hp.toggleNoise",
+    "hp.setNoiseMode",
+    "hp.eqPreset",
+    "hp.eqBands",
+    "hp.speakToChat",
+    "hp.dsee",
+    "hp.pauseWhenRemoved",
+    "hp.priority",
+    "hp.autoPowerOff",
+    "hp.volume",
+    "hp.switch",
+    "hp.powerOff",
+];
 
 /// The feature an `hp.*` command changes, for the gate. None for commands that change no
 /// headset setting (hp.connect).
@@ -230,9 +270,26 @@ mod tests {
 
     #[test]
     fn every_headphone_command_maps_to_a_feature() {
-        for cmd in ["hp.noise", "hp.toggleNoise", "hp.setNoiseMode", "hp.eqPreset", "hp.eqBands", "hp.speakToChat", "hp.dsee", "hp.pauseWhenRemoved", "hp.priority", "hp.autoPowerOff", "hp.volume", "hp.switch", "hp.powerOff"] {
+        for cmd in CONTROL_COMMANDS {
             assert!(feature_of_command(cmd).is_some(), "{}", cmd);
         }
         assert!(feature_of_command("hp.connect").is_none());
+    }
+
+    #[test]
+    fn refusals_carry_an_error_code() {
+        let r = check(&Model::Wh1000Xm4, Feature::Volume, false).unwrap_err();
+        assert_eq!(r.code, UNVERIFIED_CONTROL);
+        assert!(r.message.contains("WH-1000XM4"));
+        assert_eq!(check(&Model::Wh1000Xm6, Feature::FirmwareUpdate, true).unwrap_err().code, UNSUPPORTED_CONTROL);
+        // Every control command on an unverified model is refused with the same code.
+        for m in [Model::Wh1000Xm5, Model::Wh1000Xm4, Model::OtherSony("WF-1000XM5".into()), Model::Unknown] {
+            for cmd in CONTROL_COMMANDS {
+                let f = feature_of_command(cmd).unwrap();
+                assert_eq!(check(&m, f, false).unwrap_err().code, UNVERIFIED_CONTROL, "{} {}", m, cmd);
+                assert!(check(&m, f, true).is_ok());
+                assert!(check(&Model::Wh1000Xm6, f, false).is_ok());
+            }
+        }
     }
 }

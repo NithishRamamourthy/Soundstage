@@ -45,7 +45,8 @@ numerical tolerances stated in each test: speaker layouts from channel masks, he
 rotation, direction cues of both renderers (side, centre, mirror symmetry, head turns, 7.1,
 front/back, room), HRIR loading, resampling and interpolation continuity, ear profile index
 rules (path traversal, duplicates, malformed index), head pose smoothing, recentre,
-auto-centre and yaw unwrap, and the timbre match filter and FFT. One test is skipped as a
+auto-centre and yaw unwrap, the timbre match filter and FFT, and headphone model detection
+and the control gate (`HeadphoneModels`, the same table and messages as the Rust engine). One test is skipped as a
 documented known issue (stored interaural delays of some SADIE II directions; see the
 [audit](audit-2026-12.md#4-technical-debt)).
 
@@ -54,7 +55,7 @@ test project compiles the engine's source files into the test assembly instead o
 referencing the project. Adding `<InternalsVisibleTo Include="Soundstage.Tests" />` to
 `Soundstage.Engine.csproj` would allow a normal project reference later.
 
-Result on 22 December 2026 (Linux, 0.7.1): 70 passed, 1 skipped, about 3 seconds.
+Result on 22 December 2026 (Linux, main after 0.8.0): 76 passed, 1 skipped, about 4 seconds.
 
 ## Cross-engine conformance
 
@@ -62,12 +63,14 @@ Result on 22 December 2026 (Linux, 0.7.1): 70 passed, 1 skipped, about 3 seconds
 tolerances, and on Linux drives both engines over the JSON-lines protocol in a sandbox
 (every setting, ear profiles, the no-device error path, malformed input, shutdown) and
 compares the state they report and the settings files they write, including handing each
-engine's file to the other. Contract checks always fail the run; numeric parity checks fail
+engine's file to the other. Both self-tests also print the headphone control gate (which
+`hp.*` commands each model gets, with unverified controls off and on), and the two must be
+identical. Contract checks always fail the run; numeric parity checks fail
 with `--parity fail` (the default) and only warn with `--parity warn`, which CI uses because
 the Rust engine's renderer changed in 0.6.0 and the classic one did not. Full description, tolerances, intentional
 differences and known divergences: [tests/conformance/README.md](../tests/conformance/README.md).
 
-Result on 22 December 2026 (Linux, 0.7.1, `--parity warn`): 146 checks passed, 6 parity
+Result on 22 December 2026 (Linux, main after 0.8.0, `--parity warn`): 147 checks passed, 6 parity
 warnings, and 3 known divergences (XFAIL, all from the `setSetting` rounding difference).
 Five warnings are self-test figures of the measured renderer, which differ because the Rust
 renderer changed in 0.6.0; the sixth is the status after turning spatial audio on without

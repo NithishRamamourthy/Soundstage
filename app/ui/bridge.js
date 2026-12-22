@@ -139,8 +139,15 @@ window.Bridge = (() => {
       trackingConfig: { mode: "Default", sensitivity: 1, smoothing: 0.5, predictionStrength: 1, invertYaw: false, invertPitch: false, invertRoll: false, pitchEnabled: true, rollEnabled: true },
     },
   };
+  // Which headphones the preview pretends are connected: ?model=xm5 (WH-1000XM5), xm4, wf
+  // (WF-1000XM5, a model not in the table) or the default xm6. pages/preview-data.js builds
+  // the matching capability table (the `devices` event); ?unverified=1 starts with
+  // "Allow unverified controls" on.
+  const PREVIEW_MODELS = { xm6: "WH-1000XM6", xm5: "WH-1000XM5", xm4: "WH-1000XM4", wf: "WF-1000XM5" };
+  const query = new URLSearchParams((typeof location !== "undefined" && location.search) || "");
+  const previewModel = PREVIEW_MODELS[String(query.get("model") || "").toLowerCase()] || PREVIEW_MODELS.xm6;
   const hp = {
-    connected: true, connecting: false, status: "Connected", model: "WH-1000XM6", firmware: "3.1.5", battery: 82, charging: false, codec: "LDAC",
+    connected: true, connecting: false, status: "Connected", model: previewModel, firmware: "3.1.5", battery: 82, charging: false, codec: "LDAC",
     noise: { supported: true, mode: "nc", ambientLevel: 12, focusOnVoice: false, autoAmbientSupported: true, autoAmbient: false },
     eq: { supported: true, preset: 160, bands: [8, 7, 6, 5, 6, 6, 7, 8, 9, 7], centre: 6,
       presets: [{ value: 0, name: "Off" }, { value: 48, name: "Heavy" }, { value: 49, name: "Clear" }, { value: 50, name: "Hard" }, { value: 51, name: "Soft" }, { value: 160, name: "Custom" }] },
@@ -149,7 +156,8 @@ window.Bridge = (() => {
   };
   const capabilities = ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "headphones",
     "audio.diagnostics", "audio.recovery", "audio.buffering", "audio.formats", "tracking.diagnostics", "tracking.config",
-    "spatial.layouts", "spatial.liveSwitch", "hrtf.library", "fx.chain", "fx.spectrum", "room.acoustics", "room.impulseResponse"];
+    "spatial.layouts", "spatial.liveSwitch", "hrtf.library", "fx.chain", "fx.spectrum", "room.acoustics", "room.impulseResponse",
+    "devices.management", "devices.capabilities", "devices.batteryAlerts", "devices.presets"];
   const engineInfo = { protocol: 2, minProtocol: 1, engine: "rust", version: state.version, schemaVersion: 2, capabilities, client: "preview", clientProtocol: 2 };
   const copy = (v) => JSON.parse(JSON.stringify(v));
   const emitState = () => setTimeout(() => fire("state", copy(state)), 30);
@@ -213,7 +221,11 @@ window.Bridge = (() => {
   setInterval(() => { if (state.isRunning) fire("diagnostics", diagnosticsSnapshot()); }, 1000);
   setInterval(() => fire("health", { engine: "rust", protocol: 2, uptimeSec: Math.round((Date.now() - started) / 1000), pendingCommands: 0, commandsHandled: 12, protocolErrors: 0, lastError: null }), 5000);
 
+  // pages/preview-data.js may refuse headphone controls the way the engine's model check does.
+  let hpGate = null;
   const send = (m) => {
+    const refusal = hpGate && typeof m.cmd === "string" && m.cmd.startsWith("hp.") ? hpGate(m.cmd) : null;
+    if (refusal) { setTimeout(() => fire("error", refusal), 30); return Promise.resolve(); }
     switch (m.cmd) {
       case "hello": emitState(); emitHp(); setTimeout(() => fire("engineInfo", copy(engineInfo)), 30); setTimeout(() => fire("info", copy(engineInfo)), 30); break;
       case "toggleSpatial": case "setSpatial": {
@@ -336,6 +348,9 @@ window.Bridge = (() => {
     request: makeRequest(previewTransport),
     previewResponders,
     previewEmit: (type, data) => fire(type, data),
+    previewModel,
+    previewAllowUnverified: query.get("unverified") === "1",
+    setPreviewHpGate: (fn) => { hpGate = typeof fn === "function" ? fn : null; },
     snapshot: () => Promise.resolve({ state: null, headphones: null, forcedClassic: false, engineInfo: null, capabilities: [], health: null }),
     ready: () => Promise.resolve(),
     openRelease: (url) => { window.open(url, "_blank"); return Promise.resolve(); },
