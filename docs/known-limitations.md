@@ -78,8 +78,14 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
   mix, so they share one compressor and limiter with it; how that sounds when an app's clock
   drifts against the main capture is untested on hardware.
 - To avoid hearing a separated app twice, you have to send that app to a device nobody
-  listens to (in Windows' volume mixer); Soundstage only warns when it is still heard in the
-  main mix.
+  listens to yourself, in Windows' volume mixer: Soundstage cannot set an app's output
+  device (no documented API, see below). The mixer page's placement steps suggest a device,
+  open Windows' volume mixer and confirm live when the app no longer plays into the main
+  mix. The suggestion is a guess from device names (a virtual device that is not the
+  capture device and that no other app plays to); Soundstage cannot tell whether anyone
+  listens to a device. The confirmation reads where Windows says the app's sessions are
+  playing, so a silent app cannot be confirmed until it plays. Not yet tried on real
+  Windows audio.
 - Exclusive-mode and ASIO apps, and protected (DRM) audio, are outside Windows' shared mixer
   and cannot be controlled or captured. A per-app default output device is not
   implemented: Windows offers no documented API for it.
