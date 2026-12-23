@@ -151,7 +151,7 @@ Mapping rules:
 - Channels with no Windows position (the test sound's single source, extra unnamed
   channels) are not affected.
 - Elevated speakers use the HRTF set's elevation rings (MIT: -40 to 90 degrees, SADIE
-  packs: -45 to 90); lower directions are clamped to the lowest ring.
+  and Viking packs: -45 to 90, HUTUBS packs: -40 to 90); lower directions are clamped to the lowest ring.
 - Moving a preset's speakers turns the preset into Custom; gain, mute, solo and distance
   changes keep the preset name.
 - The tone match is rebuilt for the speakers that actually sound, where they stand.

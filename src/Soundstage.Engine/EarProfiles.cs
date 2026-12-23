@@ -1,7 +1,7 @@
 // The ear profiles the user can pick: the built-in MIT KEMAR set, then every set listed
 // in the "ear-profiles" folder next to the engine (index.json and one .hrir pack each,
-// built from the SADIE II database by tools/ear-profiles/build.py). The Rust engine reads
-// the same folder.
+// built from SADIE II, HUTUBS and the Viking HRTF dataset by tools/ear-profiles/build.py).
+// The Rust engine reads the same folder.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -14,6 +14,15 @@ namespace Soundstage.Engine
         public string Id { get; init; }
         public string Name { get; init; }
         public string Source { get; init; }
+        /// <summary>The database it comes from ("SADIE II", "HUTUBS", ...), for grouping.</summary>
+        public string Dataset { get; init; } = "";
+        /// <summary>"dummy head", "dummy head, replica ears", "listener" or empty.</summary>
+        public string Kind { get; init; } = "";
+        /// <summary>In the short "Recommended to start" set.</summary>
+        public bool Recommended { get; init; }
+        /// <summary>Interaural time difference at 90 degrees in microseconds (0 if unknown).</summary>
+        public int ItdUs { get; init; }
+        public string Origin { get; init; } = "bundled";
         internal string File { get; init; }
     }
 
@@ -29,7 +38,9 @@ namespace Soundstage.Engine
         {
             var list = new List<EarProfile>
             {
-                new EarProfile { Id = BuiltIn, Name = "KEMAR dummy head (MIT)", Source = "MIT Media Lab, Gardner & Martin, 1994" },
+                // Same metadata as the Rust engine's built-in entry (engine/src/dsp/hrtf_set.rs).
+                new EarProfile { Id = BuiltIn, Name = "KEMAR dummy head (MIT)", Source = "MIT Media Lab, Gardner & Martin, 1994",
+                                 Dataset = "MIT KEMAR (diffuse-field equalized)", Kind = "dummy head", Recommended = true, ItdUs = 709, Origin = "builtIn" },
             };
             try
             {
@@ -44,7 +55,13 @@ namespace Soundstage.Engine
                     // Only a plain file name inside the folder, never a path out of it.
                     bool plain = file.EndsWith(".hrir", StringComparison.Ordinal) && file.IndexOfAny(new[] { '/', '\\', ':' }) < 0 && !file.StartsWith('.');
                     if (!plain || id == BuiltIn || list.Exists(q => q.Id == id)) continue;
-                    list.Add(new EarProfile { Id = id, Name = name, Source = Text(p, "source") ?? "", File = file });
+                    list.Add(new EarProfile
+                    {
+                        Id = id, Name = name, Source = Text(p, "source") ?? "", File = file,
+                        Dataset = Text(p, "dataset") ?? "", Kind = Text(p, "kind") ?? "",
+                        Recommended = p.TryGetProperty("recommended", out JsonElement r) && r.ValueKind == JsonValueKind.True,
+                        ItdUs = p.TryGetProperty("itdUs", out JsonElement t) && t.ValueKind == JsonValueKind.Number && t.TryGetInt32(out int us) && us >= 0 ? us : 0,
+                    });
                 }
             }
             catch (Exception e)

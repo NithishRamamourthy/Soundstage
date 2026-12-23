@@ -136,7 +136,7 @@ codes) and the limits are in [protocol.md](protocol.md).
 | `src/Soundstage.Tests` | C# unit tests |
 | `app/src-tauri` | shell: engine bridge (`engine.rs`), window message checks (`ipc.rs`), event forwarding (`forward.rs`), shortcuts, report files, tray, bundling config |
 | `app/ui` | window: `index.html`, `shell.js` (navigation, search, setup guide), `app.js` (built-in pages), `stage.js` (head/speaker view), `bridge.js`, `styles.css`, and one module per feature page in `pages/` |
-| `assets/ear-profiles` | SADIE II ear profile packs and `index.json` |
+| `assets/ear-profiles` | ear profile packs built from SADIE II, HUTUBS and the Viking dataset, `index.json`, `ATTRIBUTION.txt` and the SADIE II licence |
 | `tests/conformance` | cross-engine conformance suite |
 | `tools/` | `check-ui.py`, `test-ui-pages.js`, `release-notes.py`, `bench-engines.py`, `ear-profiles/build.py` |
 | `.github/workflows` | `build.yml` (checks, build, release), `audit.yml`, `ear-profiles.yml` |

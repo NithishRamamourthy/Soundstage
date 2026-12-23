@@ -123,6 +123,18 @@ pub struct ProfileInfo {
     pub format_version: u16,
     /// SHA-256 of the pack file, lower-case hex; checked on load when present.
     pub sha256: Option<String>,
+    /// "dummy head", "dummy head, replica ears", "listener", or empty when unknown.
+    pub kind: String,
+    /// In the short "Recommended to start" set (one profile per dummy-head model).
+    pub recommended: bool,
+    /// Interaural time difference at 90 degrees in microseconds (grows with head width);
+    /// 0 when the index does not record it.
+    pub itd_us: u32,
+    /// The original measurement: sample rate, number of directions, source distance in
+    /// metres (0 when not recorded).
+    pub measured_rate: u32,
+    pub measured_directions: u32,
+    pub distance_m: f64,
     pub origin: Origin,
     file: Option<PathBuf>,
 }
@@ -141,6 +153,9 @@ impl ProfileInfo {
             "source": self.source,
             "dataset": self.dataset,
             "licence": self.licence,
+            "kind": self.kind,
+            "recommended": self.recommended,
+            "itdUs": self.itd_us,
             "origin": self.origin.as_str(),
         })
     }
@@ -162,6 +177,12 @@ impl ProfileInfo {
             "version": self.version,
             "formatVersion": self.format_version,
             "sha256": self.sha256,
+            "kind": self.kind,
+            "recommended": self.recommended,
+            "itdUs": self.itd_us,
+            "measuredRate": self.measured_rate,
+            "measuredDirections": self.measured_directions,
+            "distanceM": self.distance_m,
             "origin": self.origin.as_str(),
         })
     }
@@ -293,6 +314,9 @@ pub fn is_plain_pack_name(file: &str) -> bool {
     !file.is_empty() && file.ends_with(".hrir") && !file.contains(['/', '\\', ':']) && !file.starts_with('.') && file.len() <= 96
 }
 
+/// Interaural time difference of the built-in MIT KEMAR set at 90 degrees.
+pub const BUILT_IN_ITD_US: u32 = 709;
+
 fn built_in_info() -> ProfileInfo {
     static INFO: OnceLock<(PackInfo, String)> = OnceLock::new();
     let (pack, sha) = INFO.get_or_init(|| {
@@ -315,6 +339,14 @@ fn built_in_info() -> ProfileInfo {
         version: 1,
         format_version: pack.format_version,
         sha256: Some(sha.clone()),
+        kind: "dummy head".into(),
+        recommended: true,
+        // Measured from the embedded pack the way tools/ear-profiles/build.py measures
+        // the bundled ones (cross-correlation below 1.5 kHz).
+        itd_us: BUILT_IN_ITD_US,
+        measured_rate: 44100,
+        measured_directions: 710,
+        distance_m: 1.4,
         origin: Origin::BuiltIn,
         file: None,
     }
@@ -350,6 +382,13 @@ fn read_index(dir: &Path, origin: Origin) -> Vec<ProfileInfo> {
             version: num("version").max(1),
             format_version: p.get("formatVersion").and_then(|v| v.as_u64()).unwrap_or(FORMAT_VERSION as u64).min(u16::MAX as u64) as u16,
             sha256: sha,
+            kind: text("kind"),
+            // Only the bundled list marks the starter set.
+            recommended: origin != Origin::User && p.get("recommended").and_then(|v| v.as_bool()).unwrap_or(false),
+            itd_us: num("itdUs"),
+            measured_rate: num("measuredRate"),
+            measured_directions: num("measuredDirections"),
+            distance_m: p.get("distanceM").and_then(|v| v.as_f64()).filter(|d| d.is_finite() && *d >= 0.0).unwrap_or(0.0),
             origin,
             file: Some(dir.join(&file)),
             id,
