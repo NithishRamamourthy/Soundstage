@@ -52,7 +52,7 @@ window (WebView2, app/ui) --Tauri IPC--> shell (app/src-tauri) --stdin/stdout pi
   valid command name, an optional short request id, at most 64 KiB, and refuses `shutdown` and the shell's own
   request ids (`ipc.rs`); `open_release` opens only this repository's release pages; `update_mode`, `update_check`
   and `update_install` take no input and only fetch the fixed update endpoint and the signed installer it names; `open_sound_settings` opens
-  only two fixed Windows pages; `set_shortcuts` accepts only the three known actions and key combinations that pass
+  only three fixed Windows pages (sound settings, its volume mixer, the classic Sound panel); `set_shortcuts` accepts only the three known actions and key combinations that pass
   the rules in `shortcuts.rs`; `user_folder`, `open_user_folder` and `save_report` work only inside
   `Documents\Soundstage` (`files.rs`), and `save_report` writes a report the user reviewed first, with device ids
   hashed and user folder names removed.

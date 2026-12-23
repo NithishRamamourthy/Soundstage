@@ -275,6 +275,77 @@ pub enum SeparateState {
     Failed(String),
 }
 
+/// Whether an app is heard through the main mix as well, read from where its sessions play
+/// (Windows marks a session Active while its stream runs). This is what makes a separated
+/// app "heard twice", and what the placement guide on the mixer page waits for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MainMix {
+    /// Playing to the capture device (so in the main loopback stream) or straight to the
+    /// headphones. Capture is named first when it is both.
+    Heard(DeviceRole),
+    /// Playing only to other devices: the device of the first such session.
+    Clear(String),
+    /// No session is playing right now (the app is silent or paused), so where it will
+    /// play cannot be told yet.
+    Unknown,
+}
+
+/// Where an app is heard now (see `MainMix`).
+pub fn main_mix(app: &AppEntry) -> MainMix {
+    if app.active_on(DeviceRole::Capture) {
+        return MainMix::Heard(DeviceRole::Capture);
+    }
+    if app.active_on(DeviceRole::Headphones) {
+        return MainMix::Heard(DeviceRole::Headphones);
+    }
+    match app.sessions.iter().find(|s| s.role == DeviceRole::Other && s.state == SessionState::Active) {
+        Some(s) => MainMix::Clear(s.device_name.clone()),
+        None => MainMix::Unknown,
+    }
+}
+
+impl MainMix {
+    /// `{"state": "heard" | "clear" | "unknown", "via": "capture" | "headphones" | null,
+    /// "device": name | null}` (docs/app-mixer.md).
+    pub fn to_json(&self) -> Value {
+        match self {
+            MainMix::Heard(role) => json!({ "state": "heard", "via": role.name(), "device": Value::Null }),
+            MainMix::Clear(device) => json!({ "state": "clear", "via": Value::Null, "device": device }),
+            MainMix::Unknown => json!({ "state": "unknown", "via": Value::Null, "device": Value::Null }),
+        }
+    }
+}
+
+/// The playback devices for the mixer event's `outputs`: each one's name, its role, whether
+/// its name looks like a virtual device, and the other apps playing to it now (pid and
+/// name; Soundstage's own output and system sounds left out). The mixer page picks from
+/// these the device it suggests for a separated app. No device ids are sent.
+pub fn outputs_json(devices: &[(&str, &str)], capture_id: Option<&str>, headphones_id: Option<&str>, apps: &[AppEntry]) -> Vec<Value> {
+    devices
+        .iter()
+        .map(|(id, name)| {
+            let role = if Some(*id) == capture_id {
+                DeviceRole::Capture
+            } else if Some(*id) == headphones_id {
+                DeviceRole::Headphones
+            } else {
+                DeviceRole::Other
+            };
+            let playing: Vec<Value> = apps
+                .iter()
+                .filter(|a| !a.own && !a.system && a.sessions.iter().any(|s| s.device_id == *id && s.state == SessionState::Active))
+                .map(|a| json!({ "pid": a.pid, "name": a.name }))
+                .collect();
+            json!({
+                "name": name,
+                "role": role.name(),
+                "virtual": crate::wasapi::looks_virtual_name(name),
+                "playing": playing,
+            })
+        })
+        .collect()
+}
+
 /// The routing status of one app, as a code and a sentence for the window.
 pub fn routing_status(app: &AppEntry, separate: &SeparateState, engine_running: bool) -> (&'static str, String) {
     if app.own {
@@ -289,16 +360,16 @@ pub fn routing_status(app: &AppEntry, separate: &SeparateState, engine_running: 
         SeparateState::Starting => return ("separateStarting", "Starting the separate capture…".into()),
         SeparateState::Failed(why) => return ("separateFailed", format!("The separate capture failed: {}", why)),
         SeparateState::Running => {
-            if app.active_on(DeviceRole::Capture) {
-                return (
+            return match main_mix(app) {
+                MainMix::Heard(DeviceRole::Headphones) => {
+                    ("separateDouble", "Spatialised separately, but the app also plays straight to the headphones, so it is heard twice.".into())
+                }
+                MainMix::Heard(_) => (
                     "separateDouble",
                     "Spatialised separately, but the app also plays to the capture device, so it is heard twice. In Windows' volume mixer, set this app's output to another device that nobody listens to.".into(),
-                );
-            }
-            if app.active_on(DeviceRole::Headphones) {
-                return ("separateDouble", "Spatialised separately, but the app also plays straight to the headphones, so it is heard twice.".into());
-            }
-            return ("separate", "Spatialised separately at its own position.".into());
+                ),
+                MainMix::Clear(_) | MainMix::Unknown => ("separate", "Spatialised separately at its own position.".into()),
+            };
         }
     }
     if app.system && on_capture {
@@ -455,6 +526,68 @@ pub(crate) mod tests {
         let mut own = session("o", 7, "soundstage-engine", DeviceRole::Headphones, SessionState::Active);
         own.own = true;
         assert_eq!(routing_status(&app(vec![own]), &SeparateState::Off, true).0, "self");
+    }
+
+    #[test]
+    fn main_mix_says_whether_an_app_is_still_heard_there() {
+        let app = |sessions: Vec<SessionInfo>| group_apps(&sessions).remove(0);
+        let mut other = session("o", 1, "x", DeviceRole::Other, SessionState::Active);
+        other.device_name = "Speakers (Steam Streaming Speakers)".into();
+        let cap = session("c", 1, "x", DeviceRole::Capture, SessionState::Active);
+        let hp = session("h", 1, "x", DeviceRole::Headphones, SessionState::Active);
+        assert_eq!(main_mix(&app(vec![cap.clone()])), MainMix::Heard(DeviceRole::Capture));
+        assert_eq!(main_mix(&app(vec![hp.clone()])), MainMix::Heard(DeviceRole::Headphones));
+        assert_eq!(main_mix(&app(vec![hp.clone(), cap.clone()])), MainMix::Heard(DeviceRole::Capture), "the capture device is named first");
+        assert_eq!(main_mix(&app(vec![other.clone(), cap.clone()])), MainMix::Heard(DeviceRole::Capture), "playing elsewhere as well is still heard twice");
+        // Moved in Windows' volume mixer: the old session stays, idle, and a new one plays elsewhere.
+        let mut idle_cap = cap.clone();
+        idle_cap.state = SessionState::Inactive;
+        assert_eq!(main_mix(&app(vec![idle_cap.clone(), other.clone()])), MainMix::Clear("Speakers (Steam Streaming Speakers)".into()));
+        // Silent: nothing plays, so it cannot be told yet.
+        let mut idle_other = other.clone();
+        idle_other.state = SessionState::Inactive;
+        assert_eq!(main_mix(&app(vec![idle_cap.clone(), idle_other])), MainMix::Unknown);
+        assert_eq!(MainMix::Heard(DeviceRole::Capture).to_json(), json!({"state": "heard", "via": "capture", "device": null}));
+        assert_eq!(MainMix::Clear("D".into()).to_json(), json!({"state": "clear", "via": null, "device": "D"}));
+        assert_eq!(MainMix::Unknown.to_json(), json!({"state": "unknown", "via": null, "device": null}));
+        // The routing status reads the same signal.
+        assert_eq!(routing_status(&app(vec![hp]), &SeparateState::Running, true).0, "separateDouble");
+        assert_eq!(routing_status(&app(vec![idle_cap]), &SeparateState::Running, true).0, "separate");
+    }
+
+    #[test]
+    fn outputs_list_roles_virtual_names_and_who_plays_there() {
+        let mut a = session("a", 1, "game", DeviceRole::Capture, SessionState::Active);
+        a.device_id = "cap".into();
+        let mut b = session("b", 2, "obs", DeviceRole::Other, SessionState::Active);
+        b.device_id = "vb".into();
+        let mut c = session("c", 3, "idle", DeviceRole::Other, SessionState::Inactive);
+        c.device_id = "steam".into();
+        let mut own = session("o", 9, "soundstage-engine", DeviceRole::Other, SessionState::Active);
+        own.device_id = "steam".into();
+        own.own = true;
+        let mut sys = session("s", 0, "", DeviceRole::Other, SessionState::Active);
+        sys.device_id = "steam".into();
+        sys.system = true;
+        let apps = group_apps(&[a, b, c, own, sys]);
+        let devices = [
+            ("cap", "Speakers (Virtual Audio Driver)"),
+            ("hp", "Headphones (WH-1000XM5 Stereo)"),
+            ("steam", "Speakers (Steam Streaming Speakers)"),
+            ("vb", "CABLE Input (VB-Audio Virtual Cable)"),
+            ("rt", "Speakers (Realtek(R) Audio)"),
+        ];
+        let out = outputs_json(&devices, Some("cap"), Some("hp"), &apps);
+        assert_eq!(out.len(), 5);
+        let roles: Vec<&str> = out.iter().map(|o| o["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["capture", "headphones", "other", "other", "other"]);
+        let virt: Vec<bool> = out.iter().map(|o| o["virtual"].as_bool().unwrap()).collect();
+        assert_eq!(virt, [true, false, true, true, false]);
+        assert_eq!(out[0]["playing"], json!([{"pid": 1, "name": "game"}]));
+        assert_eq!(out[2]["playing"], json!([]), "idle sessions, Soundstage's own output and system sounds do not count");
+        assert_eq!(out[3]["playing"], json!([{"pid": 2, "name": "obs"}]));
+        assert!(out.iter().all(|o| o.get("id").is_none()), "no device ids");
+        assert!(outputs_json(&devices, None, None, &[]).iter().all(|o| o["role"] == "other"));
     }
 
     #[test]

@@ -21,6 +21,7 @@ expectation rather than something the engine checks itself.
 | Groups, rules, per-app choices, saved in settings and profiles | Implemented and tested |
 | Mixer page | Implemented, hardware testing pending |
 | Spatialise one app separately (process loopback, extra measured-HRIR source) | Experimental (Windows build 20348 or later), hardware testing pending |
+| Placement steps (which device to pick, Windows' volume mixer, live confirmation) | Implemented, hardware testing pending (logic unit tested) |
 | Per-app default output device | Not implemented: Windows offers no documented API (see below) |
 
 ## Architecture evaluation
@@ -81,7 +82,8 @@ used was checked against the `windows` crate 0.62 bindings. The build number is 
 Windows' own Settings (System, Sound, Volume mixer) can send one app to another output
 device, but the interface behind it (`IAudioPolicyConfigFactory`) is undocumented and has
 changed between Windows versions. Soundstage does not use it. You can make that choice
-yourself in Windows Settings, and the mixer shows where each app plays.
+yourself in Windows Settings, and the mixer shows where each app plays; for a separated app
+its placement steps open that page and confirm the change ([Placement guide](#placement-guide)).
 
 ### Not hearing a separated app twice
 
@@ -114,6 +116,37 @@ still active on the capture device or the headphones, its routing status is
 `separateDouble` ("heard twice") with what to change. If Windows turned out to capture only
 what the app plays to the default device, the page would show it: the separate stream's
 measured input level stays at zero.
+
+### Placement guide
+
+Because Soundstage cannot set the app's output device itself, the mixer page walks the user
+through doing it in Windows (window side: [user-interface.md](user-interface.md#app-mixer-placement-steps)).
+The engine gives it two things in every `mixer` event:
+
+- **`mainMix` per app**: whether the app is still heard through the main mix, read from
+  where its sessions play: `heard` while a session is Active on the capture device (`via:
+  "capture"`) or on the headphones (`via: "headphones"`); `clear` while it is Active only on
+  other devices (`device` names the first); `unknown` while no session is Active (the app is
+  silent or paused, so where it will play cannot be told yet). It is the same signal that
+  makes the routing status `separateDouble` (both come from `model::main_mix`), but it is
+  sent whether or not the separate capture runs, so the guide can confirm the change before
+  spatial audio is turned on. `null` for Soundstage's own output and system sounds. It is
+  worked out on the command thread from the session scan (once a second while the page is
+  subscribed, levels five times a second); nothing is added to the audio threads.
+- **`outputs`**: every active playback device the engine lists (the same list as `state`'s
+  `devices`, without ids): its name, its `role` (`capture`, `headphones`, `other`),
+  `virtual` (its name looks like a virtual device: Steam Streaming Speakers, Virtual Audio
+  Driver, Voicemeeter or any name with "Virtual"; the same guess the engine uses for
+  `state.noVirtualDevice`; Windows does not say whether a device is virtual) and `playing`
+  (`pid` and `name` of each other app with an Active session there; Soundstage's own output
+  and system sounds left out).
+
+The page suggests a virtual `other` device, preferably one with nobody playing to it (other
+separated apps do not count), and never a real output, which may be speakers someone hears.
+It opens Windows' volume mixer with the shell's `open_sound_settings("appsVolume")`
+(`ms-settings:apps-volume`, one of its fixed pages), lists the steps, and closes by itself
+three seconds after `mainMix` turns `clear`. Windows applies a new output device to most
+apps at once; some only after their playback restarts (the guide says so).
 
 ### How a separated app is rendered
 
@@ -212,7 +245,7 @@ muted it. A mute you make on a session Soundstage has already seen is never undo
 
 ## Privacy
 
-Everything stays on the PC. App names, executable names and levels go only to the
+Everything stays on the PC. App names, executable names, playback device names and levels go only to the
 Soundstage window over the engine's local pipe; nothing is sent over the network. No full
 paths are reported: executables and icons by file name only, and session instance
 identifiers (which contain the executable's path) are replaced by a 16-character hash
@@ -244,13 +277,16 @@ supported replies `unsupported`; an app or session that does not exist replies `
   "available": true, "reason": null,
   "live": true, "captureDevice": "Speakers (Virtual Audio Driver)", "headphonesDevice": "WH-1000XM5",
   "solo": null, "soloPending": 0,
+  "outputs": [{"name": "Speakers (Virtual Audio Driver)", "role": "capture", "virtual": true, "playing": [{"pid": 7720, "name": "Forza Horizon 5"}]},
+              {"name": "Speakers (Steam Streaming Speakers)", "role": "other", "virtual": true, "playing": [{"pid": 4321, "name": "Spotify"}]}],
   "processLoopback": {"supported": true, "reason": null, "build": 22631, "minBuild": 20348, "maxSources": 4, "inUse": 1, "sessionRate": 48000},
   "apps": [{
     "pid": 4321, "exe": "Spotify", "name": "Spotify", "icon": null, "system": false, "own": false,
     "state": "active", "peak": 0.42, "volume": 0.8, "muted": false, "sessionKey": "9f2c…",
-    "sessions": [{"key": "9f2c…", "state": "active", "device": "…", "deviceRole": "other", "peak": 0.42, "volume": 0.8, "muted": false}],
+    "sessions": [{"key": "9f2c…", "state": "active", "device": "Speakers (Steam Streaming Speakers)", "deviceRole": "other", "peak": 0.42, "volume": 0.8, "muted": false}],
     "group": "Music", "groupOverride": null, "solo": false, "soloMuted": false, "canSolo": true, "canSeparate": true,
     "routing": {"code": "separate", "message": "Spatialised separately at its own position."},
+    "mainMix": {"state": "clear", "via": null, "device": "Speakers (Steam Streaming Speakers)"},
     "separate": {"enabled": true, "state": "running", "message": null,
                  "stream": {"slot": 0, "rate": 48000, "capturePeak": 0.3, "mixPeak": 0.25, "underruns": 0, "overflowFrames": 0, "skippedFrames": 0, "capturedFrames": 480000}},
     "placement": {"group": "Music", "spatialise": true, "azimuth": -30, "elevation": 0, "distance": 2.5, "gainDb": 0, "width": 60, "mute": false}
@@ -270,6 +306,13 @@ supported replies `unsupported`; an app or session that does not exist replies `
   also heard through the capture device or headphones), `separateWaiting`,
   `separateStarting`, `separateFailed`, `unsupported`.
 - `separate.state`: `off`, `unsupported`, `waiting`, `starting`, `running`, `failed`.
+- `mainMix` (`null` for Soundstage's own output and system sounds): `state` `heard` (a
+  session is Active on the capture device or the headphones; `via` says which, capture
+  first), `clear` (Active only on other devices; `device` names one) or `unknown` (no
+  session is Active). See [Placement guide](#placement-guide).
+- `outputs`: every active playback device, without ids: `name`, `role` (`capture`,
+  `headphones`, `other`), `virtual` (guessed from the name) and `playing` (other apps with an
+  Active session there: `pid`, `name`). Empty off Windows.
 
 ## Settings
 
@@ -304,6 +347,12 @@ the output equals one chain run on main plus apps, bit for bit; the Soundstage E
 an app alone; one safety limiter holds the sum; without a separated app, or with only a
 wrong-rate capture, the output is bit for bit as before; direct compare stays plain
 stereo; renderer plus four apps plus every chain stage makes no heap operation),
-the two-speaker placement, the build check, and the protocol commands' validation. The
+the two-speaker placement, the build check, the protocol commands' validation, and the
+placement guide's signals (`mainMix`: heard through the capture device or the headphones,
+clear once only another device plays, unknown while silent, the routing status reading the
+same signal, and the change showing in the next event after the app moves; `outputs`: roles,
+virtual names, who plays where, no ids). The guide's logic in the window (device suggestion,
+its texts, opening, live states and closing by itself, and the browser preview's mixer data)
+is tested in `tools/test-ui-pages.js`. The
 Windows parts (sessions.rs, process_loopback.rs) compile for x86_64-pc-windows-msvc but
 need testing on Windows 11 with real apps.

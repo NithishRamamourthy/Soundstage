@@ -312,6 +312,16 @@ each with `unknown_command`; check `capabilities` in `engineInfo` before using t
 | `calib.` | `calibration.listeningTest`, `calibration.history` | `calib.status`, `calib.start`, `calib.answer`, `calib.next`, `calib.replay`, `calib.stop`, `calib.result` {runId?}, `calib.history`, `calib.apply` | `calibration` | [calibration.md](calibration.md) |
 | `correction.` | `calibration.headphoneCorrection` | `correction.get`, `correction.set` {choice?, enabled?, measuredMode?, source?, model?}, `correction.import` {path, model?, measuredMode?, source?}, `correction.clear` {model?}, `correction.compare` {on} (every reply carries the state) | `correction` | [calibration.md](calibration.md#correction-protocol-rust-engine) |
 
+The `mixer` event carries, besides each app's sessions and routing status, two fields for
+the mixer page's placement guide ([app-mixer.md](app-mixer.md#placement-guide)): per app,
+`mainMix` (`{"state": "heard" | "clear" | "unknown", "via": "capture" | "headphones" | null,
+"device": name | null}`, `null` for Soundstage's own output and system sounds): whether the
+app still plays into the main mix, read from where Windows says its sessions are Active; and
+`outputs`, every active playback device without ids (`{"name", "role": "capture" |
+"headphones" | "other", "virtual", "playing": [{"pid", "name"}]}`). Both are worked out on the
+command thread from the session scan; nothing is added to the audio threads. Older engines
+send neither: the window then reads the routing code.
+
 With an `id`, a refused feature command replies `invalid_argument` with the reason, and an
 unknown name under one of these prefixes replies `unknown_command`. Because `id` is the request
 id, commands that name a thing use another key: `hrtf.export`, `hrtf.remove` and `hrtf.preview`

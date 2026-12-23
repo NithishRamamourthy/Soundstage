@@ -39,6 +39,97 @@
   const initials = (name) => (name || "?").replace(/[^\p{L}\p{N} ]/gu, " ").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
   const ROUTE_TONE = { main: "ok", separate: "ok", mainIdle: "idle", direct: "idle", other: "idle", self: "idle", system: "idle", separateWaiting: "warn", separateStarting: "warn", separateDouble: "warn", unsupported: "warn", separateFailed: "bad" };
 
+
+  // ------------------------------------------------- placement guide (pure parts)
+  // A separated app is captured on its own, but it still plays into the capture device
+  // too, so it is heard twice until it plays to a device nobody listens to. Windows has
+  // no documented way for Soundstage to set that, so the guide walks the user through
+  // Windows' own volume mixer and confirms it live from the engine's `mainMix` field
+  // (docs/app-mixer.md, "Placement guide"). These functions are pure (tests:
+  // tools/test-ui-pages.js).
+  const GUIDE_DONE_MS = 3000; // "Done" stays this long before the guide closes by itself
+  // Virtual playback devices named in docs/installation.md, for when no spare one exists.
+  const VIRTUAL_KINDS = [["Virtual Audio Driver", "Virtual Audio Driver"], ["Steam Streaming", "Steam Streaming Speakers (comes with Steam)"], ["Voicemeeter", "Voicemeeter"]];
+
+  // Which device to suggest for app `pid`, from the event's `outputs`: a virtual device
+  // that is neither the capture device nor the headphones, preferably one no other app
+  // plays to (apps in `okPids`, the other separated apps, do not count: they were sent
+  // there for the same reason). Real outputs are never suggested (they may be speakers
+  // someone hears); they are listed as a last resort for the text to mention.
+  function suggestTarget(outputs, pid, captureName, okPids) {
+    const ok = new Set(Array.isArray(okPids) ? okPids : []);
+    const list = Array.isArray(outputs) ? outputs.filter((o) => o && typeof o.name === "string" && o.role === "other") : [];
+    const others = (o) => (Array.isArray(o.playing) ? o.playing : []).filter((p) => p && p.pid !== pid && !ok.has(p.pid)).map((p) => String(p.name || "an app"));
+    const virt = list.filter((o) => o.virtual === true);
+    const free = virt.filter((o) => others(o).length === 0);
+    const pick = free[0] || virt[0] || null;
+    const cap = String(captureName || "").toLowerCase();
+    return {
+      kind: free[0] ? "virtual" : (virt[0] ? "virtualBusy" : "none"),
+      pick: pick ? { name: pick.name, busy: others(pick) } : null,
+      otherVirtual: virt.filter((o) => o !== pick).map((o) => o.name),
+      realOutputs: list.filter((o) => o.virtual !== true).map((o) => o.name),
+      // What to install when there is no spare virtual device (not the kind already captured).
+      install: VIRTUAL_KINDS.filter(([needle]) => !cap.includes(needle.toLowerCase())).map(([, label]) => label),
+    };
+  }
+
+  // The sentence under "Which device".
+  function suggestionText(s) {
+    if (s.kind === "virtual") return `Pick “${s.pick.name}”: a virtual device that Soundstage does not capture and no other app plays to, so nobody hears it.`;
+    if (s.kind === "virtualBusy") return `Pick “${s.pick.name}”, a virtual device that Soundstage does not capture. ${listText(s.pick.busy)} ${s.pick.busy.length === 1 ? "plays" : "play"} there too: pick it only if nothing records it, such as a streaming app.`;
+    const install = s.install.length ? `Add a second virtual playback device, such as ${listText(s.install, "or")}, and it shows up here.` : "Add a second virtual playback device and it shows up here.";
+    const real = s.realOutputs.length ? ` Or pick an output nobody hears, such as one with nothing plugged in (${s.realOutputs.map((n) => `“${n}”`).join(", ")}, only if that is true).` : "";
+    return `No spare virtual playback device found. ${install}${real}`;
+  }
+  function listText(items, last) {
+    const a = items.slice(0, 3);
+    if (items.length > 3) a.push(`${items.length - 3} more`);
+    if (a.length <= 1) return a.join("");
+    return `${a.slice(0, -1).join(", ")} ${last || "and"} ${a[a.length - 1]}`;
+  }
+
+  // Where the app is heard now: "off" (not separated), "heard", "clear" or "unknown". An
+  // engine without `mainMix` is read from its routing code instead.
+  function guideStatus(app) {
+    if (!app || !(app.placement && app.placement.spatialise) || app.canSeparate === false) return "off";
+    const mm = app.mainMix;
+    if (mm && (mm.state === "heard" || mm.state === "clear" || mm.state === "unknown")) return mm.state;
+    const code = app.routing && app.routing.code;
+    if (code === "separateDouble") return "heard";
+    if (code === "separate") return "clear";
+    return "unknown";
+  }
+
+  // The guide's state: {open, holdOpen, doneAt}. Opening by hand while it is already done
+  // keeps it open until closed; otherwise "clear" for GUIDE_DONE_MS closes it.
+  function guideOpen(status, how, now) {
+    return { open: status !== "off", holdOpen: how === "manual" && status === "clear", doneAt: status === "clear" ? now : null };
+  }
+  function guideNext(g, status, now) {
+    if (status === "off") return { open: false, holdOpen: false, doneAt: null };
+    if (!g.open) return g;
+    if (status !== "clear") return { open: true, holdOpen: false, doneAt: null };
+    const doneAt = g.doneAt === null || g.doneAt === undefined ? now : g.doneAt;
+    if (!g.holdOpen && now - doneAt >= GUIDE_DONE_MS) return { open: false, holdOpen: false, doneAt: null, confirmed: true };
+    return { open: true, holdOpen: !!g.holdOpen, doneAt };
+  }
+
+  // The live line: [tone, text].
+  function guideLine(app, status, captureName) {
+    const name = (app && app.name) || "The app";
+    if (status === "heard") {
+      if (app.mainMix && app.mainMix.via === "headphones") return ["warn", `Still heard twice: ${name} also plays straight to the headphones.`];
+      return ["warn", `Still heard in the main mix: ${name} still plays to ${captureName ? `“${captureName}”` : "the capture device"}.`];
+    }
+    if (status === "clear") {
+      const running = app.separate && app.separate.state === "running";
+      return ["ok", running ? "Done: only heard at its own position." : `Done: ${name} no longer plays into the main mix. You hear it at its own position while spatial audio is on.`];
+    }
+    if (status === "unknown") return ["idle", `${name} is silent right now. This confirms by itself once it plays.`];
+    return ["idle", ""];
+  }
+
   let root = null;
   let api = null;
   let unsubs = [];
@@ -184,7 +275,10 @@
     const muteBtn = h("button", { class: "mx-btn", type: "button", "aria-pressed": "false", title: "Mute", text: "M" });
     const soloBtn = h("button", { class: "mx-btn", type: "button", "aria-pressed": "false", title: "Solo (mutes every other app until turned off)", text: "S" });
     const groupSel = h("select", { class: "mx-group", "aria-label": "Group" });
-    const route = h("div", { class: "mx-route" });
+    const routeText = h("span");
+    const routeFix = h("button", { class: "mx-link", type: "button", text: "Show me how", hidden: true });
+    const route = h("div", { class: "mx-route" }, routeText, routeFix);
+    const guideBtn = h("button", { class: "btn small ghost mx-guide-btn", type: "button", text: "Placement steps", title: "How to hear this app only at its own position", hidden: true });
     const sepInput = h("input", { type: "checkbox" });
     const sepSwitch = h("label", { class: "switch", title: "Spatialise separately" }, sepInput, h("span"));
     const sepText = h("div", { class: "mx-sep-text" });
@@ -195,7 +289,79 @@
     muteBtn.addEventListener("click", () => quiet(ask("mixer.setMute", { pid: app.pid, mute: !(app.muted === true) })));
     soloBtn.addEventListener("click", () => quiet(ask("mixer.setSolo", { pid: app.pid, on: !app.solo })));
     groupSel.addEventListener("change", () => quiet(ask("mixer.setApp", { exe: app.exe, group: groupSel.value || null })));
-    sepInput.addEventListener("change", () => quiet(ask("mixer.setApp", { exe: app.exe, spatialise: sepInput.checked }).catch(() => { sepInput.checked = !sepInput.checked; })));
+    sepInput.addEventListener("change", () => {
+      const on = sepInput.checked;
+      quiet(ask("mixer.setApp", { exe: app.exe, spatialise: on }).then((r) => {
+        // Turning separation on opens the placement guide; the reply carries the new
+        // placement, and the next event the live state.
+        if (r && r.placement) app = Object.assign({}, app, { placement: r.placement });
+        guide = guideOpen(on ? guideStatus(app) : "off", "auto", Date.now());
+        renderGuide();
+      }).catch(() => { sepInput.checked = !sepInput.checked; }));
+    });
+
+    // Placement guide (see guideStatus and friends above).
+    let guide = { open: false, holdOpen: false, doneAt: null };
+    const gWhy = h("p", { class: "mx-guide-why" });
+    const gPick = h("p", { class: "mx-guide-pick" });
+    const gSteps = h("ol", { class: "mx-guide-steps" });
+    const gLive = h("div", { class: "mx-guide-live", role: "status", "aria-live": "polite" });
+    const gClose = h("button", { class: "btn small ghost", type: "button", text: "Close", "aria-label": "Close the placement steps" });
+    const gOpen = h("button", { class: "btn small", type: "button", text: "Open Windows volume mixer" });
+    const gTip = h("p", { class: "hint mx-guide-tip", text: "Still heard after you changed it? Pause and play again in the app, or restart it: some apps switch only then. To undo, set its Output device back to Default." });
+    const guideEl = h("div", { class: "mx-guide", role: "region", "aria-label": "Placement steps", hidden: true },
+      h("div", { class: "mx-guide-head" }, h("strong", { text: "Hear it only at its own position" }), gClose),
+      gWhy, gPick,
+      h("div", { class: "mx-guide-actions" }, gOpen),
+      gSteps, gLive, gTip);
+    const openGuide = () => {
+      guide = guideOpen(guideStatus(app), "manual", Date.now());
+      renderGuide();
+      if (guide.open) gOpen.focus();
+    };
+    guideBtn.addEventListener("click", openGuide);
+    routeFix.addEventListener("click", openGuide);
+    gClose.addEventListener("click", () => { guide = { open: false, holdOpen: false, doneAt: null }; renderGuide(); guideBtn.focus(); });
+    gOpen.addEventListener("click", () => {
+      const B = window.Bridge;
+      if (!B || typeof B.openSoundSettings !== "function") return;
+      B.openSoundSettings("appsVolume").catch((e) => api.toast((e && e.message) || String(e) || "Could not open Windows settings.", "error"));
+    });
+    let guideTimer = null;
+    function renderGuide() {
+      const status = guideStatus(app);
+      guide = guideNext(guide, status, Date.now());
+      // Close on time even if no event comes in meanwhile.
+      clearTimeout(guideTimer);
+      guideTimer = guide.open && guide.doneAt !== null && !guide.holdOpen
+        ? setTimeout(() => { if (root && el.parentNode) renderGuide(); }, Math.max(0, guide.doneAt + GUIDE_DONE_MS - Date.now()) + 30)
+        : null;
+      guideEl.hidden = !guide.open;
+      guideBtn.hidden = status === "off" || guide.open;
+      const showFix = status === "heard" && !guide.open;
+      routeFix.hidden = !showFix;
+      if (!guide.open) return;
+      const cap = data && data.captureDevice;
+      const separated = ((data && data.apps) || []).filter((x) => x && x.placement && x.placement.spatialise).map((x) => x.pid);
+      const s = suggestTarget(data && data.outputs, app.pid, cap, separated);
+      const where = app.mainMix && app.mainMix.via === "headphones"
+        ? "straight to the headphones"
+        : `to ${cap ? `“${cap}”` : "the capture device"}, which Soundstage also captures`;
+      gWhy.textContent = `Soundstage now captures ${app.name} on its own, but the app still plays ${where}, so you would hear it twice. Send it to a device nobody listens to and it is heard only at its own position.`;
+      gPick.textContent = suggestionText(s);
+      const device = s.pick ? `“${s.pick.name}”` : "a device nobody listens to";
+      const steps = [
+        "Press Open Windows volume mixer (or open Settings, System, Sound, Volume mixer).",
+        `Under Apps, find ${app.name} and open it with the arrow on its right. An app is listed while it has audio open.`,
+        `Set Output device to ${device}. Windows remembers this for the app.`,
+        "Come back here: this confirms it by itself.",
+      ];
+      const sig = steps.join("|");
+      if (gSteps.dataset.sig !== sig) { gSteps.replaceChildren(...steps.map((t) => h("li", { text: t }))); gSteps.dataset.sig = sig; }
+      const [tone, text] = guideLine(app, status, cap);
+      gLive.dataset.tone = tone;
+      if (gLive.textContent !== text) gLive.textContent = text;
+    }
 
     // Position controls, built once and updated in place.
     const ctl = {};
@@ -240,7 +406,8 @@
         route,
         h("div", { class: "mx-opts" },
           groupSel,
-          h("div", { class: "mx-sep" }, sepSwitch, sepText))),
+          h("div", { class: "mx-sep" }, sepSwitch, sepText, guideBtn))),
+      guideEl,
       place);
 
     const update = (a) => {
@@ -282,7 +449,7 @@
       if (document.activeElement !== groupSel) groupSel.value = a.groupOverride || "";
       groupSel.disabled = !a.exe || a.own;
 
-      route.textContent = (a.routing && a.routing.message) || "";
+      routeText.textContent = (a.routing && a.routing.message) || "";
       route.dataset.tone = ROUTE_TONE[a.routing && a.routing.code] || "idle";
 
       const pl = data.processLoopback || {};
@@ -310,6 +477,7 @@
           ? `Capture ${s.rate} Hz · level in ${Math.round(clamp(s.capturePeak, 0, 1) * 100)}% · out ${Math.round(clamp(s.mixPeak, 0, 1) * 100)}% · dropouts ${s.underruns}`
           : (sep.message || (sep.state === "starting" ? "Starting…" : ""));
       }
+      renderGuide();
     };
     update(first);
     return { el, update };
@@ -388,6 +556,7 @@
   window.SoundstagePages = window.SoundstagePages || {};
   window.SoundstagePages[NAME] = {
     title: "Mixer",
+    _test: { suggestTarget, suggestionText, guideStatus, guideOpen, guideNext, guideLine, GUIDE_DONE_MS },
     mount(el, pageApi) {
       api = pageApi;
       root = el;
