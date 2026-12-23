@@ -1,6 +1,8 @@
 // Profiles: named sets of settings kept by the Rust engine (docs/configuration.md#profiles,
 // docs/protocol.md "Profiles"). List, apply, create from the current settings, save the
 // current settings into one, duplicate, rename, delete (asked first), import and export.
+// The "Automatic switching" card edits the rules that switch profiles while an app plays
+// sound (profile.autoGet / profile.autoSet, capability "profiles.auto"; hidden without it).
 //
 // The app has no file dialog, so export writes to a folder the user can see (Documents\
 // Soundstage, created by the shell, path editable) and import takes a pasted absolute
@@ -55,12 +57,44 @@
     return null;
   }
 
+  /** An app for a rule as the engine stores it ("Game" -> "game.exe"), or null if the
+   *  engine would refuse it (file name only, 1 to 128 characters). */
+  function exeName(raw) {
+    const t = String(raw || "").trim();
+    if (!t || t.length > 128 || /[\\/:]/.test(t) || /[\u0000-\u001f\u007f]/.test(t)) return null;
+    const key = t.toLowerCase().replace(/\.exe$/, "");
+    return key ? key + ".exe" : null;
+  }
+  /** The rules with one added at the end, or {error}. At most 32, one per app. */
+  function withRule(rules, app, profile) {
+    const exe = exeName(app);
+    if (!exe) return { error: "Type the app's file name, such as game.exe (no folders)." };
+    if (!profile) return { error: "Choose a profile." };
+    if (rules.some((r) => exeName(r.app) === exe)) return { error: exe + " already has a rule." };
+    if (rules.length >= 32) return { error: "At most 32 rules can be kept." };
+    return { rules: rules.map((r) => ({ app: r.app, profile: r.profile })).concat([{ app: exe, profile }]) };
+  }
+  /** The rules with rule i moved up (-1) or down (+1); priority is list order. */
+  function moveRule(rules, i, d) {
+    const r = rules.map((x) => ({ app: x.app, profile: x.profile }));
+    const j = i + d;
+    if (i < 0 || i >= r.length || j < 0 || j >= r.length) return r;
+    [r[i], r[j]] = [r[j], r[i]];
+    return r;
+  }
+  /** The tag shown beside the automatic switching state. */
+  const AUTO_TAGS = { off: ["Off", ""], watching: ["Watching", ""], switched: ["Switched", "ok"], held: ["Waiting", "warn"], error: ["Problem", "bad"] };
+
   function mount(el, api) {
     let alive = true;
     let list = null;          // {profiles: [{name, active}], active}
     let folder = null;        // Documents\Soundstage, from the shell
     let editing = null;       // {name, mode: "rename" | "duplicate" | "export", text: what was typed so far}
     let busy = false;
+    let auto = null;          // profile.autoGet reply: {config, status, apps, profiles, ...}
+    let autoStatus = null;    // latest status, from the reply, the autoProfile event or state
+    let autoBusy = false;
+    let autoAsked = false;    // profile.autoGet was sent (asked again on engineInfo or by hand)
 
     // ------------------------------------------------------------ layout
     const notice = h("div", { class: "callout", hidden: true });
@@ -95,7 +129,33 @@
       h("div", { class: "btn-row" }, btnImport), impErr,
       h("p", { class: "note", text: "Paste the full path of a Soundstage profile file (.json, at most 256 KB). To find it, open the folder, then hold Shift, right-click the file and choose Copy as path." }));
 
-    el.append(notice, h("div", { class: "prof-grid" }, listCard, h("div", { class: "prof-side" }, createCard, ioCard)));
+    // Automatic switching.
+    const autoToggle = h("input", { type: "checkbox" });
+    const autoState = h("div", { class: "prof-auto-state", role: "status", "aria-live": "polite" });
+    const autoRules = h("div", { class: "prof-auto-rules", role: "list", "aria-label": "Rules, the first match wins" });
+    const addApp = h("input", { class: "text-input", type: "text", maxlength: "128", placeholder: "game.exe", "aria-label": "App, as its file name", spellcheck: "false" });
+    const seenSel = h("select", { "aria-label": "Pick an app that has an audio session now" });
+    const addProfile = h("select", { "aria-label": "Profile to use while the app plays" });
+    const btnAdd = h("button", { class: "btn", type: "button" }, "Add rule");
+    const btnApps = h("button", { class: "btn small ghost", type: "button", "data-tip": "Look again for apps with an audio session" }, "Refresh apps");
+    const addErr = h("p", { class: "prof-err", role: "alert" });
+    const revertSel = h("select", { "aria-label": "When the app stops" });
+    const autoCard = h("div", { class: "card prof-auto", style: "--i:3", "data-search": "prof-auto", hidden: true },
+      h("div", { class: "card-head" },
+        h("div", null, h("h2", { text: "Automatic switching" }), h("p", { class: "hint", text: "Use a profile while an app plays sound, and go back when it stops." })),
+        h("label", { class: "switch", "aria-label": "Automatic switching" }, autoToggle, h("span"))),
+      autoState,
+      autoRules,
+      h("div", { class: "prof-auto-add" },
+        h("label", { class: "field" }, h("span", { class: "field-label", text: "When this app plays" }), addApp),
+        h("label", { class: "field" }, h("span", { class: "field-label", text: "or pick one" }), h("div", { class: "select-wrap" }, seenSel)),
+        h("label", { class: "field" }, h("span", { class: "field-label", text: "use" }), h("div", { class: "select-wrap" }, addProfile)),
+        h("div", { class: "btn-row" }, btnAdd, btnApps)),
+      addErr,
+      h("label", { class: "field prof-auto-revert" }, h("span", { class: "field-label", text: "When it stops, switch to" }), h("div", { class: "select-wrap" }, revertSel)),
+      h("p", { class: "note prof-auto-note" }));
+
+    el.append(notice, h("div", { class: "prof-grid" }, h("div", { class: "prof-main" }, listCard, autoCard), h("div", { class: "prof-side" }, createCard, ioCard)));
 
     // ------------------------------------------------------------ actions
     const supported = () => api.has("profiles");
@@ -166,6 +226,45 @@
     impPath.addEventListener("input", () => { impErr.textContent = ""; });
     btnFolder.onclick = () => api.openUserFolder().catch((e) => api.toast("Could not open the folder: " + errText(e), "error"));
 
+    // ------------------------------------------------------------ automatic switching
+    const autoSupported = () => supported() && api.has("profiles.auto");
+    function autoRefresh() {
+      if (!autoSupported()) { render(); return; }
+      autoAsked = true;
+      api.request("profile.autoGet").then((r) => { if (alive) { auto = r; autoStatus = r && r.status; render(); } })
+        .catch((e) => { if (alive) { api.toast("Automatic switching: " + errText(e), "error"); render(); } });
+    }
+    async function autoSave(patch, done) {
+      if (autoBusy) return;
+      autoBusy = true;
+      render();
+      try {
+        const r = await api.request("profile.autoSet", patch);
+        auto = r;
+        autoStatus = r && r.status;
+        if (done) done(r);
+      } catch (e) {
+        api.toast("Automatic switching: " + errText(e), "error");
+      } finally {
+        autoBusy = false;
+        if (alive) render();
+      }
+    }
+    const rulesNow = () => (auto && auto.config && Array.isArray(auto.config.rules) ? auto.config.rules : []);
+    autoToggle.addEventListener("change", () => autoSave({ enabled: autoToggle.checked }));
+    seenSel.addEventListener("change", () => { if (seenSel.value) { addApp.value = seenSel.value; addErr.textContent = ""; } });
+    addApp.addEventListener("input", () => { addErr.textContent = ""; addApp.removeAttribute("aria-invalid"); });
+    addApp.addEventListener("keydown", (e) => { if (e.key === "Enter") btnAdd.click(); });
+    btnAdd.onclick = () => {
+      const r = withRule(rulesNow(), addApp.value, addProfile.value);
+      addErr.textContent = r.error || "";
+      addApp.setAttribute("aria-invalid", String(!!r.error));
+      if (r.error) { addApp.focus(); return; }
+      autoSave({ rules: r.rules }, () => { addApp.value = ""; seenSel.value = ""; });
+    };
+    btnApps.onclick = () => autoRefresh();
+    revertSel.addEventListener("change", () => autoSave({ revertTo: revertSel.value || null }));
+
     // ------------------------------------------------------------ render
     function render() {
       const s = api.state();
@@ -183,6 +282,7 @@
         : folder ? "Exports go to " + folder + " unless you choose another path."
           : api.preview ? "Files cannot be read or written in the browser preview." : "Finding your Documents folder…";
 
+      renderAuto();
       activeLine.innerHTML = "";
       if (list) activeLine.append(list.active ? h("span", { class: "tag ok", text: "Active: " + list.active }) : h("span", { class: "note", text: "No profile applied" }));
 
@@ -199,6 +299,65 @@
       const again = listBox.querySelector(".prof-edit input");
       if (again && editing.fresh) { editing.fresh = false; again.focus(); if (editing.mode !== "export") again.select(); }
       else if (again && inEditor) { again.focus(); again.setSelectionRange(caret[0], caret[1]); }
+    }
+
+    function options(sel, items, value) {
+      sel.innerHTML = "";
+      for (const [v, label] of items) sel.append(h("option", { value: v, text: label }));
+      sel.value = items.some(([v]) => v === value) ? value : (items.length ? items[0][0] : "");
+    }
+
+    function renderAuto() {
+      const show = autoSupported();
+      autoCard.hidden = !show;
+      if (!show) return;
+      const cfg = (auto && auto.config) || null;
+      const names = (list && Array.isArray(list.profiles) ? list.profiles.map((p) => p.name) : (auto && auto.profiles) || []);
+      const apps = (auto && Array.isArray(auto.apps)) ? auto.apps : [];
+      const off = !cfg || autoBusy;
+      autoToggle.checked = !!(cfg && cfg.enabled);
+      for (const x of [autoToggle, addApp, seenSel, addProfile, btnAdd, btnApps, revertSel]) x.disabled = off;
+
+      // State line.
+      autoState.innerHTML = "";
+      const st = autoStatus || (cfg ? null : { state: "off", message: "Loading\u2026" });
+      if (st) {
+        const [label, kind] = AUTO_TAGS[st.state] || [st.state, ""];
+        autoState.append(h("span", { class: "tag" + (kind ? " " + kind : ""), text: label }), h("span", { class: "prof-auto-msg", text: st.message || "" }));
+      }
+
+      // Rules, in priority order.
+      autoRules.innerHTML = "";
+      const rules = cfg && Array.isArray(cfg.rules) ? cfg.rules : [];
+      if (!rules.length) autoRules.append(h("p", { class: "waiting", text: cfg ? "No rules yet. Add one below." : "Loading\u2026" }));
+      rules.forEach((r, i) => {
+        const playing = apps.some((a) => a.active && exeName(a.exe) === exeName(r.app));
+        const sel = h("select", { "aria-label": "Profile for " + r.app, disabled: off || null });
+        options(sel, names.concat(names.some((n) => n.toLowerCase() === String(r.profile).toLowerCase()) ? [] : [r.profile]).map((n) => [n, n]), r.profile);
+        sel.addEventListener("change", () => autoSave({ rules: rulesNow().map((x, j) => ({ app: x.app, profile: j === i ? sel.value : x.profile })) }));
+        const btn = (label, aria, fn, dis) => h("button", { class: "btn small ghost", type: "button", "aria-label": aria, disabled: off || dis || null, onclick: fn }, label);
+        autoRules.append(h("div", { class: "prof-auto-rule", role: "listitem" },
+          h("span", { class: "prof-auto-n", text: String(i + 1), "aria-hidden": "true" }),
+          h("span", { class: "prof-auto-app" }, h("span", { text: r.app }), playing ? h("span", { class: "tag ok", text: "Playing" }) : null),
+          h("span", { class: "prof-auto-arrow", text: "\u2192", "aria-hidden": "true" }),
+          h("div", { class: "select-wrap" }, sel),
+          r.missing ? h("span", { class: "tag warn", text: "Profile missing" }) : null,
+          h("div", { class: "btn-row prof-actions" },
+            btn("\u2191", "Move the rule for " + r.app + " up", () => autoSave({ rules: moveRule(rulesNow(), i, -1) }), i === 0),
+            btn("\u2193", "Move the rule for " + r.app + " down", () => autoSave({ rules: moveRule(rulesNow(), i, 1) }), i === rules.length - 1),
+            btn("Remove", "Remove the rule for " + r.app, () => autoSave({ rules: rulesNow().filter((_, j) => j !== i) })))));
+      });
+
+      // Adding: apps with an audio session now, and the profiles.
+      const keepApp = seenSel.value;
+      options(seenSel, [["", apps.length ? "Apps with sound now\u2026" : "No apps with sound found"]].concat(apps.map((a) => [a.exe, a.exe + (a.name ? " (" + a.name + ")" : "") + (a.active ? " \u00b7 playing" : "")])), keepApp);
+      options(addProfile, names.map((n) => [n, n]), addProfile.value);
+      options(revertSel, [["", "The profile and settings from before"]].concat(names.map((n) => [n, n])), (cfg && cfg.revertTo) || "");
+
+      const secs = (ms, d) => Math.round((ms || d) / 1000);
+      autoCard.querySelector(".prof-auto-note").textContent = "An app counts as playing while Windows reports its audio session as active. "
+        + "Soundstage switches after about " + secs(auto && auto.activateAfterMs, 3000) + " s of sound and goes back " + secs(auto && auto.releaseAfterMs, 10000) + " s after it stops. "
+        + "The first matching rule wins. If you choose a profile yourself, it stays until the app stops and starts again.";
     }
 
     function row(p, files) {
@@ -250,15 +409,21 @@
     }
 
     // ------------------------------------------------------------ wiring
-    api.on("profiles", (r) => { list = r; render(); });
-    api.on("engineInfo", () => refresh());
-    api.on("state", (s) => { if (!list && supported()) refresh(); else if (!s) render(); });
+    api.on("profiles", (r) => { list = r; render(); if (auto) autoRefresh(); });
+    api.on("engineInfo", () => { refresh(); autoRefresh(); });
+    api.on("autoProfile", (st) => { autoStatus = st; render(); });
+    api.on("state", (s) => {
+      if (s && s.autoProfile && JSON.stringify(s.autoProfile) !== JSON.stringify(autoStatus)) { autoStatus = s.autoProfile; render(); }
+      if (!list && supported()) refresh(); else if (!s) render();
+      if (!autoAsked && autoSupported()) autoRefresh();
+    });
     if (!api.preview) {
       api.userFolder().then((f) => { if (alive) { folder = f; render(); } }).catch((e) => { if (alive) { folderLine.textContent = "Documents\\Soundstage could not be prepared: " + errText(e); } });
     }
     list = api.last("profiles");
     render();
     refresh();
+    autoRefresh();
     return () => { alive = false; };
   }
 
@@ -271,9 +436,10 @@
       { label: "Apply a profile", keywords: ["profile", "preset", "gaming", "music", "movies", "switch"], anchor: "prof-list" },
       { label: "New profile", keywords: ["create", "save current", "new"], anchor: "prof-create" },
       { label: "Import or export a profile", keywords: ["import", "export", "file", "backup", "share"], anchor: "prof-import" },
+      { label: "Automatic profile switching", keywords: ["automatic", "auto", "rule", "app", "game", "switch", "when playing"], anchor: "prof-auto" },
     ],
     mount(el, api) { if (teardown) teardown(); teardown = mount(el, api); },
     unmount() { if (teardown) teardown(); teardown = null; },
-    _test: { nameProblem, pathProblem, fileName, joinPath },
+    _test: { nameProblem, pathProblem, fileName, joinPath, exeName, withRule, moveRule },
   };
 })();
