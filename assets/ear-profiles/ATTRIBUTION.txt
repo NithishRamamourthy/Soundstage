@@ -1,0 +1,23 @@
+Soundstage ear profiles: sources, licences and changes
+=========================================================
+
+The .hrir packs in this folder were made from the databases below by
+tools/ear-profiles/build.py in the Soundstage repository. Changes made to every
+set: resampled to 48 kHz, reduced to one half of the head at 10 to 30 degree
+spacing, diffuse-field equalized, cut to 192 samples and repacked. Which file came
+from which subject is listed in index.json (dataset, subject, sourceUrl,
+attribution).
+
+SADIE II (sadie-*.hrir)
+  C. Armstrong, L. Thresh, D. Murphy and G. Kearney, "A Perceptual Evaluation of Individual and Non-Individual HRTFs: A Case Study of the SADIE II Database", Applied Sciences 8(11), 2029, 2018. SADIE II Database, Audio Lab, University of York, Apache License 2.0. Repacked by tools/ear-profiles/build.py (half sphere, diffuse-field equalized, 192 samples).
+  Licence: Apache License 2.0, text in SADIE-LICENSE.txt.
+
+HUTUBS (hutubs-*.hrir)
+  F. Brinkmann, M. Dinakaran, R. Pelzer, P. Grosche, D. Voss and S. Weinzierl, "A cross-evaluated database of measured and simulated HRTFs including 3D head meshes, anthropometric features, and headphone impulse responses", J. Audio Eng. Soc. 67(9), 705-718, 2019. The HUTUBS head-related transfer function (HRTF) database, Technische Universitaet Berlin, 2019, https://doi.org/10.14279/depositonce-8487, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: measured HRIRs resampled and repacked by tools/ear-profiles/build.py (half sphere, diffuse-field equalized, 192 samples at 48 kHz).
+
+Viking HRTF dataset v2 (viking-*.hrir)
+  S. Spagnol, R. Miccini and R. Unnthorsson, "The Viking HRTF dataset v2", Zenodo, 2020, https://doi.org/10.5281/zenodo.4160401 (first described in S. Spagnol, K. B. Purkhus, S. K. Bjornsson and R. Unnthorsson, "The Viking HRTF dataset", Proc. 16th Sound and Music Computing Conference, 2019), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: HRIRs resampled and repacked by tools/ear-profiles/build.py (half sphere, diffuse-field equalized, 192 samples at 48 kHz).
+
+The packs made from HUTUBS and the Viking dataset are licensed under CC BY 4.0,
+like their sources: https://creativecommons.org/licenses/by/4.0/
+No endorsement by the authors or their institutions is implied.
