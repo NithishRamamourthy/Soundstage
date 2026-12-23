@@ -91,6 +91,12 @@ the user's chain; a non-boolean value is `invalid_argument`; the switch survives
 off plays the user's settings again (the change made meanwhile included), and `engineInfo`
 lists `sound.defaults`.
 
+Both engines, the Windows output notice (`output.*`): `state.outputNotice` is present and
+null while spatial audio is off, `engineInfo` lists `output.switchBack`, `output.keep` with
+no notice and `output.switchBack` while off are `invalid_argument`. Showing a notice needs a
+real change of the Windows default output, so it is covered by the unit tests of both
+engines' watch logic and by hardware-testing.md (D4 to D4d).
+
 To know that a reported state already reflects a command, the suite sends
 `directCompare` with an alternating value after it and waits for the state that echoes
 that value: both engines run commands in order on one command thread.

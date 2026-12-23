@@ -206,6 +206,9 @@ static class ProtocolSelfTest
                 udSaved["UseDefaults"]?.ToJsonString() == "{\"Version\":1,\"Enabled\":false,\"PreviousEarProfile\":\"sadie-d2\",\"Later\":{\"X\":1}}"
                 && ud.Sound().EarProfile == "sadie-h5" && ud.Sound().RoomPercent == 40 && udSaved["EarProfile"]?.GetValue<string>() == "sadie-h5");
             Check("defaults.set needs enabled", Protocol.CheckArgs("defaults.set", O("{}")) != null && Protocol.CheckArgs("defaults.set", O("{\"enabled\":true}")) == null);
+            Check("output commands are known, take no arguments and are listed",
+                Protocol.IsKnown("output.switchBack") && Protocol.IsKnown("output.keep") && Protocol.CheckArgs("output.keep", O("{}")) == null
+                && Array.IndexOf(Protocol.Capabilities, "output.switchBack") >= 0);
         }
         finally
         {

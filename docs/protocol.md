@@ -257,6 +257,45 @@ shortcut; picking any other profile clears it, and it is `null` when that profil
 longer installed or is the current one. Only the ear profile is remembered this way: the EQ
 and the headphone correction have their own on/off switches.
 
+### Windows output notice
+
+While spatial audio is on (not the test sound), *Switch the Windows output for me*
+(`autoSwitchOutput`) is on and the engine has made the capture device the Windows default
+output, it watches for the default output moving elsewhere (another program, a device
+plugged in, the user in Windows sound settings). Once a new output has stayed for 1.5 s
+(shorter flips, such as a device re-enumerating, are ignored), it reports it in
+`state.outputNotice` and with an `output.changed` event. It never switches back by itself.
+Both engines have it (capability `output.switchBack`): the Rust engine looks when Windows
+reports a new default device (and every 0.5 s while a change settles or a notice shows, or
+always if notifications are unavailable); the classic engine, which has no device
+notifications, polls every 0.5 s while it watches.
+
+| Command | Arguments | Reply result | Effect |
+| --- | --- | --- | --- |
+| `output.switchBack` | none | `{"switched": true, "current": {"id", "name"}}` | Makes the capture device the Windows output again, through the same routing as turning spatial audio on, except that the output Windows had moved to is not remembered: turning spatial audio off later still restores the output from before it was turned on. The notice goes (`output.changed` with `reason: "switchedBack"`). `invalid_argument` while spatial audio is off, while `autoSwitchOutput` is off or with no capture device; `internal` when Windows did not take the change. |
+| `output.keep` | none | `{"kept": {"id", "name"}}` | Accepts the output the notice is about for this session: no notice for it again until spatial audio is turned off and on (`setSpatial`, `toggleSpatial`) or Windows goes back to the capture device, and a restart of the session (a setting changed, a device came back) does not move it back. It becomes `PreviousOutputId` (never a capture device), so turning spatial audio off leaves it playing, and it is what is restored if Windows ends up on the capture device again. `invalid_argument` when no notice shows. |
+
+While a notice shows, a restart of the session also leaves the Windows output alone (the
+choice is the user's). Turning spatial audio off or on clears the notice and the kept output.
+
+`state.outputNotice` is `null`, or:
+
+```json
+{"kind": "other", "current": {"id": "{0.0.0.00000000}.{…}", "name": "Speakers (Realtek(R) Audio)"},
+ "routed": {"id": "{0.0.0.00000000}.{…}", "name": "Virtual Audio Driver"}}
+```
+
+`kind` is `"other"`, or `"headphones"` when Windows now plays straight to the headphones
+Soundstage plays to (spatial audio bypassed). `routed` is the capture device Soundstage had
+routed Windows to.
+
+The `output.changed` event has the same fields plus `reason`. It is sent when a notice
+appears (`kind` `"other"` or `"headphones"`, `reason` null) and when it goes (`kind`
+`"cleared"`, `current` null except after `output.keep`, where it is the kept output), with
+`reason` `"back"` (Windows plays to the capture device again), `"switchedBack"`, `"kept"`
+or `"stopped"` (spatial audio turned off or on, or the engine no longer routes the output).
+A `state` follows each change.
+
 ### Feature commands (Rust engine only)
 
 These groups are documented in full with their own subsystem. The classic engine answers
@@ -301,14 +340,16 @@ Sent whenever something the window shows changes.
   "settings": {"tracking": true, "autoCenter": true, "predictionMs": 100, "measuredModel": true, "earProfile": "mit-kemar",
                "roomPercent": 15, "matchDirect": true, "autoSwitchOutput": true, "closeToTray": true, "hotkeys": true,
                "checkForUpdates": true, "latency": 0, "engine": 0},
-  "useDefaults": {"enabled": false, "covers": ["…"], "defaultEarProfile": "mit-kemar", "previousEarProfile": null, "effective": {"…": "…"}}
+  "useDefaults": {"enabled": false, "covers": ["…"], "defaultEarProfile": "mit-kemar", "previousEarProfile": null, "effective": {"…": "…"}},
+  "outputNotice": null
 }
 ```
 
 `engine` is `"rust"` or `"classic"`. `statusKind` is `idle`, `ok`, `warn` or `error`. `layout` and `update` may be
 `null`. `settings` always holds the user's stored values; `useDefaults` (see
 [Use Soundstage defaults](#use-soundstage-defaults)) says whether the defaults play instead, and is absent from
-older engines. `error` also carries a problem found when loading the settings file (see configuration.md).
+older engines. `outputNotice` (see [Windows output notice](#windows-output-notice)) is `null` unless the
+Windows output moved away from the capture device while spatial audio is on; absent from older engines. `error` also carries a problem found when loading the settings file (see configuration.md).
 
 ### `status`
 
@@ -386,6 +427,11 @@ The headphone correction's state: which model is in use, each model's imported c
 and the notes about sound modes. Sent after `hello`, after every `correction.*` change and
 when the headphones in use or what they report changes (checked once a second). Layout in
 [calibration.md](calibration.md#correction-protocol-rust-engine).
+
+### `output.changed`
+
+The Windows output notice appeared or went; fields in
+[Windows output notice](#windows-output-notice). Both engines.
 
 ### `error`, `fatal`, `bye`
 
