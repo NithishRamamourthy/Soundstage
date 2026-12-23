@@ -5,8 +5,8 @@ pub mod auto_profiles;
 pub mod headphones;
 pub mod hp_correction;
 pub mod output_route;
-pub mod protocol;
 pub mod profiles;
+pub mod protocol;
 pub mod settings;
 pub mod update;
 pub mod use_defaults;
@@ -58,49 +58,65 @@ pub fn run() -> i32 {
         // Sent from its own thread, so it keeps coming even if the command thread is stuck;
         // a growing pendingCommands then shows it.
         let (pending, stopped) = (pending.clone(), stopped.clone());
-        let _ = std::thread::Builder::new().name("health".into()).spawn(move || {
-            let step = Duration::from_millis(250);
-            let mut waited = Duration::ZERO;
-            while !stopped.load(Ordering::Relaxed) {
-                std::thread::sleep(step);
-                waited += step;
-                if waited >= HEALTH_PERIOD && !stopped.load(Ordering::Relaxed) {
-                    waited = Duration::ZERO;
-                    protocol::emit("health", protocol::health("rust", pending.load(Ordering::SeqCst)));
+        let _ = std::thread::Builder::new()
+            .name("health".into())
+            .spawn(move || {
+                let step = Duration::from_millis(250);
+                let mut waited = Duration::ZERO;
+                while !stopped.load(Ordering::Relaxed) {
+                    std::thread::sleep(step);
+                    waited += step;
+                    if waited >= HEALTH_PERIOD && !stopped.load(Ordering::Relaxed) {
+                        waited = Duration::ZERO;
+                        protocol::emit(
+                            "health",
+                            protocol::health("rust", pending.load(Ordering::SeqCst)),
+                        );
+                    }
                 }
-            }
-        });
+            });
     }
 
-    let _ = std::thread::Builder::new().name("stdin".into()).spawn(move || {
-        let stdin = std::io::stdin();
-        let mut reader = stdin.lock();
-        let mut buf = Vec::new();
-        loop {
-            match protocol::read_line_capped(&mut reader, protocol::MAX_LINE_BYTES, &mut buf) {
-                Ok(Line::Eof) | Err(_) => break,
-                Ok(Line::TooLong(n)) => protocol_error(&CmdError::new(
-                    Code::LineTooLong,
-                    format!("A command of {} bytes was skipped; the limit is {}.", n, protocol::MAX_LINE_BYTES),
-                )),
-                Ok(Line::NotUtf8) => protocol_error(&CmdError::new(Code::BadJson, "A command was not UTF-8 text.")),
-                Ok(Line::Text(line)) => {
-                    if line.trim().is_empty() {
-                        continue;
-                    }
-                    // A bug in one command must not end the loop that reads all the others.
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dispatch(&line, &poster, &headphones, &pending)));
-                    if result.is_err() {
-                        protocol::record_error("internal", "a command could not be read");
-                        log("a command could not be read");
+    let _ = std::thread::Builder::new()
+        .name("stdin".into())
+        .spawn(move || {
+            let stdin = std::io::stdin();
+            let mut reader = stdin.lock();
+            let mut buf = Vec::new();
+            loop {
+                match protocol::read_line_capped(&mut reader, protocol::MAX_LINE_BYTES, &mut buf) {
+                    Ok(Line::Eof) | Err(_) => break,
+                    Ok(Line::TooLong(n)) => protocol_error(&CmdError::new(
+                        Code::LineTooLong,
+                        format!(
+                            "A command of {} bytes was skipped; the limit is {}.",
+                            n,
+                            protocol::MAX_LINE_BYTES
+                        ),
+                    )),
+                    Ok(Line::NotUtf8) => protocol_error(&CmdError::new(
+                        Code::BadJson,
+                        "A command was not UTF-8 text.",
+                    )),
+                    Ok(Line::Text(line)) => {
+                        if line.trim().is_empty() {
+                            continue;
+                        }
+                        // A bug in one command must not end the loop that reads all the others.
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            dispatch(&line, &poster, &headphones, &pending)
+                        }));
+                        if result.is_err() {
+                            protocol::record_error("internal", "a command could not be read");
+                            log("a command could not be read");
+                        }
                     }
                 }
             }
-        }
-        // The app closed our stdin: it has exited (or crashed). Shut down cleanly so the
-        // Windows output is restored and the headphones are released.
-        app::AppService::handle(&poster, &headphones, Args(json!({ "cmd": "shutdown" })));
-    });
+            // The app closed our stdin: it has exited (or crashed). Shut down cleanly so the
+            // Windows output is restored and the headphones are released.
+            app::AppService::handle(&poster, &headphones, Args(json!({ "cmd": "shutdown" })));
+        });
     app.run(rx);
     stopped.store(true, Ordering::Relaxed);
     0
@@ -108,7 +124,12 @@ pub fn run() -> i32 {
 
 /// Parses, checks and routes one command line. Runs on the stdin thread and never blocks
 /// on the command thread.
-fn dispatch(line: &str, poster: &app::Poster, headphones: &headphones::HeadphonesService, pending: &Arc<AtomicUsize>) {
+fn dispatch(
+    line: &str,
+    poster: &app::Poster,
+    headphones: &headphones::HeadphonesService,
+    pending: &Arc<AtomicUsize>,
+) {
     let Request { cmd, id, args } = match protocol::parse_request(line) {
         Ok(r) => r,
         Err(rejected) => {
@@ -138,7 +159,10 @@ fn dispatch(line: &str, poster: &app::Poster, headphones: &headphones::Headphone
 
     if cmd.starts_with("hp.") {
         if !protocol::is_known(&cmd) && r.has_id() {
-            r.err(CmdError::new(Code::UnknownCommand, format!("unknown command: {}", cmd)));
+            r.err(CmdError::new(
+                Code::UnknownCommand,
+                format!("unknown command: {}", cmd),
+            ));
             return;
         }
         // Headphone commands go to their own Bluetooth queue; the result arrives as the
@@ -149,7 +173,10 @@ fn dispatch(line: &str, poster: &app::Poster, headphones: &headphones::Headphone
     }
 
     if pending.load(Ordering::SeqCst) >= MAX_PENDING {
-        r.err(CmdError::new(Code::Busy, "The engine is busy; try again in a moment."));
+        r.err(CmdError::new(
+            Code::Busy,
+            "The engine is busy; try again in a moment.",
+        ));
         return;
     }
     pending.fetch_add(1, Ordering::SeqCst);

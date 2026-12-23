@@ -62,7 +62,12 @@ pub struct ProfileBundle {
 impl ProfileBundle {
     /// Loads (or reuses) the profile's set at the session's rate and builds the tone
     /// match for the session's layout as `resolved` places it. Control thread only.
-    pub fn prepare(id: &str, sample_rate: u32, layout: &SpeakerLayout, resolved: &ResolvedLayout) -> Result<ProfileBundle, String> {
+    pub fn prepare(
+        id: &str,
+        sample_rate: u32,
+        layout: &SpeakerLayout,
+        resolved: &ResolvedLayout,
+    ) -> Result<ProfileBundle, String> {
         let set = HrtfSet::for_profile(id, sample_rate)?;
         let timbre = timbre_for(&set, layout, resolved, sample_rate);
         Ok(ProfileBundle { set, timbre })
@@ -74,7 +79,12 @@ impl ProfileBundle {
 }
 
 /// The tone match for the speakers that will actually sound, where they will stand.
-fn timbre_for(set: &HrtfSet, layout: &SpeakerLayout, resolved: &ResolvedLayout, sample_rate: u32) -> TimbreMatch {
+fn timbre_for(
+    set: &HrtfSet,
+    layout: &SpeakerLayout,
+    resolved: &ResolvedLayout,
+    sample_rate: u32,
+) -> TimbreMatch {
     let map = ChannelMap::new(layout);
     let (eff, gains) = map.effective(layout, resolved);
     let mut sounding = SpeakerLayout::default();
@@ -214,7 +224,11 @@ pub struct HrtfBinaural {
 
 fn unit(az: f64, el: f64) -> (f64, f64, f64) {
     const D: f64 = PI / 180.0;
-    ((az * D).sin() * (el * D).cos(), (el * D).sin(), (az * D).cos() * (el * D).cos())
+    (
+        (az * D).sin() * (el * D).cos(),
+        (el * D).sin(),
+        (az * D).cos() * (el * D).cos(),
+    )
 }
 
 fn cos_between(az1: f64, el1: f64, az2: f64, el2: f64) -> f64 {
@@ -245,13 +259,30 @@ fn fill_refl_mix(refl_mix: &mut [Vec<f32>], speakers: &[Option<Source>]) {
 }
 
 impl HrtfBinaural {
-    pub fn new(sample_rate: u32, layout: SpeakerLayout, head: Arc<dyn HeadProvider>, settings: Arc<RenderSettings>) -> Result<Self, String> {
-        Self::with_profile(super::hrtf_set::BUILT_IN, sample_rate, layout, head, settings)
+    pub fn new(
+        sample_rate: u32,
+        layout: SpeakerLayout,
+        head: Arc<dyn HeadProvider>,
+        settings: Arc<RenderSettings>,
+    ) -> Result<Self, String> {
+        Self::with_profile(
+            super::hrtf_set::BUILT_IN,
+            sample_rate,
+            layout,
+            head,
+            settings,
+        )
     }
 
     /// The renderer with one ear profile's measured responses. It starts from the layout
     /// currently published in `settings.spatial`.
-    pub fn with_profile(profile: &str, sample_rate: u32, layout: SpeakerLayout, head: Arc<dyn HeadProvider>, settings: Arc<RenderSettings>) -> Result<Self, String> {
+    pub fn with_profile(
+        profile: &str,
+        sample_rate: u32,
+        layout: SpeakerLayout,
+        head: Arc<dyn HeadProvider>,
+        settings: Arc<RenderSettings>,
+    ) -> Result<Self, String> {
         let set = HrtfSet::for_profile(profile, sample_rate)?;
         let sr = sample_rate as f64;
         let taps = set.taps;
@@ -268,7 +299,10 @@ impl HrtfBinaural {
                 }
             })
             .collect();
-        let reflections: Vec<Source> = REFLECTIONS.iter().map(|&(az, el, ms)| Source::new(az, el, ms * 0.001 * sr, taps, block)).collect();
+        let reflections: Vec<Source> = REFLECTIONS
+            .iter()
+            .map(|&(az, el, ms)| Source::new(az, el, ms * 0.001 * sr, taps, block))
+            .collect();
         let rc = REFLECTIONS.len();
         let mut refl_mix = vec![vec![0f32; layout.count()]; rc];
         fill_refl_mix(&mut refl_mix, &speakers);
@@ -344,7 +378,9 @@ impl HrtfBinaural {
         for ch in 0..self.layout.count() {
             let p = self.map.place(ch, r);
             self.ch_gain_target[ch] = (p.gain * layouts::distance_gain(p.distance)) as f32;
-            let Some(s) = self.speakers[ch].as_mut() else { continue };
+            let Some(s) = self.speakers[ch].as_mut() else {
+                continue;
+            };
             if (s.az - p.azimuth).abs() > 1e-9 || (s.el - p.elevation).abs() > 1e-9 {
                 s.az = p.azimuth;
                 s.el = p.elevation;
@@ -352,8 +388,16 @@ impl HrtfBinaural {
                 moved = true;
             }
             s.distance = p.distance;
-            s.air_a = if r.air_absorption { layouts::air_coefficient(p.distance, self.sr) } else { 1.0 };
-            s.dist_delay_target = if r.propagation_delay { (layouts::propagation_delay_s(p.distance) * self.sr).min(MAX_DELAY / 2.0) } else { 0.0 };
+            s.air_a = if r.air_absorption {
+                layouts::air_coefficient(p.distance, self.sr)
+            } else {
+                1.0
+            };
+            s.dist_delay_target = if r.propagation_delay {
+                (layouts::propagation_delay_s(p.distance) * self.sr).min(MAX_DELAY / 2.0)
+            } else {
+                0.0
+            };
         }
         if moved {
             fill_refl_mix(&mut self.refl_mix, &self.speakers);
@@ -372,7 +416,12 @@ impl HrtfBinaural {
         std::mem::swap(&mut self.set, &mut b.set);
         let can_fade = b.timbre.take_state_from(&self.timbre);
         std::mem::swap(&mut self.timbre, &mut b.timbre);
-        for s in self.speakers.iter_mut().flatten().chain(self.reflections.iter_mut()) {
+        for s in self
+            .speakers
+            .iter_mut()
+            .flatten()
+            .chain(self.reflections.iter_mut())
+        {
             s.force = true;
         }
         spatial.note_profile(true);
@@ -406,7 +455,11 @@ impl HrtfBinaural {
 
         let (yaw, pitch, roll) = self.head.get_pose(self.block as f64 / self.sr);
         let target_room = self.settings.room();
-        self.room = if snap { target_room } else { self.room + (target_room - self.room) * 0.05 };
+        self.room = if snap {
+            target_room
+        } else {
+            self.room + (target_room - self.room) * 0.05
+        };
         if target_room == 0.0 && self.room < 0.001 {
             self.room = 0.0;
         }
@@ -497,12 +550,32 @@ impl HrtfBinaural {
         // 2. Each source: per-ear delay, then the ear response.
         let (taps, pos, block) = (self.taps, self.pos, self.block);
         for s in self.speakers.iter_mut().flatten() {
-            render_source(s, n, 1.0, taps, pos, fade_from, block, &mut self.mix_l, &mut self.mix_r);
+            render_source(
+                s,
+                n,
+                1.0,
+                taps,
+                pos,
+                fade_from,
+                block,
+                &mut self.mix_l,
+                &mut self.mix_r,
+            );
         }
         if room_on {
             let g = REFLECTION_GAIN * self.room;
             for s in self.reflections.iter_mut() {
-                render_source(s, n, g, taps, pos, fade_from, block, &mut self.mix_l, &mut self.mix_r);
+                render_source(
+                    s,
+                    n,
+                    g,
+                    taps,
+                    pos,
+                    fade_from,
+                    block,
+                    &mut self.mix_l,
+                    &mut self.mix_r,
+                );
             }
         } else {
             for s in self.reflections.iter_mut() {
@@ -548,7 +621,8 @@ impl HrtfBinaural {
             if let Some(old) = self.outgoing.as_mut() {
                 self.scratch_l[..n].copy_from_slice(&self.mix_l[..n]);
                 self.scratch_r[..n].copy_from_slice(&self.mix_r[..n]);
-                old.timbre.process(&mut self.scratch_l, &mut self.scratch_r, n);
+                old.timbre
+                    .process(&mut self.scratch_l, &mut self.scratch_r, n);
                 self.timbre.process(&mut self.mix_l, &mut self.mix_r, n);
                 let done = self.fade_len - self.fade_left;
                 let inv = 1.0 / self.fade_len as f32;
@@ -596,7 +670,16 @@ impl Drop for HrtfBinaural {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn aim(set: &HrtfSet, block: usize, s: &mut Source, yaw: f64, pitch: f64, roll: f64, snap: bool, near_field: bool) {
+fn aim(
+    set: &HrtfSet,
+    block: usize,
+    s: &mut Source,
+    yaw: f64,
+    pitch: f64,
+    roll: f64,
+    snap: bool,
+    near_field: bool,
+) {
     let (hx, hy, hz) = to_head_frame(s.az, s.el, yaw, pitch, roll);
     let cos_moved = hx * s.dir.0 + hy * s.dir.1 + hz * s.dir.2;
     let renew = snap || s.force || cos_moved < (FILTER_UPDATE_DEG * PI / 180.0).cos();
@@ -619,7 +702,11 @@ fn aim(set: &HrtfSet, block: usize, s: &mut Source, yaw: f64, pitch: f64, roll: 
 
     // Distance delay glides toward its target, never faster than DELAY_SLEW.
     let step = DELAY_SLEW * block as f64;
-    s.dist_delay = if snap { s.dist_delay_target } else { s.dist_delay + (s.dist_delay_target - s.dist_delay).clamp(-step, step) };
+    s.dist_delay = if snap {
+        s.dist_delay_target
+    } else {
+        s.dist_delay + (s.dist_delay_target - s.dist_delay).clamp(-step, step)
+    };
     let common = MIN_DELAY + s.extra_delay + s.dist_delay;
     let dl = (s.itd_l + common).min(MAX_DELAY);
     let dr = (s.itd_r + common).min(MAX_DELAY);
@@ -634,7 +721,11 @@ fn aim(set: &HrtfSet, block: usize, s: &mut Source, yaw: f64, pitch: f64, roll: 
     }
 
     // Near-field level difference: the nearer ear (hx > 0 is the right) louder.
-    let ild = if near_field { layouts::near_field_ild_db(s.distance, hx) } else { 0.0 };
+    let ild = if near_field {
+        layouts::near_field_ild_db(s.distance, hx)
+    } else {
+        0.0
+    };
     let half = (ild / 40.0) * if hx >= 0.0 { 1.0 } else { -1.0 }; // dB/20, split half each way
     let (tl, tr) = (10f64.powf(-half) as f32, 10f64.powf(half) as f32);
     if snap {
@@ -649,7 +740,17 @@ fn aim(set: &HrtfSet, block: usize, s: &mut Source, yaw: f64, pitch: f64, roll: 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_source(s: &mut Source, n: usize, gain: f32, taps: usize, pos: usize, fade_from: usize, block: usize, mix_l: &mut [f32], mix_r: &mut [f32]) {
+fn render_source(
+    s: &mut Source,
+    n: usize,
+    gain: f32,
+    taps: usize,
+    pos: usize,
+    fade_from: usize,
+    block: usize,
+    mix_l: &mut [f32],
+    mix_r: &mut [f32],
+) {
     let h = taps - 1;
     for f in 0..n {
         let p = pos + f;
@@ -754,7 +855,10 @@ pub(crate) mod tests {
     pub(crate) fn heap_ops<R>(f: impl FnOnce() -> R) -> (R, usize) {
         let before = crate::dsp::fx::chain::alloc_probe::ops();
         let r = f();
-        (r, (crate::dsp::fx::chain::alloc_probe::ops() - before) as usize)
+        (
+            r,
+            (crate::dsp::fx::chain::alloc_probe::ops() - before) as usize,
+        )
     }
 
     /// A head turning at a constant rate (degrees per second of audio).
@@ -770,7 +874,11 @@ pub(crate) mod tests {
         }
     }
 
-    fn make(layout: SpeakerLayout, head: Arc<dyn HeadProvider>, settings: Arc<RenderSettings>) -> HrtfBinaural {
+    fn make(
+        layout: SpeakerLayout,
+        head: Arc<dyn HeadProvider>,
+        settings: Arc<RenderSettings>,
+    ) -> HrtfBinaural {
         HrtfBinaural::new(48000, layout, head, settings).unwrap()
     }
 
@@ -794,7 +902,11 @@ pub(crate) mod tests {
     }
 
     fn energy(out: &[f32], ear: usize, from: usize) -> f64 {
-        out.chunks(2).skip(from).map(|s| (s[ear] as f64).powi(2)).sum::<f64>().max(1e-30)
+        out.chunks(2)
+            .skip(from)
+            .map(|s| (s[ear] as f64).powi(2))
+            .sum::<f64>()
+            .max(1e-30)
     }
 
     /// (ILD dB right minus left, lag of right ear vs left in samples).
@@ -825,7 +937,11 @@ pub(crate) mod tests {
                 break;
             }
             let n = (*size).min(frames - done);
-            r.process(&input[done * ch..(done + n) * ch], n, &mut out[done * 2..(done + n) * 2]);
+            r.process(
+                &input[done * ch..(done + n) * ch],
+                n,
+                &mut out[done * 2..(done + n) * 2],
+            );
             done += n;
         }
         out
@@ -850,9 +966,20 @@ pub(crate) mod tests {
     fn latency_is_where_a_front_impulse_arrives() {
         for rate in [44100u32, 48000, 96000] {
             let settings = quiet_settings();
-            let new = || HrtfBinaural::new(rate, SpeakerLayout::single(0.0), Arc::new(FixedHead::default()), settings.clone()).unwrap();
+            let new = || {
+                HrtfBinaural::new(
+                    rate,
+                    SpeakerLayout::single(0.0),
+                    Arc::new(FixedHead::default()),
+                    settings.clone(),
+                )
+                .unwrap()
+            };
             let mut r = new();
-            assert_eq!(r.set.pre_roll, (6.0 / 44100.0 * rate as f64).round() as usize);
+            assert_eq!(
+                r.set.pre_roll,
+                (6.0 / 44100.0 * rate as f64).round() as usize
+            );
             let mut impulse = vec![0f32; rate as usize / 10];
             impulse[0] = 1.0;
             let off = r.latency_frames();
@@ -860,8 +987,19 @@ pub(crate) mod tests {
             let onset = arrival(&without);
             // within two samples: the 4-point interpolator spreads a fractional delay over
             // the samples around it, so the 15% crossing lands up to ~1.5 samples early
-            assert!((onset - off).abs() <= 2.0, "{} Hz: onset {:.2}, reported {:.2}", rate, onset, off);
-            assert!(off < 0.6e-3 * rate as f64, "{} Hz: {:.2} samples is not just filter offsets", rate, off);
+            assert!(
+                (onset - off).abs() <= 2.0,
+                "{} Hz: onset {:.2}, reported {:.2}",
+                rate,
+                onset,
+                off
+            );
+            assert!(
+                off < 0.6e-3 * rate as f64,
+                "{} Hz: {:.2} samples is not just filter offsets",
+                rate,
+                off
+            );
             // The tone match (on by default) is a linear-phase FIR: its centre comes on top.
             settings.set_match_direct(true);
             let mut r = new();
@@ -873,7 +1011,11 @@ pub(crate) mod tests {
             let with = render(&mut r, &impulse, 1);
             let lag = (200..320)
                 .max_by(|&a, &b| {
-                    let xc = |l: usize| (l..with.len() / 2).map(|n| with[2 * n] as f64 * without[2 * (n - l)] as f64).sum::<f64>();
+                    let xc = |l: usize| {
+                        (l..with.len() / 2)
+                            .map(|n| with[2 * n] as f64 * without[2 * (n - l)] as f64)
+                            .sum::<f64>()
+                    };
                     xc(a).total_cmp(&xc(b))
                 })
                 .unwrap();
@@ -886,16 +1028,41 @@ pub(crate) mod tests {
 
     #[test]
     fn direction_cues_left_right_and_elevated() {
-        for (az, el, side) in [(90.0, 0.0, 1), (-90.0, 0.0, -1), (45.0, 45.0, 1), (-135.0, 45.0, -1), (0.0, 0.0, 0)] {
+        for (az, el, side) in [
+            (90.0, 0.0, 1),
+            (-90.0, 0.0, -1),
+            (45.0, 45.0, 1),
+            (-135.0, 45.0, -1),
+            (0.0, 0.0, 0),
+        ] {
             let mut layout = SpeakerLayout::single(az);
             layout.elevation[0] = el;
             let mut r = make(layout, Arc::new(FixedHead::default()), quiet_settings());
             let out = render(&mut r, &noise(1, 9600, None), 1);
             let (ild, lag) = cues(&out);
             match side {
-                1 => assert!(ild > 3.0 && lag < 0, "az {} el {}: ild {:.1} lag {}", az, el, ild, lag),
-                -1 => assert!(ild < -3.0 && lag > 0, "az {} el {}: ild {:.1} lag {}", az, el, ild, lag),
-                _ => assert!(ild.abs() < 0.5 && lag == 0, "front: ild {:.1} lag {}", ild, lag),
+                1 => assert!(
+                    ild > 3.0 && lag < 0,
+                    "az {} el {}: ild {:.1} lag {}",
+                    az,
+                    el,
+                    ild,
+                    lag
+                ),
+                -1 => assert!(
+                    ild < -3.0 && lag > 0,
+                    "az {} el {}: ild {:.1} lag {}",
+                    az,
+                    el,
+                    ild,
+                    lag
+                ),
+                _ => assert!(
+                    ild.abs() < 0.5 && lag == 0,
+                    "front: ild {:.1} lag {}",
+                    ild,
+                    lag
+                ),
             }
         }
     }
@@ -911,14 +1078,27 @@ pub(crate) mod tests {
             input[0] = 1.0;
             let out = render(&mut r, &input, 1);
             let left: Vec<f64> = out.chunks(2).map(|s| s[0] as f64).collect();
-            let mut a: Vec<crate::dsp::fft::Complex> = left.iter().take(1024).map(|&v| crate::dsp::fft::Complex::new(v, 0.0)).collect();
+            let mut a: Vec<crate::dsp::fft::Complex> = left
+                .iter()
+                .take(1024)
+                .map(|&v| crate::dsp::fft::Complex::new(v, 0.0))
+                .collect();
             crate::dsp::fft::fft(&mut a, false);
-            a.iter().take(512).map(|c| 10.0 * c.norm_sqr().max(1e-20).log10()).collect::<Vec<f64>>()
+            a.iter()
+                .take(512)
+                .map(|c| 10.0 * c.norm_sqr().max(1e-20).log10())
+                .collect::<Vec<f64>>()
         };
         let (flat, up) = (spectrum(0.0), spectrum(45.0));
         // 4-14 kHz bins, where pinna cues live.
-        let worst = (85..300).map(|k| (flat[k] - up[k]).abs()).fold(0f64, f64::max);
-        assert!(worst > 3.0, "elevation changes the left-ear spectrum by at most {:.1} dB", worst);
+        let worst = (85..300)
+            .map(|k| (flat[k] - up[k]).abs())
+            .fold(0f64, f64::max);
+        assert!(
+            worst > 3.0,
+            "elevation changes the left-ear spectrum by at most {:.1} dB",
+            worst
+        );
     }
 
     #[test]
@@ -928,8 +1108,13 @@ pub(crate) mod tests {
         // clicks into the top octaves.
         const SR: usize = 48000;
         let n = SR;
-        let input: Vec<f32> = (0..n).map(|i| (0.3 * (2.0 * PI * 1000.0 * i as f64 / SR as f64).sin()) as f32).collect();
-        let head = Arc::new(Turning { rate: 120.0, t: AtomicU64::new(0f64.to_bits()) });
+        let input: Vec<f32> = (0..n)
+            .map(|i| (0.3 * (2.0 * PI * 1000.0 * i as f64 / SR as f64).sin()) as f32)
+            .collect();
+        let head = Arc::new(Turning {
+            rate: 120.0,
+            t: AtomicU64::new(0f64.to_bits()),
+        });
         let mut r = make(SpeakerLayout::single(0.0), head, quiet_settings());
         let out = render(&mut r, &input, 1);
         for ear in 0..2 {
@@ -957,7 +1142,12 @@ pub(crate) mod tests {
             let db = 10.0 * (high / total).log10();
             // Measured: -96 dB (left) and -88 dB (right) with the crossfade; switching the
             // responses abruptly instead gives -79 and -65 dB.
-            assert!(db < -80.0, "ear {}: energy above 4 kHz is {:.1} dB of the total", ear, db);
+            assert!(
+                db < -80.0,
+                "ear {}: energy above 4 kHz is {:.1} dB of the total",
+                ear,
+                db
+            );
         }
     }
 
@@ -967,14 +1157,28 @@ pub(crate) mod tests {
             let settings = quiet_settings();
             let mut c = SpatialConfig::default();
             c.air_absorption = false;
-            c.speakers.push(SpeakerConfig { channel: "FL".into(), distance, ..Default::default() });
-            settings.spatial.publish_layout(c.validated().unwrap().resolve());
-            let mut r = make(SpeakerLayout::from_mask(2, 0x3), Arc::new(FixedHead::default()), settings);
+            c.speakers.push(SpeakerConfig {
+                channel: "FL".into(),
+                distance,
+                ..Default::default()
+            });
+            settings
+                .spatial
+                .publish_layout(c.validated().unwrap().resolve());
+            let mut r = make(
+                SpeakerLayout::from_mask(2, 0x3),
+                Arc::new(FixedHead::default()),
+                settings,
+            );
             let out = render(&mut r, &noise(2, 9600, Some(0)), 2);
             10.0 * (energy(&out, 0, 1000) + energy(&out, 1, 1000)).log10()
         };
         let reference = level(2.0);
-        assert!((level(4.0) - reference + 6.02).abs() < 0.1, "4 m: {:.2}", level(4.0) - reference);
+        assert!(
+            (level(4.0) - reference + 6.02).abs() < 0.1,
+            "4 m: {:.2}",
+            level(4.0) - reference
+        );
         assert!((level(8.0) - reference + 12.04).abs() < 0.1);
         // Below 0.5 m the level stops rising: +12 dB at most. (Compare with the limiter out
         // of the way: these levels stay below its 0.8 threshold.)
@@ -987,22 +1191,43 @@ pub(crate) mod tests {
             let settings = quiet_settings();
             let mut c = SpatialConfig::default();
             c.air_absorption = air;
-            c.speakers.push(SpeakerConfig { channel: "FL".into(), distance, ..Default::default() });
-            settings.spatial.publish_layout(c.validated().unwrap().resolve());
-            let mut r = make(SpeakerLayout::from_mask(2, 0x3), Arc::new(FixedHead::default()), settings);
+            c.speakers.push(SpeakerConfig {
+                channel: "FL".into(),
+                distance,
+                ..Default::default()
+            });
+            settings
+                .spatial
+                .publish_layout(c.validated().unwrap().resolve());
+            let mut r = make(
+                SpeakerLayout::from_mask(2, 0x3),
+                Arc::new(FixedHead::default()),
+                settings,
+            );
             let mut input = vec![0f32; 4096 * 2];
             input[0] = 1.0;
             let out = render(&mut r, &input, 2);
-            let x: Vec<crate::dsp::fft::Complex> = out.chunks(2).take(2048).map(|s| crate::dsp::fft::Complex::new(s[0] as f64, 0.0)).collect();
+            let x: Vec<crate::dsp::fft::Complex> = out
+                .chunks(2)
+                .take(2048)
+                .map(|s| crate::dsp::fft::Complex::new(s[0] as f64, 0.0))
+                .collect();
             let mut a = x;
             crate::dsp::fft::fft(&mut a, false);
             let band = |lo: usize, hi: usize| (lo..hi).map(|k| a[k].norm_sqr()).sum::<f64>();
             // 10-16 kHz relative to 1-2 kHz, dB.
             10.0 * (band(427, 683) / band(43, 85)).log10()
         };
-        assert!((tilt(2.0, true) - tilt(2.0, false)).abs() < 0.01, "no change at the reference distance");
+        assert!(
+            (tilt(2.0, true) - tilt(2.0, false)).abs() < 0.01,
+            "no change at the reference distance"
+        );
         let loss = tilt(20.0, false) - tilt(20.0, true);
-        assert!(loss > 1.0 && loss < 4.0, "20 m loses {:.2} dB of 10-16 kHz", loss);
+        assert!(
+            loss > 1.0 && loss < 4.0,
+            "20 m loses {:.2} dB of 10-16 kHz",
+            loss
+        );
     }
 
     #[test]
@@ -1011,9 +1236,19 @@ pub(crate) mod tests {
             let settings = quiet_settings();
             let mut c = SpatialConfig::default();
             c.near_field = near;
-            c.speakers.push(SpeakerConfig { channel: "FR".into(), distance: 0.3, ..Default::default() });
-            settings.spatial.publish_layout(c.validated().unwrap().resolve());
-            let mut r = make(SpeakerLayout::from_mask(2, 0x3), Arc::new(FixedHead::default()), settings);
+            c.speakers.push(SpeakerConfig {
+                channel: "FR".into(),
+                distance: 0.3,
+                ..Default::default()
+            });
+            settings
+                .spatial
+                .publish_layout(c.validated().unwrap().resolve());
+            let mut r = make(
+                SpeakerLayout::from_mask(2, 0x3),
+                Arc::new(FixedHead::default()),
+                settings,
+            );
             // Quiet input: at 0.3 m the level is +12 dB, and the output limiter must not
             // squeeze the louder ear.
             let input: Vec<f32> = noise(2, 9600, Some(1)).iter().map(|v| v * 0.1).collect();
@@ -1022,7 +1257,12 @@ pub(crate) mod tests {
         };
         let gain = ild(true) - ild(false);
         let want = layouts::near_field_ild_db(0.3, (30f64).to_radians().sin());
-        assert!((gain - want).abs() < 0.2, "boost {:.2} dB, expected {:.2}", gain, want);
+        assert!(
+            (gain - want).abs() < 0.2,
+            "boost {:.2} dB, expected {:.2}",
+            gain,
+            want
+        );
     }
 
     #[test]
@@ -1032,9 +1272,19 @@ pub(crate) mod tests {
             let mut c = SpatialConfig::default();
             c.propagation_delay = delay;
             c.air_absorption = false;
-            c.speakers.push(SpeakerConfig { channel: "FL".into(), distance: 5.43, ..Default::default() });
-            settings.spatial.publish_layout(c.validated().unwrap().resolve());
-            let mut r = make(SpeakerLayout::from_mask(2, 0x3), Arc::new(FixedHead::default()), settings);
+            c.speakers.push(SpeakerConfig {
+                channel: "FL".into(),
+                distance: 5.43,
+                ..Default::default()
+            });
+            settings
+                .spatial
+                .publish_layout(c.validated().unwrap().resolve());
+            let mut r = make(
+                SpeakerLayout::from_mask(2, 0x3),
+                Arc::new(FixedHead::default()),
+                settings,
+            );
             let mut input = vec![0f32; 4096 * 2];
             input[0] = 1.0;
             let out = render(&mut r, &input, 2);
@@ -1048,7 +1298,11 @@ pub(crate) mod tests {
     #[test]
     fn live_layout_change_moves_and_mutes_without_reallocating() {
         let settings = quiet_settings();
-        let mut r = make(SpeakerLayout::from_mask(2, 0x3), Arc::new(FixedHead::default()), settings.clone());
+        let mut r = make(
+            SpeakerLayout::from_mask(2, 0x3),
+            Arc::new(FixedHead::default()),
+            settings.clone(),
+        );
         let input = noise(2, 48000, Some(0)); // only FL plays
         let mut out = vec![0f32; 48000 * 2];
         r.process(&input[..9600 * 2], 9600, &mut out[..9600 * 2]);
@@ -1056,19 +1310,43 @@ pub(crate) mod tests {
         // Move FL to the right side, live.
         let mut c = SpatialConfig::for_preset("Stereo").unwrap();
         c.speakers[0].azimuth = 80.0;
-        settings.spatial.publish_layout(c.clone().validated().unwrap().resolve());
-        let (_, ops) = heap_ops(|| r.process(&input[9600 * 2..19200 * 2], 9600, &mut out[9600 * 2..19200 * 2]));
+        settings
+            .spatial
+            .publish_layout(c.clone().validated().unwrap().resolve());
+        let (_, ops) = heap_ops(|| {
+            r.process(
+                &input[9600 * 2..19200 * 2],
+                9600,
+                &mut out[9600 * 2..19200 * 2],
+            )
+        });
         assert_eq!(ops, 0, "the audio thread must not allocate or free");
-        assert!(cues(&out[9600 * 2..19200 * 2]).0 > 3.0, "FL moved to the right");
+        assert!(
+            cues(&out[9600 * 2..19200 * 2]).0 > 3.0,
+            "FL moved to the right"
+        );
         // The change is smooth: no sample-to-sample jump bigger than the signal's own.
-        let max_step = |seg: &[f32]| seg.chunks(2).collect::<Vec<_>>().windows(2).map(|w| (w[1][0] - w[0][0]).abs().max((w[1][1] - w[0][1]).abs())).fold(0f32, f32::max);
+        let max_step = |seg: &[f32]| {
+            seg.chunks(2)
+                .collect::<Vec<_>>()
+                .windows(2)
+                .map(|w| (w[1][0] - w[0][0]).abs().max((w[1][1] - w[0][1]).abs()))
+                .fold(0f32, f32::max)
+        };
         let around = &out[(9600 - 256) * 2..(9600 + 256) * 2];
         assert!(max_step(around) <= 1.5 * max_step(&out[2000 * 2..9000 * 2]));
         // Mute it: silence after the ramp.
         c.speakers[0].mute = true;
-        settings.spatial.publish_layout(c.validated().unwrap().resolve());
-        r.process(&input[19200 * 2..28800 * 2], 9600, &mut out[19200 * 2..28800 * 2]);
-        let tail = energy(&out[24000 * 2..28800 * 2], 0, 0) + energy(&out[24000 * 2..28800 * 2], 1, 0);
+        settings
+            .spatial
+            .publish_layout(c.validated().unwrap().resolve());
+        r.process(
+            &input[19200 * 2..28800 * 2],
+            9600,
+            &mut out[19200 * 2..28800 * 2],
+        );
+        let tail =
+            energy(&out[24000 * 2..28800 * 2], 0, 0) + energy(&out[24000 * 2..28800 * 2], 1, 0);
         assert!(tail < 1e-12, "muted speaker still sounds: {}", tail);
         settings.spatial.collect();
     }
@@ -1077,7 +1355,11 @@ pub(crate) mod tests {
     fn live_profile_switch_is_applied_smoothly_and_rejects_mismatches() {
         let settings = Arc::new(RenderSettings::with_room(0.15));
         let layout = SpeakerLayout::from_mask(2, 0x3);
-        let mut r = make(layout.clone(), Arc::new(FixedHead { yaw: 10.0 }), settings.clone());
+        let mut r = make(
+            layout.clone(),
+            Arc::new(FixedHead { yaw: 10.0 }),
+            settings.clone(),
+        );
         let input = noise(2, 48000, None);
         let mut out = vec![0f32; 48000 * 2];
         r.process(&input[..9600 * 2], 9600, &mut out[..9600 * 2]);
@@ -1085,32 +1367,62 @@ pub(crate) mod tests {
         // The same profile prepared again is a valid swap (same taps and rate); a
         // profile prepared for another rate is rejected.
         let resolved = settings.spatial.current_layout();
-        let wrong = ProfileBundle::prepare(crate::dsp::hrtf_set::BUILT_IN, 44100, &layout, &resolved).unwrap();
+        let wrong =
+            ProfileBundle::prepare(crate::dsp::hrtf_set::BUILT_IN, 44100, &layout, &resolved)
+                .unwrap();
         settings.spatial.publish_profile(wrong);
-        r.process(&input[9600 * 2..12000 * 2], 2400, &mut out[9600 * 2..12000 * 2]);
+        r.process(
+            &input[9600 * 2..12000 * 2],
+            2400,
+            &mut out[9600 * 2..12000 * 2],
+        );
         assert_eq!(settings.spatial.profile_counts(), (0, 1));
         settings.spatial.collect();
 
-        let good = ProfileBundle::prepare(crate::dsp::hrtf_set::BUILT_IN, 48000, &layout, &resolved).unwrap();
+        let good =
+            ProfileBundle::prepare(crate::dsp::hrtf_set::BUILT_IN, 48000, &layout, &resolved)
+                .unwrap();
         settings.spatial.publish_profile(good);
-        let (_, ops) = heap_ops(|| r.process(&input[12000 * 2..24000 * 2], 12000, &mut out[12000 * 2..24000 * 2]));
+        let (_, ops) = heap_ops(|| {
+            r.process(
+                &input[12000 * 2..24000 * 2],
+                12000,
+                &mut out[12000 * 2..24000 * 2],
+            )
+        });
         assert_eq!(ops, 0, "the audio thread must not allocate or free");
         assert_eq!(settings.spatial.profile_counts(), (1, 1));
         // Swapping to identical data must not disturb the output at all (beyond float
         // rounding): the crossfades blend equal signals.
-        let mut reference = make(layout, Arc::new(FixedHead { yaw: 10.0 }), Arc::new(RenderSettings::with_room(0.15)));
+        let mut reference = make(
+            layout,
+            Arc::new(FixedHead { yaw: 10.0 }),
+            Arc::new(RenderSettings::with_room(0.15)),
+        );
         let mut want = vec![0f32; 48000 * 2];
         reference.process(&input[..24000 * 2], 24000, &mut want[..24000 * 2]);
-        let worst = out[..24000 * 2].iter().zip(&want[..24000 * 2]).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
-        assert!(worst < 1e-4, "a same-profile swap changed the output by {}", worst);
+        let worst = out[..24000 * 2]
+            .iter()
+            .zip(&want[..24000 * 2])
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f32, f32::max);
+        assert!(
+            worst < 1e-4,
+            "a same-profile swap changed the output by {}",
+            worst
+        );
         settings.spatial.collect();
     }
 
     #[test]
     fn steady_processing_does_not_allocate() {
         let settings = Arc::new(RenderSettings::with_room(0.3));
-        let head = Arc::new(Turning { rate: 45.0, t: AtomicU64::new(0f64.to_bits()) });
-        let mut r = HrtfBinaural::new(48000, SpeakerLayout::from_mask(8, 0x63F), head, settings).unwrap();
+        let head = Arc::new(Turning {
+            rate: 45.0,
+            t: AtomicU64::new(0f64.to_bits()),
+        });
+        let mut r =
+            HrtfBinaural::new(48000, SpeakerLayout::from_mask(8, 0x63F), head, settings).unwrap();
         let input = noise(8, 9600, None);
         let mut out = vec![0f32; 9600 * 2];
         r.process(&input, 9600, &mut out);

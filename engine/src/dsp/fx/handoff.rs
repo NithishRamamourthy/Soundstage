@@ -134,20 +134,38 @@ impl Meters {
     /// Audio side. Gain reductions are non-negative, so their bit patterns order like the
     /// values and `fetch_max` keeps the peak.
     pub fn record(&self, comp: f32, lim: f32, safety: f32, clips: u32, frames: usize) {
-        self.comp_gr.fetch_max(comp.max(0.0).to_bits(), Ordering::Relaxed);
-        self.lim_gr.fetch_max(lim.max(0.0).to_bits(), Ordering::Relaxed);
-        self.safety_gr.fetch_max(safety.max(0.0).to_bits(), Ordering::Relaxed);
+        self.comp_gr
+            .fetch_max(comp.max(0.0).to_bits(), Ordering::Relaxed);
+        self.lim_gr
+            .fetch_max(lim.max(0.0).to_bits(), Ordering::Relaxed);
+        self.safety_gr
+            .fetch_max(safety.max(0.0).to_bits(), Ordering::Relaxed);
         if clips > 0 {
             self.clips.fetch_add(clips as u64, Ordering::Relaxed);
         }
         self.frames.fetch_add(frames as u64, Ordering::Relaxed);
     }
 
-    pub fn record_loudness(&self, agc_gain_db: f32, input: Option<f64>, output: Option<f64>, momentary: Option<f64>) {
+    pub fn record_loudness(
+        &self,
+        agc_gain_db: f32,
+        input: Option<f64>,
+        output: Option<f64>,
+        momentary: Option<f64>,
+    ) {
         f32_store(&self.agc_gain, agc_gain_db);
-        f32_store(&self.input_lufs, input.map(|v| v as f32).unwrap_or(f32::NAN));
-        f32_store(&self.output_lufs, output.map(|v| v as f32).unwrap_or(f32::NAN));
-        f32_store(&self.output_momentary, momentary.map(|v| v as f32).unwrap_or(f32::NAN));
+        f32_store(
+            &self.input_lufs,
+            input.map(|v| v as f32).unwrap_or(f32::NAN),
+        );
+        f32_store(
+            &self.output_lufs,
+            output.map(|v| v as f32).unwrap_or(f32::NAN),
+        );
+        f32_store(
+            &self.output_momentary,
+            momentary.map(|v| v as f32).unwrap_or(f32::NAN),
+        );
     }
 
     pub fn set_latency(&self, frames: usize) {
@@ -223,12 +241,32 @@ mod tests {
         m.record(3.0, 0.0, 1.0, 2, 100);
         m.record(1.0, 4.0, 0.5, 1, 100);
         let s = m.take();
-        assert_eq!((s.compressor_gr_db, s.limiter_gr_db, s.safety_gr_db, s.clip_events, s.frames), (3.0, 4.0, 1.0, 3, 200));
+        assert_eq!(
+            (
+                s.compressor_gr_db,
+                s.limiter_gr_db,
+                s.safety_gr_db,
+                s.clip_events,
+                s.frames
+            ),
+            (3.0, 4.0, 1.0, 3, 200)
+        );
         assert_eq!(s.input_lufs, None);
         let s = m.take();
-        assert_eq!((s.compressor_gr_db, s.limiter_gr_db, s.clip_events), (0.0, 0.0, 3));
+        assert_eq!(
+            (s.compressor_gr_db, s.limiter_gr_db, s.clip_events),
+            (0.0, 0.0, 3)
+        );
         m.record_loudness(2.0, Some(-20.0), None, Some(-18.0));
         let s = m.take();
-        assert_eq!((s.agc_gain_db, s.input_lufs, s.output_lufs, s.output_momentary_lufs), (2.0, Some(-20.0), None, Some(-18.0)));
+        assert_eq!(
+            (
+                s.agc_gain_db,
+                s.input_lufs,
+                s.output_lufs,
+                s.output_momentary_lufs
+            ),
+            (2.0, Some(-20.0), None, Some(-18.0))
+        );
     }
 }

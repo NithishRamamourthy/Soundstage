@@ -83,13 +83,26 @@ impl ProcessingConfig {
         self.loudness.sanitize();
         self.compressor.sanitize();
         self.limiter.sanitize();
-        self.width_percent = if self.width_percent.is_finite() { self.width_percent.clamp(0.0, 200.0) } else { 100.0 };
-        self.balance = if self.balance.is_finite() { self.balance.clamp(-100.0, 100.0) } else { 0.0 };
+        self.width_percent = if self.width_percent.is_finite() {
+            self.width_percent.clamp(0.0, 200.0)
+        } else {
+            100.0
+        };
+        self.balance = if self.balance.is_finite() {
+            self.balance.clamp(-100.0, 100.0)
+        } else {
+            0.0
+        };
         let mut kept: Vec<eq::EqPreset> = Vec::new();
         for mut p in std::mem::take(&mut self.user_presets) {
-            let Ok(name) = eq::clean_name(&p.name) else { continue };
+            let Ok(name) = eq::clean_name(&p.name) else {
+                continue;
+            };
             p.name = name;
-            if p.validate().is_err() || eq::find_builtin(&p.name).is_some() || kept.iter().any(|k| k.name.eq_ignore_ascii_case(&p.name)) {
+            if p.validate().is_err()
+                || eq::find_builtin(&p.name).is_some()
+                || kept.iter().any(|k| k.name.eq_ignore_ascii_case(&p.name))
+            {
                 continue;
             }
             kept.push(p);
@@ -103,19 +116,28 @@ impl ProcessingConfig {
     /// Resets every processing control, keeping the user's saved presets.
     pub fn reset_keeping_presets(&mut self) {
         let presets = std::mem::take(&mut self.user_presets);
-        *self = ProcessingConfig { user_presets: presets, ..Default::default() };
+        *self = ProcessingConfig {
+            user_presets: presets,
+            ..Default::default()
+        };
     }
 }
 
 const RESERVED_NAMES: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
 /// Checks a path the app sends for import or export: absolute, no `..`, no device or
 /// `\\?\` namespaces, no reserved Windows device names, the expected extension, and (for
 /// a file that must exist) a regular file no larger than `max_bytes`. For a new file, its
 /// folder must exist and the path must not be a folder.
-pub fn check_user_path(path: &str, ext: &str, must_exist: bool, max_bytes: u64) -> Result<PathBuf, String> {
+pub fn check_user_path(
+    path: &str,
+    ext: &str,
+    must_exist: bool,
+    max_bytes: u64,
+) -> Result<PathBuf, String> {
     if path.is_empty() || path.len() > 1024 || path.contains('\0') {
         return Err("invalid file path".into());
     }
@@ -130,12 +152,21 @@ pub fn check_user_path(path: &str, ext: &str, must_exist: bool, max_bytes: u64) 
     if p.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err("the path must not contain '..'".into());
     }
-    let ok_ext = p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case(ext)).unwrap_or(false);
+    let ok_ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case(ext))
+        .unwrap_or(false);
     if !ok_ext {
         return Err(format!("the file must have a .{} extension", ext));
     }
     if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
-        let base = stem.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+        let base = stem
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .trim_end()
+            .to_ascii_uppercase();
         if RESERVED_NAMES.contains(&base.as_str()) {
             return Err("that file name is reserved by Windows".into());
         }
@@ -146,7 +177,11 @@ pub fn check_user_path(path: &str, ext: &str, must_exist: bool, max_bytes: u64) 
             return Err("not a regular file".into());
         }
         if meta.len() > max_bytes {
-            return Err(if max_bytes >= 1024 * 1024 { format!("the file is larger than {} MB", max_bytes / (1024 * 1024)) } else { format!("the file is larger than {} KB", max_bytes.div_ceil(1024)) });
+            return Err(if max_bytes >= 1024 * 1024 {
+                format!("the file is larger than {} MB", max_bytes / (1024 * 1024))
+            } else {
+                format!("the file is larger than {} KB", max_bytes.div_ceil(1024))
+            });
         }
     } else {
         let parent = p.parent().ok_or("the path has no folder")?;
@@ -167,7 +202,10 @@ pub fn selftest() -> Vec<(String, bool)> {
     use crate::dsp::Renderer;
     let mut out = Vec::new();
     let rate = 48000u32;
-    let handle = FxHandle::new(&ProcessingConfig::default(), &crate::dsp::room::RoomConfig::default());
+    let handle = FxHandle::new(
+        &ProcessingConfig::default(),
+        &crate::dsp::room::RoomConfig::default(),
+    );
     let mut chain = handle.new_chain(rate);
     let mut rng = crate::dsp::Rng::new(5);
     let loud: Vec<f32> = (0..2 * 4800).map(|_| (rng.signed() * 2.5) as f32).collect();
@@ -175,14 +213,23 @@ pub fn selftest() -> Vec<(String, bool)> {
     chain.process(&mut buf, 4800);
     let ceiling = dynamics::db_to_lin(dynamics::SAFETY_CEILING_DB) as f32;
     let peak = buf.iter().fold(0f32, |a, v| a.max(v.abs()));
-    out.push((format!("safety limiter holds -0.3 dBFS on a +8 dBFS signal (peak {:.3})", peak), peak <= ceiling));
+    out.push((
+        format!(
+            "safety limiter holds -0.3 dBFS on a +8 dBFS signal (peak {:.3})",
+            peak
+        ),
+        peak <= ceiling,
+    ));
 
     let mut off = ProcessingConfig::default();
     off.enabled = false;
     handle.update(&off, &crate::dsp::room::RoomConfig::default());
     let mut buf = loud.clone();
     chain.process(&mut buf, 4800);
-    out.push(("bypassed chain passes audio bit for bit".into(), buf == loud));
+    out.push((
+        "bypassed chain passes audio bit for bit".into(),
+        buf == loud,
+    ));
 
     // the wrapper as the engine will use it: a pass-through renderer plus the chain
     struct Pass;
@@ -191,22 +238,46 @@ pub fn selftest() -> Vec<(String, bool)> {
             output[..frames * 2].copy_from_slice(&input[..frames * 2]);
         }
     }
-    let handle = FxHandle::new(&ProcessingConfig::default(), &crate::dsp::room::RoomConfig::default());
+    let handle = FxHandle::new(
+        &ProcessingConfig::default(),
+        &crate::dsp::room::RoomConfig::default(),
+    );
     let mut r = ProcessedRenderer::new(Box::new(Pass), &handle, rate);
-    let quiet: Vec<f32> = (0..2 * 4800).map(|i| (0.25 * (i as f32 * 0.01).sin()) as f32).collect();
+    let quiet: Vec<f32> = (0..2 * 4800)
+        .map(|i| (0.25 * (i as f32 * 0.01).sin()) as f32)
+        .collect();
     let mut o = vec![0f32; quiet.len()];
     r.process(&quiet, 4800, &mut o);
-    out.push(("default chain leaves a quiet signal unchanged".into(), o == quiet));
+    out.push((
+        "default chain leaves a quiet signal unchanged".into(),
+        o == quiet,
+    ));
 
     // headphone correction: a made-up file in the AutoEq layout (not a measurement)
     let parsed = correction::parse("Preamp: -7 dB\nFilter 1: ON PK Fc 1000 Hz Gain -6 dB Q 4\nFilter 2: ON PK Fc 6000 Hz Gain 4 dB Q 4", "selftest");
-    let ok_parse = parsed.as_ref().map(|c| c.filters.len() == 2).unwrap_or(false);
-    out.push(("headphone correction file parses (2 filters)".into(), ok_parse));
+    let ok_parse = parsed
+        .as_ref()
+        .map(|c| c.filters.len() == 2)
+        .unwrap_or(false);
+    out.push((
+        "headphone correction file parses (2 filters)".into(),
+        ok_parse,
+    ));
     if let Ok(c) = parsed {
-        let handle = FxHandle::new(&ProcessingConfig::default(), &crate::dsp::room::RoomConfig::default());
+        let handle = FxHandle::new(
+            &ProcessingConfig::default(),
+            &crate::dsp::room::RoomConfig::default(),
+        );
         let mut chain = handle.new_chain(rate);
         handle.set_correction(Some(&c));
-        let tone = |f: f64, t0: usize| -> Vec<f32> { (0..2 * 9600).map(|i| (0.1 * (2.0 * std::f64::consts::PI * f * ((t0 + i / 2) as f64) / rate as f64).sin()) as f32).collect() };
+        let tone = |f: f64, t0: usize| -> Vec<f32> {
+            (0..2 * 9600)
+                .map(|i| {
+                    (0.1 * (2.0 * std::f64::consts::PI * f * ((t0 + i / 2) as f64) / rate as f64)
+                        .sin()) as f32
+                })
+                .collect()
+        };
         let mut gain_at = |f: f64| {
             let mut last = 0.0;
             for k in 0..3 {
@@ -233,9 +304,16 @@ mod tests {
     fn processing_config_round_trips_with_pascal_case() {
         let mut c = ProcessingConfig::default();
         c.eq.enabled = true;
-        c.user_presets.push(eq::EqPreset { name: "Mine".into(), ..Default::default() });
+        c.user_presets.push(eq::EqPreset {
+            name: "Mine".into(),
+            ..Default::default()
+        });
         let text = serde_json::to_string(&c).unwrap();
-        assert!(text.contains("\"Eq\"") && text.contains("\"UserPresets\"") && text.contains("\"WidthPercent\""));
+        assert!(
+            text.contains("\"Eq\"")
+                && text.contains("\"UserPresets\"")
+                && text.contains("\"WidthPercent\"")
+        );
         let back: ProcessingConfig = serde_json::from_str(&text).unwrap();
         assert_eq!(back, c);
         // missing keys fall back to defaults
@@ -246,8 +324,21 @@ mod tests {
     #[test]
     fn sanitize_filters_user_presets() {
         let mut c = ProcessingConfig::default();
-        let p = |n: &str| eq::EqPreset { name: n.into(), ..Default::default() };
-        c.user_presets = vec![p("A"), p("a"), p("Flat"), p(""), eq::EqPreset { graphic_gains: vec![], ..p("B") }, p("C")];
+        let p = |n: &str| eq::EqPreset {
+            name: n.into(),
+            ..Default::default()
+        };
+        c.user_presets = vec![
+            p("A"),
+            p("a"),
+            p("Flat"),
+            p(""),
+            eq::EqPreset {
+                graphic_gains: vec![],
+                ..p("B")
+            },
+            p("C"),
+        ];
         c.sanitize();
         let names: Vec<&str> = c.user_presets.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, vec!["A", "C"]);

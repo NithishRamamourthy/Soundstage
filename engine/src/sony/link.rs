@@ -63,7 +63,9 @@ pub fn decode(escaped: &[u8]) -> Option<SonyMessage> {
     if body.len() < 7 {
         return None;
     }
-    let sum = body[..body.len() - 1].iter().fold(0u8, |s, &b| s.wrapping_add(b));
+    let sum = body[..body.len() - 1]
+        .iter()
+        .fold(0u8, |s, &b| s.wrapping_add(b));
     if sum != body[body.len() - 1] {
         return None;
     }
@@ -71,11 +73,19 @@ pub fn decode(escaped: &[u8]) -> Option<SonyMessage> {
     if length != body.len() - 7 {
         return None;
     }
-    Some(SonyMessage { kind: body[0], sequence: body[1], payload: body[6..6 + length].to_vec() })
+    Some(SonyMessage {
+        kind: body[0],
+        sequence: body[1],
+        payload: body[6..6 + length].to_vec(),
+    })
 }
 
 pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{:02X}", b)).collect::<Vec<_>>().join(" ")
+    bytes
+        .iter()
+        .map(|b| format!("{:02X}", b))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 const INVALID: usize = usize::MAX;
@@ -99,12 +109,17 @@ pub struct SonyLink {
 
 impl SonyLink {
     pub fn is_open(&self) -> bool {
-        !self.inner.closed.load(Ordering::SeqCst) && self.inner.socket.load(Ordering::SeqCst) != INVALID
+        !self.inner.closed.load(Ordering::SeqCst)
+            && self.inner.socket.load(Ordering::SeqCst) != INVALID
     }
 
     /// Sends a command and waits briefly for the headphones to acknowledge it.
     pub fn send(&self, kind: u8, payload: &[u8]) -> bool {
-        let _g = self.inner.send_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = self
+            .inner
+            .send_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if !self.is_open() {
             return false;
         }
@@ -175,7 +190,9 @@ fn read_loop(inner: Arc<Inner>, on_message: MessageHandler, on_closed: ClosedHan
                 current = Some(Vec::new());
                 continue;
             }
-            let Some(cur) = current.as_mut() else { continue };
+            let Some(cur) = current.as_mut() else {
+                continue;
+            };
             if b != 0x3C {
                 cur.push(b);
                 continue;
@@ -205,7 +222,12 @@ fn read_loop(inner: Arc<Inner>, on_message: MessageHandler, on_closed: ClosedHan
 pub const SERVICE_V2: u128 = 0x956C7B26_D49A_4BA8_B03F_B17D393CB6E2;
 
 /// Opens the control channel and starts reading it.
-pub fn open(address: u64, service: u128, on_message: MessageHandler, on_closed: ClosedHandler) -> Result<SonyLink, String> {
+pub fn open(
+    address: u64,
+    service: u128,
+    on_message: MessageHandler,
+    on_closed: ClosedHandler,
+) -> Result<SonyLink, String> {
     let s = sys::connect(address, service)?;
     let inner = Arc::new(Inner {
         socket: AtomicUsize::new(s),
@@ -229,18 +251,34 @@ mod sys {
     use windows::core::GUID;
     use windows::Win32::Devices::Bluetooth::{AF_BTH, BTHPROTO_RFCOMM, SOCKADDR_BTH};
     use windows::Win32::Networking::WinSock as ws;
-    use windows::Win32::Networking::WinSock::{SEND_RECV_FLAGS, SOCKADDR, SOCKET, SOCK_STREAM, SOL_SOCKET, SO_SNDTIMEO, SD_BOTH, WSADATA};
+    use windows::Win32::Networking::WinSock::{
+        SD_BOTH, SEND_RECV_FLAGS, SOCKADDR, SOCKET, SOCK_STREAM, SOL_SOCKET, SO_SNDTIMEO, WSADATA,
+    };
 
     pub fn connect(address: u64, service: u128) -> Result<usize, String> {
         unsafe {
             let mut data = WSADATA::default();
             ws::WSAStartup(0x0202, &mut data);
-            let s = ws::socket(AF_BTH as i32, SOCK_STREAM, BTHPROTO_RFCOMM as i32).map_err(|e| format!("Bluetooth is not available ({}).", e.message()))?;
-            let addr = SOCKADDR_BTH { addressFamily: AF_BTH, btAddr: address, serviceClassId: GUID::from_u128(service), port: 0 };
-            if ws::connect(s, &addr as *const _ as *const SOCKADDR, std::mem::size_of::<SOCKADDR_BTH>() as i32) != 0 {
+            let s = ws::socket(AF_BTH as i32, SOCK_STREAM, BTHPROTO_RFCOMM as i32)
+                .map_err(|e| format!("Bluetooth is not available ({}).", e.message()))?;
+            let addr = SOCKADDR_BTH {
+                addressFamily: AF_BTH,
+                btAddr: address,
+                serviceClassId: GUID::from_u128(service),
+                port: 0,
+            };
+            if ws::connect(
+                s,
+                &addr as *const _ as *const SOCKADDR,
+                std::mem::size_of::<SOCKADDR_BTH>() as i32,
+            ) != 0
+            {
                 let err = ws::WSAGetLastError().0;
                 ws::closesocket(s);
-                return Err(format!("Could not open the control channel (socket error {}).", err));
+                return Err(format!(
+                    "Could not open the control channel (socket error {}).",
+                    err
+                ));
             }
             let timeout: u32 = 3000;
             ws::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, Some(&timeout.to_le_bytes()));

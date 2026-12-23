@@ -6,7 +6,9 @@
 //! executable names sorted into Communication, Music and Browser), not measurements.
 //! Nothing here holds a Windows session volume: Windows keeps those itself.
 
-use crate::dsp::layouts::{MAX_DISTANCE, MAX_GAIN_DB, MIN_DISTANCE, MIN_GAIN_DB, REFERENCE_DISTANCE};
+use crate::dsp::layouts::{
+    MAX_DISTANCE, MAX_GAIN_DB, MIN_DISTANCE, MIN_GAIN_DB, REFERENCE_DISTANCE,
+};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_GROUPS: usize = 32;
@@ -43,7 +45,15 @@ pub struct GroupConfig {
 
 impl Default for GroupConfig {
     fn default() -> Self {
-        GroupConfig { name: String::new(), azimuth: 0.0, elevation: 0.0, distance: REFERENCE_DISTANCE, gain_db: 0.0, width: DEFAULT_WIDTH, spatialise: false }
+        GroupConfig {
+            name: String::new(),
+            azimuth: 0.0,
+            elevation: 0.0,
+            distance: REFERENCE_DISTANCE,
+            gain_db: 0.0,
+            width: DEFAULT_WIDTH,
+            spatialise: false,
+        }
     }
 }
 
@@ -101,11 +111,21 @@ pub struct MixerConfig {
 }
 
 fn group(name: &str, azimuth: f64, elevation: f64, distance: f64, width: f64) -> GroupConfig {
-    GroupConfig { name: name.into(), azimuth, elevation, distance, width, ..Default::default() }
+    GroupConfig {
+        name: name.into(),
+        azimuth,
+        elevation,
+        distance,
+        width,
+        ..Default::default()
+    }
 }
 
 fn rule(exe: &str, group: &str) -> RuleConfig {
-    RuleConfig { exe: exe.into(), group: group.into() }
+    RuleConfig {
+        exe: exe.into(),
+        group: group.into(),
+    }
 }
 
 impl Default for MixerConfig {
@@ -150,7 +170,10 @@ impl Default for MixerConfig {
 pub fn exe_key(exe: &str) -> String {
     let base = exe.rsplit(['\\', '/']).next().unwrap_or(exe).trim();
     let lower = base.to_lowercase();
-    lower.strip_suffix(".exe").map(str::to_string).unwrap_or(lower)
+    lower
+        .strip_suffix(".exe")
+        .map(str::to_string)
+        .unwrap_or(lower)
 }
 
 fn finite_or(v: f64, fallback: f64) -> f64 {
@@ -182,7 +205,10 @@ pub fn clamp_width(w: f64) -> f64 {
 pub fn check_name(name: &str) -> Result<String, String> {
     let t = name.trim();
     if t.is_empty() || t.chars().count() > MAX_NAME_CHARS {
-        return Err(format!("a group name needs 1 to {} characters", MAX_NAME_CHARS));
+        return Err(format!(
+            "a group name needs 1 to {} characters",
+            MAX_NAME_CHARS
+        ));
     }
     if t.chars().any(char::is_control) {
         return Err("a group name cannot contain control characters".into());
@@ -194,7 +220,10 @@ pub fn check_name(name: &str) -> Result<String, String> {
 pub fn check_exe(exe: &str) -> Result<String, String> {
     let t = exe.trim();
     if t.is_empty() || t.chars().count() > MAX_EXE_CHARS {
-        return Err(format!("an executable name needs 1 to {} characters", MAX_EXE_CHARS));
+        return Err(format!(
+            "an executable name needs 1 to {} characters",
+            MAX_EXE_CHARS
+        ));
     }
     if t.contains(['\\', '/', ':']) || t.chars().any(char::is_control) {
         return Err("give the executable's file name only, such as discord.exe".into());
@@ -228,8 +257,12 @@ impl MixerConfig {
         let before = self.clone();
         let mut groups: Vec<GroupConfig> = Vec::new();
         for g in self.groups.drain(..) {
-            let Ok(name) = check_name(&g.name) else { continue };
-            if groups.len() >= MAX_GROUPS || groups.iter().any(|x| x.name.eq_ignore_ascii_case(&name)) {
+            let Ok(name) = check_name(&g.name) else {
+                continue;
+            };
+            if groups.len() >= MAX_GROUPS
+                || groups.iter().any(|x| x.name.eq_ignore_ascii_case(&name))
+            {
                 continue;
             }
             groups.push(GroupConfig {
@@ -243,11 +276,19 @@ impl MixerConfig {
             });
         }
         self.groups = groups;
-        let canonical = |name: &str, groups: &[GroupConfig]| groups.iter().find(|g| g.name.eq_ignore_ascii_case(name.trim())).map(|g| g.name.clone());
+        let canonical = |name: &str, groups: &[GroupConfig]| {
+            groups
+                .iter()
+                .find(|g| g.name.eq_ignore_ascii_case(name.trim()))
+                .map(|g| g.name.clone())
+        };
 
         let mut rules: Vec<RuleConfig> = Vec::new();
         for r in self.rules.drain(..) {
-            let (Ok(exe), Some(group)) = (check_exe(&r.exe), canonical(&r.group, &self.groups)) else { continue };
+            let (Ok(exe), Some(group)) = (check_exe(&r.exe), canonical(&r.group, &self.groups))
+            else {
+                continue;
+            };
             if rules.len() >= MAX_RULES || rules.iter().any(|x| exe_key(&x.exe) == exe_key(&exe)) {
                 continue;
             }
@@ -279,7 +320,12 @@ impl MixerConfig {
 
         let mut restore: Vec<RestoreEntry> = Vec::new();
         for r in self.restore.drain(..) {
-            if r.session.is_empty() || r.session.len() > 64 || r.exe.chars().count() > MAX_EXE_CHARS || restore.len() >= MAX_RESTORE || restore.iter().any(|x| x.session == r.session) {
+            if r.session.is_empty()
+                || r.session.len() > 64
+                || r.exe.chars().count() > MAX_EXE_CHARS
+                || restore.len() >= MAX_RESTORE
+                || restore.iter().any(|x| x.session == r.session)
+            {
                 continue;
             }
             restore.push(r);
@@ -289,7 +335,9 @@ impl MixerConfig {
     }
 
     pub fn group(&self, name: &str) -> Option<&GroupConfig> {
-        self.groups.iter().find(|g| g.name.eq_ignore_ascii_case(name))
+        self.groups
+            .iter()
+            .find(|g| g.name.eq_ignore_ascii_case(name))
     }
 
     pub fn app(&self, exe: &str) -> Option<&AppConfig> {
@@ -305,9 +353,15 @@ impl MixerConfig {
             return Ok(&mut self.apps[i]);
         }
         if self.apps.len() >= MAX_APPS {
-            return Err(format!("at most {} apps can have their own settings", MAX_APPS));
+            return Err(format!(
+                "at most {} apps can have their own settings",
+                MAX_APPS
+            ));
         }
-        self.apps.push(AppConfig { exe, ..Default::default() });
+        self.apps.push(AppConfig {
+            exe,
+            ..Default::default()
+        });
         let last = self.apps.len() - 1;
         Ok(&mut self.apps[last])
     }
@@ -319,10 +373,17 @@ impl MixerConfig {
         if key.is_empty() {
             return None;
         }
-        if let Some(g) = self.app(exe).and_then(|a| a.group.as_deref()).and_then(|g| self.group(g)) {
+        if let Some(g) = self
+            .app(exe)
+            .and_then(|a| a.group.as_deref())
+            .and_then(|g| self.group(g))
+        {
             return Some(g);
         }
-        self.rules.iter().find(|r| exe_key(&r.exe) == key).and_then(|r| self.group(&r.group))
+        self.rules
+            .iter()
+            .find(|r| exe_key(&r.exe) == key)
+            .and_then(|r| self.group(&r.group))
     }
 
     /// Everything about how an app is spatialised separately.
@@ -352,7 +413,11 @@ impl MixerConfig {
         }
         self.rules.retain(|r| !r.group.eq_ignore_ascii_case(name));
         for a in self.apps.iter_mut() {
-            if a.group.as_deref().map(|g| g.eq_ignore_ascii_case(name)).unwrap_or(false) {
+            if a.group
+                .as_deref()
+                .map(|g| g.eq_ignore_ascii_case(name))
+                .unwrap_or(false)
+            {
                 a.group = None;
             }
         }
@@ -363,7 +428,14 @@ impl MixerConfig {
 
 impl AppConfig {
     fn is_empty(&self) -> bool {
-        self.group.is_none() && self.spatialise.is_none() && self.azimuth.is_none() && self.elevation.is_none() && self.distance.is_none() && self.gain_db.is_none() && self.width.is_none() && !self.mute
+        self.group.is_none()
+            && self.spatialise.is_none()
+            && self.azimuth.is_none()
+            && self.elevation.is_none()
+            && self.distance.is_none()
+            && self.gain_db.is_none()
+            && self.width.is_none()
+            && !self.mute
     }
 }
 
@@ -398,7 +470,10 @@ mod tests {
     #[test]
     fn exe_names_match_without_case_folders_or_extension() {
         assert_eq!(exe_key("Discord.exe"), "discord");
-        assert_eq!(exe_key("C:\\Program Files\\Spotify\\Spotify.EXE"), "spotify");
+        assert_eq!(
+            exe_key("C:\\Program Files\\Spotify\\Spotify.EXE"),
+            "spotify"
+        );
         assert_eq!(exe_key("firefox"), "firefox");
         assert_eq!(exe_key("/usr/bin/app.exe"), "app");
         assert_eq!(check_exe(" Discord.EXE ").unwrap(), "discord.exe");
@@ -414,9 +489,18 @@ mod tests {
     #[test]
     fn defaults_sort_common_apps_into_groups() {
         let c = MixerConfig::default();
-        assert_eq!(c.group_of("Discord.exe").map(|g| g.name.as_str()), Some("Communication"));
-        assert_eq!(c.group_of("spotify").map(|g| g.name.as_str()), Some("Music"));
-        assert_eq!(c.group_of("msedge.exe").map(|g| g.name.as_str()), Some("Browser"));
+        assert_eq!(
+            c.group_of("Discord.exe").map(|g| g.name.as_str()),
+            Some("Communication")
+        );
+        assert_eq!(
+            c.group_of("spotify").map(|g| g.name.as_str()),
+            Some("Music")
+        );
+        assert_eq!(
+            c.group_of("msedge.exe").map(|g| g.name.as_str()),
+            Some("Browser")
+        );
         assert!(c.group_of("unknown-game.exe").is_none());
         let p = c.placement("discord.exe");
         assert_eq!(p.group.as_deref(), Some("Communication"));
@@ -448,29 +532,83 @@ mod tests {
     fn sanitize_clamps_and_drops_bad_entries() {
         let mut c = MixerConfig {
             groups: vec![
-                GroupConfig { name: "A".into(), azimuth: 270.0, elevation: 120.0, distance: 100.0, gain_db: -99.0, width: 400.0, spatialise: true },
-                GroupConfig { name: "a".into(), ..Default::default() }, // duplicate, any case
-                GroupConfig { name: "".into(), ..Default::default() },
-                GroupConfig { name: "Nan".into(), azimuth: f64::NAN, distance: f64::INFINITY, ..Default::default() },
+                GroupConfig {
+                    name: "A".into(),
+                    azimuth: 270.0,
+                    elevation: 120.0,
+                    distance: 100.0,
+                    gain_db: -99.0,
+                    width: 400.0,
+                    spatialise: true,
+                },
+                GroupConfig {
+                    name: "a".into(),
+                    ..Default::default()
+                }, // duplicate, any case
+                GroupConfig {
+                    name: "".into(),
+                    ..Default::default()
+                },
+                GroupConfig {
+                    name: "Nan".into(),
+                    azimuth: f64::NAN,
+                    distance: f64::INFINITY,
+                    ..Default::default()
+                },
             ],
-            rules: vec![rule("x.exe", "a"), rule("X", "A"), rule("y.exe", "missing"), rule("C:\\z.exe", "A")],
+            rules: vec![
+                rule("x.exe", "a"),
+                rule("X", "A"),
+                rule("y.exe", "missing"),
+                rule("C:\\z.exe", "A"),
+            ],
             apps: vec![
-                AppConfig { exe: "x.exe".into(), group: Some("gone".into()), azimuth: Some(-190.0), ..Default::default() },
-                AppConfig { exe: "empty.exe".into(), ..Default::default() },
+                AppConfig {
+                    exe: "x.exe".into(),
+                    group: Some("gone".into()),
+                    azimuth: Some(-190.0),
+                    ..Default::default()
+                },
+                AppConfig {
+                    exe: "empty.exe".into(),
+                    ..Default::default()
+                },
             ],
-            restore: vec![RestoreEntry { session: "k".into(), pid: 1, ..Default::default() }, RestoreEntry { session: "k".into(), pid: 2, was_muted: true, ..Default::default() }, RestoreEntry::default()],
+            restore: vec![
+                RestoreEntry {
+                    session: "k".into(),
+                    pid: 1,
+                    ..Default::default()
+                },
+                RestoreEntry {
+                    session: "k".into(),
+                    pid: 2,
+                    was_muted: true,
+                    ..Default::default()
+                },
+                RestoreEntry::default(),
+            ],
         };
         assert!(c.sanitize());
         assert_eq!(c.groups.len(), 2);
         let a = &c.groups[0];
-        assert_eq!((a.azimuth, a.elevation, a.distance, a.gain_db, a.width), (-90.0, 90.0, MAX_DISTANCE, MIN_GAIN_DB, MAX_WIDTH));
-        assert_eq!((c.groups[1].azimuth, c.groups[1].distance), (0.0, REFERENCE_DISTANCE));
+        assert_eq!(
+            (a.azimuth, a.elevation, a.distance, a.gain_db, a.width),
+            (-90.0, 90.0, MAX_DISTANCE, MIN_GAIN_DB, MAX_WIDTH)
+        );
+        assert_eq!(
+            (c.groups[1].azimuth, c.groups[1].distance),
+            (0.0, REFERENCE_DISTANCE)
+        );
         assert_eq!(c.rules, vec![rule("x.exe", "A")]);
         assert_eq!(c.apps.len(), 1);
         assert_eq!(c.apps[0].group, None);
         assert_eq!(c.apps[0].azimuth, Some(170.0));
         assert_eq!(c.restore.len(), 1);
-        assert!(!c.clone().sanitize(), "sanitizing twice changes nothing more");
+        assert!(
+            !c.clone().sanitize(),
+            "sanitizing twice changes nothing more"
+        );
     }
 
     #[test]
@@ -481,7 +619,10 @@ mod tests {
         assert!(c.remove_group("music"));
         assert!(!c.remove_group("music"));
         assert!(c.rules.iter().all(|r| r.group != "Music"));
-        assert!(c.app("spotify").is_none(), "an app entry left with nothing is dropped");
+        assert!(
+            c.app("spotify").is_none(),
+            "an app entry left with nothing is dropped"
+        );
         assert_eq!(c.app("chrome").and_then(|a| a.azimuth), Some(10.0));
         assert!(c.group_of("spotify").is_none());
     }
@@ -490,14 +631,17 @@ mod tests {
     fn settings_round_trip_with_pascal_case_keys() {
         let c = MixerConfig::default();
         let v = serde_json::to_value(&c).unwrap();
-        assert!(v.get("Groups").is_some() && v.get("Rules").is_some() && v.get("Restore").is_some());
+        assert!(
+            v.get("Groups").is_some() && v.get("Rules").is_some() && v.get("Restore").is_some()
+        );
         assert!(v["Groups"][0].get("GainDb").is_some());
         let back: MixerConfig = serde_json::from_value(v).unwrap();
         assert_eq!(back, c);
         // Missing keys take defaults; an empty object is the default configuration.
         let empty: MixerConfig = serde_json::from_value(serde_json::json!({})).unwrap();
         assert_eq!(empty, MixerConfig::default());
-        let partial: MixerConfig = serde_json::from_value(serde_json::json!({"Groups": [{"Name": "Only"}]})).unwrap();
+        let partial: MixerConfig =
+            serde_json::from_value(serde_json::json!({"Groups": [{"Name": "Only"}]})).unwrap();
         assert_eq!(partial.groups.len(), 1);
         assert_eq!(partial.groups[0].distance, REFERENCE_DISTANCE);
     }

@@ -57,8 +57,12 @@ namespace Soundstage.Engine
                     if (!plain || id == BuiltIn || list.Exists(q => q.Id == id)) continue;
                     list.Add(new EarProfile
                     {
-                        Id = id, Name = name, Source = Text(p, "source") ?? "", File = file,
-                        Dataset = Text(p, "dataset") ?? "", Kind = Text(p, "kind") ?? "",
+                        Id = id,
+                        Name = name,
+                        Source = Text(p, "source") ?? "",
+                        File = file,
+                        Dataset = Text(p, "dataset") ?? "",
+                        Kind = Text(p, "kind") ?? "",
                         Recommended = p.TryGetProperty("recommended", out JsonElement r) && r.ValueKind == JsonValueKind.True,
                         ItdUs = p.TryGetProperty("itdUs", out JsonElement t) && t.ValueKind == JsonValueKind.Number && t.TryGetInt32(out int us) && us >= 0 ? us : 0,
                     });

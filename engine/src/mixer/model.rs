@@ -135,9 +135,17 @@ pub struct AppEntry {
 
 impl AppEntry {
     pub fn state(&self) -> SessionState {
-        if self.sessions.iter().any(|s| s.state == SessionState::Active) {
+        if self
+            .sessions
+            .iter()
+            .any(|s| s.state == SessionState::Active)
+        {
             SessionState::Active
-        } else if self.sessions.iter().any(|s| s.state == SessionState::Inactive) {
+        } else if self
+            .sessions
+            .iter()
+            .any(|s| s.state == SessionState::Inactive)
+        {
             SessionState::Inactive
         } else {
             SessionState::Expired
@@ -145,19 +153,29 @@ impl AppEntry {
     }
     /// The loudest session's peak (None if no session has a meter).
     pub fn peak(&self) -> Option<f32> {
-        self.sessions.iter().filter_map(|s| s.peak).fold(None, |m, p| Some(m.map_or(p, |m: f32| m.max(p))))
+        self.sessions
+            .iter()
+            .filter_map(|s| s.peak)
+            .fold(None, |m, p| Some(m.map_or(p, |m: f32| m.max(p))))
     }
     /// The session the app's slider stands for: the one on the capture device, else the
     /// first with a volume control.
     pub fn main_session(&self) -> Option<&SessionInfo> {
-        self.sessions.iter().find(|s| s.role == DeviceRole::Capture && s.volume.is_some()).or_else(|| self.sessions.iter().find(|s| s.volume.is_some()))
+        self.sessions
+            .iter()
+            .find(|s| s.role == DeviceRole::Capture && s.volume.is_some())
+            .or_else(|| self.sessions.iter().find(|s| s.volume.is_some()))
     }
     pub fn on(&self, role: DeviceRole) -> bool {
-        self.sessions.iter().any(|s| s.role == role && s.state != SessionState::Expired)
+        self.sessions
+            .iter()
+            .any(|s| s.role == role && s.state != SessionState::Expired)
     }
     /// Playing (active) on a device of this role right now.
     pub fn active_on(&self, role: DeviceRole) -> bool {
-        self.sessions.iter().any(|s| s.role == role && s.state == SessionState::Active)
+        self.sessions
+            .iter()
+            .any(|s| s.role == role && s.state == SessionState::Active)
     }
 }
 
@@ -167,14 +185,19 @@ pub fn group_apps(sessions: &[SessionInfo]) -> Vec<AppEntry> {
     let mut apps: Vec<AppEntry> = Vec::new();
     for s in sessions.iter().filter(|s| s.state != SessionState::Expired) {
         // System sounds have process id 0; keep them as one entry of their own.
-        let at = apps.iter().position(|a| a.pid == s.pid && a.system == s.system);
+        let at = apps
+            .iter()
+            .position(|a| a.pid == s.pid && a.system == s.system);
         match at {
             Some(i) => {
                 let a = &mut apps[i];
                 if a.icon.is_none() {
                     a.icon = s.icon.clone();
                 }
-                if a.name == a.exe && !s.display_name.trim().is_empty() && !s.display_name.starts_with('@') {
+                if a.name == a.exe
+                    && !s.display_name.trim().is_empty()
+                    && !s.display_name.starts_with('@')
+                {
                     a.name = s.display_name.trim().to_string();
                 }
                 a.sessions.push(s.clone());
@@ -191,8 +214,19 @@ pub fn group_apps(sessions: &[SessionInfo]) -> Vec<AppEntry> {
         }
     }
     apps.sort_by(|a, b| {
-        let rank = |x: &AppEntry| if x.system { 0 } else if x.state() == SessionState::Active { 1 } else { 2 };
-        rank(a).cmp(&rank(b)).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())).then(a.pid.cmp(&b.pid))
+        let rank = |x: &AppEntry| {
+            if x.system {
+                0
+            } else if x.state() == SessionState::Active {
+                1
+            } else {
+                2
+            }
+        };
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then(a.pid.cmp(&b.pid))
     });
     apps
 }
@@ -251,10 +285,20 @@ impl Subscription {
 /// The sessions a solo of process `pid` mutes: every other session that can be muted and
 /// is not muted already, except Soundstage's own (sessions already muted stay as they
 /// are, so undoing the solo has nothing to restore for them).
-pub fn solo_targets<'a>(sessions: &'a [SessionInfo], pid: u32, already: &[String]) -> Vec<&'a SessionInfo> {
+pub fn solo_targets<'a>(
+    sessions: &'a [SessionInfo],
+    pid: u32,
+    already: &[String],
+) -> Vec<&'a SessionInfo> {
     sessions
         .iter()
-        .filter(|s| s.state != SessionState::Expired && !s.own && s.pid != pid && s.muted == Some(false) && !already.contains(&s.key))
+        .filter(|s| {
+            s.state != SessionState::Expired
+                && !s.own
+                && s.pid != pid
+                && s.muted == Some(false)
+                && !already.contains(&s.key)
+        })
         .filter(|s| !(pid == 0 && s.system)) // soloing system sounds keeps them
         .collect()
 }
@@ -298,7 +342,11 @@ pub fn main_mix(app: &AppEntry) -> MainMix {
     if app.active_on(DeviceRole::Headphones) {
         return MainMix::Heard(DeviceRole::Headphones);
     }
-    match app.sessions.iter().find(|s| s.role == DeviceRole::Other && s.state == SessionState::Active) {
+    match app
+        .sessions
+        .iter()
+        .find(|s| s.role == DeviceRole::Other && s.state == SessionState::Active)
+    {
         Some(s) => MainMix::Clear(s.device_name.clone()),
         None => MainMix::Unknown,
     }
@@ -309,9 +357,15 @@ impl MainMix {
     /// "device": name | null}` (docs/app-mixer.md).
     pub fn to_json(&self) -> Value {
         match self {
-            MainMix::Heard(role) => json!({ "state": "heard", "via": role.name(), "device": Value::Null }),
-            MainMix::Clear(device) => json!({ "state": "clear", "via": Value::Null, "device": device }),
-            MainMix::Unknown => json!({ "state": "unknown", "via": Value::Null, "device": Value::Null }),
+            MainMix::Heard(role) => {
+                json!({ "state": "heard", "via": role.name(), "device": Value::Null })
+            }
+            MainMix::Clear(device) => {
+                json!({ "state": "clear", "via": Value::Null, "device": device })
+            }
+            MainMix::Unknown => {
+                json!({ "state": "unknown", "via": Value::Null, "device": Value::Null })
+            }
         }
     }
 }
@@ -320,7 +374,12 @@ impl MainMix {
 /// its name looks like a virtual device, and the other apps playing to it now (pid and
 /// name; Soundstage's own output and system sounds left out). The mixer page picks from
 /// these the device it suggests for a separated app. No device ids are sent.
-pub fn outputs_json(devices: &[(&str, &str)], capture_id: Option<&str>, headphones_id: Option<&str>, apps: &[AppEntry]) -> Vec<Value> {
+pub fn outputs_json(
+    devices: &[(&str, &str)],
+    capture_id: Option<&str>,
+    headphones_id: Option<&str>,
+    apps: &[AppEntry],
+) -> Vec<Value> {
     devices
         .iter()
         .map(|(id, name)| {
@@ -333,7 +392,13 @@ pub fn outputs_json(devices: &[(&str, &str)], capture_id: Option<&str>, headphon
             };
             let playing: Vec<Value> = apps
                 .iter()
-                .filter(|a| !a.own && !a.system && a.sessions.iter().any(|s| s.device_id == *id && s.state == SessionState::Active))
+                .filter(|a| {
+                    !a.own
+                        && !a.system
+                        && a.sessions
+                            .iter()
+                            .any(|s| s.device_id == *id && s.state == SessionState::Active)
+                })
                 .map(|a| json!({ "pid": a.pid, "name": a.name }))
                 .collect();
             json!({
@@ -347,7 +412,11 @@ pub fn outputs_json(devices: &[(&str, &str)], capture_id: Option<&str>, headphon
 }
 
 /// The routing status of one app, as a code and a sentence for the window.
-pub fn routing_status(app: &AppEntry, separate: &SeparateState, engine_running: bool) -> (&'static str, String) {
+pub fn routing_status(
+    app: &AppEntry,
+    separate: &SeparateState,
+    engine_running: bool,
+) -> (&'static str, String) {
     if app.own {
         return ("self", "Soundstage's own output to your headphones.".into());
     }
@@ -357,8 +426,15 @@ pub fn routing_status(app: &AppEntry, separate: &SeparateState, engine_running: 
         SeparateState::Off => {}
         SeparateState::Unsupported(why) => return ("unsupported", why.clone()),
         SeparateState::Waiting(why) => return ("separateWaiting", why.clone()),
-        SeparateState::Starting => return ("separateStarting", "Starting the separate capture…".into()),
-        SeparateState::Failed(why) => return ("separateFailed", format!("The separate capture failed: {}", why)),
+        SeparateState::Starting => {
+            return ("separateStarting", "Starting the separate capture…".into())
+        }
+        SeparateState::Failed(why) => {
+            return (
+                "separateFailed",
+                format!("The separate capture failed: {}", why),
+            )
+        }
         SeparateState::Running => {
             return match main_mix(app) {
                 MainMix::Heard(DeviceRole::Headphones) => {
@@ -377,14 +453,26 @@ pub fn routing_status(app: &AppEntry, separate: &SeparateState, engine_running: 
     }
     if on_capture {
         if engine_running {
-            ("main", "In the spatial mix (plays to the capture device).".into())
+            (
+                "main",
+                "In the spatial mix (plays to the capture device).".into(),
+            )
         } else {
-            ("mainIdle", "Plays to the capture device; spatial audio is off.".into())
+            (
+                "mainIdle",
+                "Plays to the capture device; spatial audio is off.".into(),
+            )
         }
     } else if on_headphones {
-        ("direct", "Plays straight to the headphones, not through Soundstage.".into())
+        (
+            "direct",
+            "Plays straight to the headphones, not through Soundstage.".into(),
+        )
     } else {
-        ("other", "Plays to another device, not through Soundstage.".into())
+        (
+            "other",
+            "Plays to another device, not through Soundstage.".into(),
+        )
     }
 }
 
@@ -406,7 +494,13 @@ impl SessionInfo {
 pub(crate) mod tests {
     use super::*;
 
-    pub(crate) fn session(key: &str, pid: u32, exe: &str, role: DeviceRole, state: SessionState) -> SessionInfo {
+    pub(crate) fn session(
+        key: &str,
+        pid: u32,
+        exe: &str,
+        role: DeviceRole,
+        state: SessionState,
+    ) -> SessionInfo {
         SessionInfo {
             key: key.into(),
             pid,
@@ -427,41 +521,81 @@ pub(crate) mod tests {
 
     #[test]
     fn names_and_icons_never_carry_folders() {
-        assert_eq!(exe_stem("C:\\Program Files\\Discord\\Discord.exe"), "Discord");
+        assert_eq!(
+            exe_stem("C:\\Program Files\\Discord\\Discord.exe"),
+            "Discord"
+        );
         assert_eq!(exe_stem("game.EXE"), "game");
         assert_eq!(exe_stem("noext"), "noext");
-        assert_eq!(icon_name("@%SystemRoot%\\System32\\SndVolSSO.dll,-101").as_deref(), Some("SndVolSSO.dll,-101"));
+        assert_eq!(
+            icon_name("@%SystemRoot%\\System32\\SndVolSSO.dll,-101").as_deref(),
+            Some("SndVolSSO.dll,-101")
+        );
         assert_eq!(icon_name("  "), None);
-        assert_eq!(display_name("@%SystemRoot%\\x.dll,-5", "", true), "System sounds");
+        assert_eq!(
+            display_name("@%SystemRoot%\\x.dll,-5", "", true),
+            "System sounds"
+        );
         assert_eq!(display_name("@x.dll,-5", "spotify", false), "spotify");
-        assert_eq!(display_name(" Zoom Meeting ", "zoom", false), "Zoom Meeting");
+        assert_eq!(
+            display_name(" Zoom Meeting ", "zoom", false),
+            "Zoom Meeting"
+        );
         assert_eq!(display_name("", "", false), "Unknown app");
         let k = session_key("{0.0.0.00000000}.{abc}|\\Device\\HarddiskVolume3\\x.exe%b{1}|1%b42");
         assert_eq!(k.len(), 16);
         assert!(!k.contains('\\'));
-        assert_eq!(k, session_key("{0.0.0.00000000}.{abc}|\\Device\\HarddiskVolume3\\x.exe%b{1}|1%b42"));
+        assert_eq!(
+            k,
+            session_key("{0.0.0.00000000}.{abc}|\\Device\\HarddiskVolume3\\x.exe%b{1}|1%b42")
+        );
     }
 
     #[test]
     fn sessions_group_into_apps_by_process() {
         let mut sys = session("s", 0, "", DeviceRole::Capture, SessionState::Inactive);
         sys.system = true;
-        let mut a1 = session("a1", 10, "spotify", DeviceRole::Capture, SessionState::Inactive);
+        let mut a1 = session(
+            "a1",
+            10,
+            "spotify",
+            DeviceRole::Capture,
+            SessionState::Inactive,
+        );
         a1.peak = Some(0.2);
-        let mut a2 = session("a2", 10, "spotify", DeviceRole::Headphones, SessionState::Active);
+        let mut a2 = session(
+            "a2",
+            10,
+            "spotify",
+            DeviceRole::Headphones,
+            SessionState::Active,
+        );
         a2.peak = Some(0.7);
         a2.display_name = "Spotify Premium".into();
-        let b = session("b", 20, "discord", DeviceRole::Capture, SessionState::Inactive);
+        let b = session(
+            "b",
+            20,
+            "discord",
+            DeviceRole::Capture,
+            SessionState::Inactive,
+        );
         let gone = session("c", 30, "old", DeviceRole::Capture, SessionState::Expired);
         let apps = group_apps(&[b, a1, gone, a2, sys]);
         assert_eq!(apps.len(), 3, "expired sessions are left out");
         assert!(apps[0].system && apps[0].name == "System sounds");
         assert_eq!(apps[1].pid, 10, "playing apps come before idle ones");
-        assert_eq!(apps[1].name, "Spotify Premium", "a display name replaces the bare exe name");
+        assert_eq!(
+            apps[1].name, "Spotify Premium",
+            "a display name replaces the bare exe name"
+        );
         assert_eq!(apps[1].sessions.len(), 2);
         assert_eq!(apps[1].state(), SessionState::Active);
         assert_eq!(apps[1].peak(), Some(0.7));
-        assert_eq!(apps[1].main_session().map(|s| s.key.as_str()), Some("a1"), "the slider follows the capture-device session");
+        assert_eq!(
+            apps[1].main_session().map(|s| s.key.as_str()),
+            Some("a1"),
+            "the slider follows the capture-device session"
+        );
         assert_eq!(apps[2].name, "discord");
     }
 
@@ -472,19 +606,34 @@ pub(crate) mod tests {
         assert!(!s.take_due(t0), "nothing is sent before a subscription");
         s.set(t0, true);
         assert!(s.take_due(t0));
-        assert!(!s.take_due(t0 + Duration::from_millis(100)), "at most about five a second");
+        assert!(
+            !s.take_due(t0 + Duration::from_millis(100)),
+            "at most about five a second"
+        );
         assert!(s.take_due(t0 + Duration::from_millis(200)));
         assert!(s.active(t0 + Duration::from_secs(59)));
-        assert!(!s.active(t0 + Subscription::TTL), "a subscription that is not renewed lapses");
+        assert!(
+            !s.active(t0 + Subscription::TTL),
+            "a subscription that is not renewed lapses"
+        );
         s.set(t0 + Duration::from_secs(30), true);
-        assert!(s.active(t0 + Duration::from_secs(80)), "renewing extends it");
+        assert!(
+            s.active(t0 + Duration::from_secs(80)),
+            "renewing extends it"
+        );
         s.set(t0, false);
         assert!(!s.take_due(t0 + Duration::from_secs(1)));
     }
 
     #[test]
     fn solo_mutes_others_but_never_soundstage() {
-        let mut own = session("own", 99, "soundstage-engine", DeviceRole::Headphones, SessionState::Active);
+        let mut own = session(
+            "own",
+            99,
+            "soundstage-engine",
+            DeviceRole::Headphones,
+            SessionState::Active,
+        );
         own.own = true;
         let mut muted = session("m", 3, "x", DeviceRole::Capture, SessionState::Active);
         muted.muted = Some(true);
@@ -492,7 +641,13 @@ pub(crate) mod tests {
         nocontrol.muted = None;
         let list = vec![
             session("a", 1, "solo", DeviceRole::Capture, SessionState::Active),
-            session("a2", 1, "solo", DeviceRole::Headphones, SessionState::Inactive),
+            session(
+                "a2",
+                1,
+                "solo",
+                DeviceRole::Headphones,
+                SessionState::Inactive,
+            ),
             session("b", 2, "other", DeviceRole::Capture, SessionState::Inactive),
             session("e", 5, "gone", DeviceRole::Capture, SessionState::Expired),
             own,
@@ -500,32 +655,106 @@ pub(crate) mod tests {
             nocontrol,
         ];
         let mut list = list;
-        list.push(session("c", 6, "third", DeviceRole::Other, SessionState::Active));
-        let keys: Vec<&str> = solo_targets(&list, 1, &[]).iter().map(|s| s.key.as_str()).collect();
-        assert_eq!(keys, ["b", "c"], "already muted, expired, uncontrollable and Soundstage's own sessions are left alone");
-        let keys: Vec<&str> = solo_targets(&list, 1, &["b".to_string()]).iter().map(|s| s.key.as_str()).collect();
-        assert_eq!(keys, ["c"], "sessions this solo already muted are not counted twice");
+        list.push(session(
+            "c",
+            6,
+            "third",
+            DeviceRole::Other,
+            SessionState::Active,
+        ));
+        let keys: Vec<&str> = solo_targets(&list, 1, &[])
+            .iter()
+            .map(|s| s.key.as_str())
+            .collect();
+        assert_eq!(
+            keys,
+            ["b", "c"],
+            "already muted, expired, uncontrollable and Soundstage's own sessions are left alone"
+        );
+        let keys: Vec<&str> = solo_targets(&list, 1, &["b".to_string()])
+            .iter()
+            .map(|s| s.key.as_str())
+            .collect();
+        assert_eq!(
+            keys,
+            ["c"],
+            "sessions this solo already muted are not counted twice"
+        );
     }
 
     #[test]
     fn routing_status_says_where_an_app_plays() {
         let app = |sessions: Vec<SessionInfo>| group_apps(&sessions).remove(0);
-        let cap = app(vec![session("a", 1, "x", DeviceRole::Capture, SessionState::Active)]);
+        let cap = app(vec![session(
+            "a",
+            1,
+            "x",
+            DeviceRole::Capture,
+            SessionState::Active,
+        )]);
         assert_eq!(routing_status(&cap, &SeparateState::Off, true).0, "main");
-        assert_eq!(routing_status(&cap, &SeparateState::Off, false).0, "mainIdle");
-        let hp = app(vec![session("a", 1, "x", DeviceRole::Headphones, SessionState::Inactive)]);
+        assert_eq!(
+            routing_status(&cap, &SeparateState::Off, false).0,
+            "mainIdle"
+        );
+        let hp = app(vec![session(
+            "a",
+            1,
+            "x",
+            DeviceRole::Headphones,
+            SessionState::Inactive,
+        )]);
         assert_eq!(routing_status(&hp, &SeparateState::Off, true).0, "direct");
-        let other = app(vec![session("a", 1, "x", DeviceRole::Other, SessionState::Active)]);
+        let other = app(vec![session(
+            "a",
+            1,
+            "x",
+            DeviceRole::Other,
+            SessionState::Active,
+        )]);
         assert_eq!(routing_status(&other, &SeparateState::Off, true).0, "other");
-        assert_eq!(routing_status(&other, &SeparateState::Running, true).0, "separate");
-        assert_eq!(routing_status(&cap, &SeparateState::Running, true).0, "separateDouble", "playing to the capture device while separated is heard twice");
-        let idle_cap = app(vec![session("a", 1, "x", DeviceRole::Capture, SessionState::Inactive), session("b", 1, "x", DeviceRole::Other, SessionState::Active)]);
-        assert_eq!(routing_status(&idle_cap, &SeparateState::Running, true).0, "separate", "an idle session on the capture device adds nothing");
-        assert_eq!(routing_status(&cap, &SeparateState::Unsupported("old Windows".into()), true), ("unsupported", "old Windows".to_string()));
-        assert_eq!(routing_status(&cap, &SeparateState::Failed("E".into()), true).0, "separateFailed");
-        let mut own = session("o", 7, "soundstage-engine", DeviceRole::Headphones, SessionState::Active);
+        assert_eq!(
+            routing_status(&other, &SeparateState::Running, true).0,
+            "separate"
+        );
+        assert_eq!(
+            routing_status(&cap, &SeparateState::Running, true).0,
+            "separateDouble",
+            "playing to the capture device while separated is heard twice"
+        );
+        let idle_cap = app(vec![
+            session("a", 1, "x", DeviceRole::Capture, SessionState::Inactive),
+            session("b", 1, "x", DeviceRole::Other, SessionState::Active),
+        ]);
+        assert_eq!(
+            routing_status(&idle_cap, &SeparateState::Running, true).0,
+            "separate",
+            "an idle session on the capture device adds nothing"
+        );
+        assert_eq!(
+            routing_status(
+                &cap,
+                &SeparateState::Unsupported("old Windows".into()),
+                true
+            ),
+            ("unsupported", "old Windows".to_string())
+        );
+        assert_eq!(
+            routing_status(&cap, &SeparateState::Failed("E".into()), true).0,
+            "separateFailed"
+        );
+        let mut own = session(
+            "o",
+            7,
+            "soundstage-engine",
+            DeviceRole::Headphones,
+            SessionState::Active,
+        );
         own.own = true;
-        assert_eq!(routing_status(&app(vec![own]), &SeparateState::Off, true).0, "self");
+        assert_eq!(
+            routing_status(&app(vec![own]), &SeparateState::Off, true).0,
+            "self"
+        );
     }
 
     #[test]
@@ -535,24 +764,59 @@ pub(crate) mod tests {
         other.device_name = "Speakers (Steam Streaming Speakers)".into();
         let cap = session("c", 1, "x", DeviceRole::Capture, SessionState::Active);
         let hp = session("h", 1, "x", DeviceRole::Headphones, SessionState::Active);
-        assert_eq!(main_mix(&app(vec![cap.clone()])), MainMix::Heard(DeviceRole::Capture));
-        assert_eq!(main_mix(&app(vec![hp.clone()])), MainMix::Heard(DeviceRole::Headphones));
-        assert_eq!(main_mix(&app(vec![hp.clone(), cap.clone()])), MainMix::Heard(DeviceRole::Capture), "the capture device is named first");
-        assert_eq!(main_mix(&app(vec![other.clone(), cap.clone()])), MainMix::Heard(DeviceRole::Capture), "playing elsewhere as well is still heard twice");
+        assert_eq!(
+            main_mix(&app(vec![cap.clone()])),
+            MainMix::Heard(DeviceRole::Capture)
+        );
+        assert_eq!(
+            main_mix(&app(vec![hp.clone()])),
+            MainMix::Heard(DeviceRole::Headphones)
+        );
+        assert_eq!(
+            main_mix(&app(vec![hp.clone(), cap.clone()])),
+            MainMix::Heard(DeviceRole::Capture),
+            "the capture device is named first"
+        );
+        assert_eq!(
+            main_mix(&app(vec![other.clone(), cap.clone()])),
+            MainMix::Heard(DeviceRole::Capture),
+            "playing elsewhere as well is still heard twice"
+        );
         // Moved in Windows' volume mixer: the old session stays, idle, and a new one plays elsewhere.
         let mut idle_cap = cap.clone();
         idle_cap.state = SessionState::Inactive;
-        assert_eq!(main_mix(&app(vec![idle_cap.clone(), other.clone()])), MainMix::Clear("Speakers (Steam Streaming Speakers)".into()));
+        assert_eq!(
+            main_mix(&app(vec![idle_cap.clone(), other.clone()])),
+            MainMix::Clear("Speakers (Steam Streaming Speakers)".into())
+        );
         // Silent: nothing plays, so it cannot be told yet.
         let mut idle_other = other.clone();
         idle_other.state = SessionState::Inactive;
-        assert_eq!(main_mix(&app(vec![idle_cap.clone(), idle_other])), MainMix::Unknown);
-        assert_eq!(MainMix::Heard(DeviceRole::Capture).to_json(), json!({"state": "heard", "via": "capture", "device": null}));
-        assert_eq!(MainMix::Clear("D".into()).to_json(), json!({"state": "clear", "via": null, "device": "D"}));
-        assert_eq!(MainMix::Unknown.to_json(), json!({"state": "unknown", "via": null, "device": null}));
+        assert_eq!(
+            main_mix(&app(vec![idle_cap.clone(), idle_other])),
+            MainMix::Unknown
+        );
+        assert_eq!(
+            MainMix::Heard(DeviceRole::Capture).to_json(),
+            json!({"state": "heard", "via": "capture", "device": null})
+        );
+        assert_eq!(
+            MainMix::Clear("D".into()).to_json(),
+            json!({"state": "clear", "via": null, "device": "D"})
+        );
+        assert_eq!(
+            MainMix::Unknown.to_json(),
+            json!({"state": "unknown", "via": null, "device": null})
+        );
         // The routing status reads the same signal.
-        assert_eq!(routing_status(&app(vec![hp]), &SeparateState::Running, true).0, "separateDouble");
-        assert_eq!(routing_status(&app(vec![idle_cap]), &SeparateState::Running, true).0, "separate");
+        assert_eq!(
+            routing_status(&app(vec![hp]), &SeparateState::Running, true).0,
+            "separateDouble"
+        );
+        assert_eq!(
+            routing_status(&app(vec![idle_cap]), &SeparateState::Running, true).0,
+            "separate"
+        );
     }
 
     #[test]
@@ -563,7 +827,13 @@ pub(crate) mod tests {
         b.device_id = "vb".into();
         let mut c = session("c", 3, "idle", DeviceRole::Other, SessionState::Inactive);
         c.device_id = "steam".into();
-        let mut own = session("o", 9, "soundstage-engine", DeviceRole::Other, SessionState::Active);
+        let mut own = session(
+            "o",
+            9,
+            "soundstage-engine",
+            DeviceRole::Other,
+            SessionState::Active,
+        );
         own.device_id = "steam".into();
         own.own = true;
         let mut sys = session("s", 0, "", DeviceRole::Other, SessionState::Active);
@@ -581,13 +851,22 @@ pub(crate) mod tests {
         assert_eq!(out.len(), 5);
         let roles: Vec<&str> = out.iter().map(|o| o["role"].as_str().unwrap()).collect();
         assert_eq!(roles, ["capture", "headphones", "other", "other", "other"]);
-        let virt: Vec<bool> = out.iter().map(|o| o["virtual"].as_bool().unwrap()).collect();
+        let virt: Vec<bool> = out
+            .iter()
+            .map(|o| o["virtual"].as_bool().unwrap())
+            .collect();
         assert_eq!(virt, [true, false, true, true, false]);
         assert_eq!(out[0]["playing"], json!([{"pid": 1, "name": "game"}]));
-        assert_eq!(out[2]["playing"], json!([]), "idle sessions, Soundstage's own output and system sounds do not count");
+        assert_eq!(
+            out[2]["playing"],
+            json!([]),
+            "idle sessions, Soundstage's own output and system sounds do not count"
+        );
         assert_eq!(out[3]["playing"], json!([{"pid": 2, "name": "obs"}]));
         assert!(out.iter().all(|o| o.get("id").is_none()), "no device ids");
-        assert!(outputs_json(&devices, None, None, &[]).iter().all(|o| o["role"] == "other"));
+        assert!(outputs_json(&devices, None, None, &[])
+            .iter()
+            .all(|o| o["role"] == "other"));
     }
 
     #[test]

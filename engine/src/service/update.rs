@@ -29,8 +29,15 @@ pub fn find_newer() -> Option<(String, String)> {
     if remote <= here {
         return None;
     }
-    let mut url = doc.get("html_url").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    if !url.to_lowercase().starts_with(&ALLOWED_PREFIX.to_lowercase()) {
+    let mut url = doc
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if !url
+        .to_lowercase()
+        .starts_with(&ALLOWED_PREFIX.to_lowercase())
+    {
         url = format!("{}latest", ALLOWED_PREFIX);
     }
     let shown = tag.trim_start_matches(['v', 'V']).to_string();
@@ -58,22 +65,43 @@ mod sys {
     pub fn get(host: &str, path: &str) -> Option<Vec<u8>> {
         unsafe {
             let agent = wide("Soundstage");
-            let session = H(WinHttpOpen(PCWSTR(agent.as_ptr()), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
+            let session = H(WinHttpOpen(
+                PCWSTR(agent.as_ptr()),
+                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                0,
+            ));
             if session.0.is_null() {
                 return None;
             }
             let _ = WinHttpSetTimeouts(session.0, 10_000, 10_000, 10_000, 10_000);
             let host_w = wide(host);
-            let connect = H(WinHttpConnect(session.0, PCWSTR(host_w.as_ptr()), INTERNET_DEFAULT_HTTPS_PORT, 0));
+            let connect = H(WinHttpConnect(
+                session.0,
+                PCWSTR(host_w.as_ptr()),
+                INTERNET_DEFAULT_HTTPS_PORT,
+                0,
+            ));
             if connect.0.is_null() {
                 return None;
             }
             let (verb, path_w) = (wide("GET"), wide(path));
-            let request = H(WinHttpOpenRequest(connect.0, PCWSTR(verb.as_ptr()), PCWSTR(path_w.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE));
+            let request = H(WinHttpOpenRequest(
+                connect.0,
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(path_w.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                std::ptr::null(),
+                WINHTTP_FLAG_SECURE,
+            ));
             if request.0.is_null() {
                 return None;
             }
-            let headers: Vec<u16> = "Accept: application/vnd.github+json\r\n".encode_utf16().collect();
+            let headers: Vec<u16> = "Accept: application/vnd.github+json\r\n"
+                .encode_utf16()
+                .collect();
             let _ = WinHttpAddRequestHeaders(request.0, &headers, WINHTTP_ADDREQ_FLAG_ADD);
             WinHttpSendRequest(request.0, None, None, 0, 0, 0).ok()?;
             WinHttpReceiveResponse(request.0, std::ptr::null_mut()).ok()?;
@@ -96,7 +124,13 @@ mod sys {
             let mut chunk = vec![0u8; 16 * 1024];
             loop {
                 let mut read = 0u32;
-                WinHttpReadData(request.0, chunk.as_mut_ptr() as *mut c_void, chunk.len() as u32, &mut read).ok()?;
+                WinHttpReadData(
+                    request.0,
+                    chunk.as_mut_ptr() as *mut c_void,
+                    chunk.len() as u32,
+                    &mut read,
+                )
+                .ok()?;
                 if read == 0 {
                     break;
                 }

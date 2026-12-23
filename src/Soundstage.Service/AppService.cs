@@ -118,30 +118,30 @@ sealed class AppService
             case "fixTracker": Post(FixTracker); break;
             case "dismissError": Post(() => { _error = null; if (!_engine.IsRunning) UpdateIdleStatus(); EmitState(); }); break;
             case "setSetting":
-            {
-                // Read the arguments now: the parsed message is gone once this returns.
-                string key = a.Str("key") ?? "";
-                bool flag = a.Bool("value", true);
-                double number = a.Num("value", double.NaN);
-                if (key == "earProfile")
                 {
-                    string id = a.Str("value") ?? "";
-                    Post(() => SetEarProfile(id));
+                    // Read the arguments now: the parsed message is gone once this returns.
+                    string key = a.Str("key") ?? "";
+                    bool flag = a.Bool("value", true);
+                    double number = a.Num("value", double.NaN);
+                    if (key == "earProfile")
+                    {
+                        string id = a.Str("value") ?? "";
+                        Post(() => SetEarProfile(id));
+                    }
+                    else Post(() => SetSetting(key, flag, number));
+                    break;
                 }
-                else Post(() => SetSetting(key, flag, number));
-                break;
-            }
             case "defaults.get": Post(EmitState); break;
             case "defaults.set":
-            {
-                bool on = a.Bool("enabled"), given = on == a.Bool("enabled", true);
-                Post(() =>
                 {
-                    if (!given) { Protocol.MarkRejected("\"enabled\" must be true or false."); Protocol.Log("defaults.set: \"enabled\" must be true or false."); return; }
-                    SetUseDefaults(on);
-                });
-                break;
-            }
+                    bool on = a.Bool("enabled"), given = on == a.Bool("enabled", true);
+                    Post(() =>
+                    {
+                        if (!given) { Protocol.MarkRejected("\"enabled\" must be true or false."); Protocol.Log("defaults.set: \"enabled\" must be true or false."); return; }
+                        SetUseDefaults(on);
+                    });
+                    break;
+                }
             case "output.switchBack": Post(SwitchBackOutput); break;
             case "output.keep": Post(KeepOutput); break;
             case "shutdown": Post(Shutdown); break;
@@ -160,19 +160,19 @@ sealed class AppService
         switch (cmd)
         {
             case "hello":
-            {
-                string? client = a.Str("client");
-                int clientProtocol = (int)Math.Max(0, a.Num("protocol", 1));
-                Enqueue(() =>
                 {
-                    EmitState();
-                    Headphones.EmitState();
-                    var info = EngineInfo(client, clientProtocol);
-                    Protocol.Emit("engineInfo", info);
-                    r.Ok(info);
-                }, r, done);
-                return;
-            }
+                    string? client = a.Str("client");
+                    int clientProtocol = (int)Math.Max(0, a.Num("protocol", 1));
+                    Enqueue(() =>
+                    {
+                        EmitState();
+                        Headphones.EmitState();
+                        var info = EngineInfo(client, clientProtocol);
+                        Protocol.Emit("engineInfo", info);
+                        r.Ok(info);
+                    }, r, done);
+                    return;
+                }
             case "shutdown":
                 Enqueue(() => { r.Ok(new { }); Shutdown(); }, r, done);
                 return;
@@ -333,12 +333,12 @@ sealed class AppService
         switch (key)
         {
             case "measuredModel":
-            {
-                var before = _settings.Sound();
-                _settings.MeasuredModel = flag;
-                ApplyEarModel(before, _settings.Sound());
-                break;
-            }
+                {
+                    var before = _settings.Sound();
+                    _settings.MeasuredModel = flag;
+                    ApplyEarModel(before, _settings.Sound());
+                    break;
+                }
             case "matchDirect":
                 _settings.MatchDirect = flag;
                 ApplySound();   // applies immediately (the defaults' value while they play)
@@ -664,13 +664,13 @@ sealed class AppService
         switch (_outputWatch.Observe(_outputClock.ElapsedMilliseconds, current, routed))
         {
             case OutputSeen.Show:
-            {
-                string id = _outputWatch.Shown!;
-                Protocol.Log($"Output : Windows now plays to {DeviceLabel(id)} ({OutputKind(id)}), not to the capture device");
-                EmitOutputChanged(OutputKind(id), id, null);
-                EmitState();
-                break;
-            }
+                {
+                    string id = _outputWatch.Shown!;
+                    Protocol.Log($"Output : Windows now plays to {DeviceLabel(id)} ({OutputKind(id)}), not to the capture device");
+                    EmitOutputChanged(OutputKind(id), id, null);
+                    EmitState();
+                    break;
+                }
             case OutputSeen.Hide:
                 EmitOutputChanged("cleared", null, routed == null ? "stopped" : "back");
                 EmitState();

@@ -104,7 +104,11 @@ pub struct RateMonitor {
 
 impl Default for RateMonitor {
     fn default() -> Self {
-        RateMonitor { intervals: [0.0; RateMonitor::WINDOW], len: 0, pos: 0 }
+        RateMonitor {
+            intervals: [0.0; RateMonitor::WINDOW],
+            len: 0,
+            pos: 0,
+        }
     }
 }
 
@@ -151,7 +155,11 @@ impl RateMonitor {
         v[..self.len].copy_from_slice(self.values());
         let v = &mut v[..self.len];
         v.sort_by(|a, b| a.total_cmp(b));
-        Some(if self.len % 2 == 1 { v[self.len / 2] } else { 0.5 * (v[self.len / 2 - 1] + v[self.len / 2]) })
+        Some(if self.len % 2 == 1 {
+            v[self.len / 2]
+        } else {
+            0.5 * (v[self.len / 2 - 1] + v[self.len / 2])
+        })
     }
 
     /// Deliveries per second over the window.
@@ -165,7 +173,8 @@ impl RateMonitor {
             return None;
         }
         let m = self.mean()?;
-        let var = self.values().iter().map(|v| (v - m) * (v - m)).sum::<f64>() / (self.len - 1) as f64;
+        let var =
+            self.values().iter().map(|v| (v - m) * (v - m)).sum::<f64>() / (self.len - 1) as f64;
         Some(var.sqrt() * 1000.0)
     }
 
@@ -213,7 +222,12 @@ pub fn check_quaternion(q: Quaternion) -> Result<Quaternion, Invalid> {
     if (n - 1.0).abs() > UNIT_TOLERANCE {
         return Err(Invalid::OutOfRange);
     }
-    Ok(Quaternion { w: q.w / n, x: q.x / n, y: q.y / n, z: q.z / n })
+    Ok(Quaternion {
+        w: q.w / n,
+        x: q.x / n,
+        y: q.y / n,
+        z: q.z / n,
+    })
 }
 
 /// Sample counters for one engine session.
@@ -260,7 +274,11 @@ pub struct Backoff {
 
 impl Backoff {
     pub fn new(base_ms: u64, max_ms: u64) -> Self {
-        Backoff { base: base_ms.max(1), max: max_ms.max(base_ms.max(1)), attempt: 0 }
+        Backoff {
+            base: base_ms.max(1),
+            max: max_ms.max(base_ms.max(1)),
+            attempt: 0,
+        }
     }
 
     pub fn next_delay(&mut self) -> u64 {
@@ -374,14 +392,38 @@ mod tests {
     #[test]
     fn state_machine_follows_link_and_sample_age() {
         assert_eq!(derive_state(LinkState::Off, 0.0, None), TrackerState::Off);
-        assert_eq!(derive_state(LinkState::Searching, 5.0, Some(0.01)), TrackerState::Searching);
-        assert_eq!(derive_state(LinkState::Connecting, 0.0, None), TrackerState::Connecting);
-        assert_eq!(derive_state(LinkState::Connected, 0.1, None), TrackerState::Connecting);
-        assert_eq!(derive_state(LinkState::Connected, 3.0, None), TrackerState::Stalled);
-        assert_eq!(derive_state(LinkState::Connected, 3.0, Some(0.02)), TrackerState::Streaming);
-        assert_eq!(derive_state(LinkState::Connected, 3.0, Some(0.5)), TrackerState::Stalled);
-        assert_eq!(derive_state(LinkState::Disconnected, 0.0, Some(0.02)), TrackerState::Disconnected);
-        assert_eq!(derive_state(LinkState::Unavailable, 0.0, None).name(), "Unavailable");
+        assert_eq!(
+            derive_state(LinkState::Searching, 5.0, Some(0.01)),
+            TrackerState::Searching
+        );
+        assert_eq!(
+            derive_state(LinkState::Connecting, 0.0, None),
+            TrackerState::Connecting
+        );
+        assert_eq!(
+            derive_state(LinkState::Connected, 0.1, None),
+            TrackerState::Connecting
+        );
+        assert_eq!(
+            derive_state(LinkState::Connected, 3.0, None),
+            TrackerState::Stalled
+        );
+        assert_eq!(
+            derive_state(LinkState::Connected, 3.0, Some(0.02)),
+            TrackerState::Streaming
+        );
+        assert_eq!(
+            derive_state(LinkState::Connected, 3.0, Some(0.5)),
+            TrackerState::Stalled
+        );
+        assert_eq!(
+            derive_state(LinkState::Disconnected, 0.0, Some(0.02)),
+            TrackerState::Disconnected
+        );
+        assert_eq!(
+            derive_state(LinkState::Unavailable, 0.0, None).name(),
+            "Unavailable"
+        );
     }
 
     #[test]
@@ -424,14 +466,32 @@ mod tests {
     #[test]
     fn validation_rejects_bad_samples() {
         assert_eq!(check_motion(Vec3::new(0.1, 0.2, 0.3), None), Ok(()));
-        assert_eq!(check_motion(Vec3::new(f64::NAN, 0.0, 0.0), None), Err(Invalid::NonFinite));
-        assert_eq!(check_motion(Vec3::new(0.0, 0.0, 0.0), Some(Vec3::new(0.0, f64::INFINITY, 0.0))), Err(Invalid::NonFinite));
-        assert_eq!(check_motion(Vec3::new(10.0, 0.0, 0.0), None), Err(Invalid::OutOfRange));
+        assert_eq!(
+            check_motion(Vec3::new(f64::NAN, 0.0, 0.0), None),
+            Err(Invalid::NonFinite)
+        );
+        assert_eq!(
+            check_motion(
+                Vec3::new(0.0, 0.0, 0.0),
+                Some(Vec3::new(0.0, f64::INFINITY, 0.0))
+            ),
+            Err(Invalid::NonFinite)
+        );
+        assert_eq!(
+            check_motion(Vec3::new(10.0, 0.0, 0.0), None),
+            Err(Invalid::OutOfRange)
+        );
         assert!(check_quaternion(Quaternion::new(1.0, 0.0, 0.0, 0.0)).is_ok());
         let slightly = check_quaternion(Quaternion::new(1.005, 0.0, 0.0, 0.0)).unwrap();
         assert!((slightly.norm() - 1.0).abs() < 1e-12);
-        assert_eq!(check_quaternion(Quaternion::new(0.5, 0.0, 0.0, 0.0)), Err(Invalid::OutOfRange));
-        assert_eq!(check_quaternion(Quaternion::new(f64::NAN, 0.0, 0.0, 0.0)), Err(Invalid::NonFinite));
+        assert_eq!(
+            check_quaternion(Quaternion::new(0.5, 0.0, 0.0, 0.0)),
+            Err(Invalid::OutOfRange)
+        );
+        assert_eq!(
+            check_quaternion(Quaternion::new(f64::NAN, 0.0, 0.0, 0.0)),
+            Err(Invalid::NonFinite)
+        );
         let mut c = Counters::default();
         c.note(Invalid::Jump);
         c.note(Invalid::NonFinite);
@@ -457,7 +517,12 @@ mod tests {
 
     #[test]
     fn snapshot_json_labels_measured_and_estimated() {
-        let s = TrackingSnapshot { state: Some(TrackerState::Streaming), rate_hz: Some(50.0), estimated_delay_ms: Some(12.0), ..Default::default() };
+        let s = TrackingSnapshot {
+            state: Some(TrackerState::Streaming),
+            rate_hz: Some(50.0),
+            estimated_delay_ms: Some(12.0),
+            ..Default::default()
+        };
         let v = s.to_json();
         assert_eq!(v["state"], "Streaming");
         assert_eq!(v["measured"]["rateHz"], 50.0);

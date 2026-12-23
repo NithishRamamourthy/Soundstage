@@ -8,12 +8,12 @@
 //! sized once, from the devices' own buffer sizes, before the threads start.
 
 use crate::diag::{AudioCounters, EngineView, SessionInfo};
+use crate::dsp::fx::chain::FxChain;
+use crate::dsp::fx::FxHandle;
 use crate::dsp::hrtf::HrtfBinaural;
 use crate::dsp::simple::SimpleBinaural;
 use crate::dsp::{HeadProvider, RenderSettings, Renderer, Rng, SpeakerLayout};
 use crate::fault::{Fault, FaultReason, Side};
-use crate::dsp::fx::chain::FxChain;
-use crate::dsp::fx::FxHandle;
 use crate::mixer::sources::SourceBank;
 use crate::pose::HeadPose;
 use crate::remap::StereoFold;
@@ -130,8 +130,21 @@ pub struct LatencyBreakdown {
 impl LatencyBreakdown {
     /// Builds the breakdown from its measured parts (ms) and the renderer's and chain's
     /// delays in frames at `dsp_rate`, the rate both run at (the source's).
-    pub fn from_parts(capture_ms: f64, queue_ms: f64, output_buffer_ms: f64, processing_frames: f64, render_frames: f64, dsp_rate: u32) -> LatencyBreakdown {
-        let ms = |frames: f64| if frames.is_finite() && frames > 0.0 { 1000.0 * frames / dsp_rate.max(1) as f64 } else { 0.0 };
+    pub fn from_parts(
+        capture_ms: f64,
+        queue_ms: f64,
+        output_buffer_ms: f64,
+        processing_frames: f64,
+        render_frames: f64,
+        dsp_rate: u32,
+    ) -> LatencyBreakdown {
+        let ms = |frames: f64| {
+            if frames.is_finite() && frames > 0.0 {
+                1000.0 * frames / dsp_rate.max(1) as f64
+            } else {
+                0.0
+            }
+        };
         let (processing_ms, render_ms) = (ms(processing_frames), ms(render_frames));
         LatencyBreakdown {
             capture_ms,
@@ -238,7 +251,14 @@ fn track_channel_peaks(buf: &[f32], frames: usize, ch: usize, peaks: &[AtomicU32
 }
 
 /// Records one block's input and output peaks for the status line and diagnostics.
-fn note_levels(shared: &Shared, session: &Session, input: &[f32], frames: usize, ch: usize, output: &[f32]) {
+fn note_levels(
+    shared: &Shared,
+    session: &Session,
+    input: &[f32],
+    frames: usize,
+    ch: usize,
+    output: &[f32],
+) {
     let pi = peak_of(&input[..frames * ch]);
     peak_max(&shared.in_peak, pi);
     AudioCounters::hold_peak(&session.counters.peak_in, pi);
@@ -261,15 +281,31 @@ struct SessionDsp {
 }
 
 impl SessionDsp {
-    fn new(renderer: Box<dyn Renderer>, bank: Option<SourceBank>, fx: Option<&FxHandle>, sample_rate: u32) -> SessionDsp {
-        SessionDsp { renderer, bank, chain: fx.map(|fx| fx.new_chain(sample_rate)) }
+    fn new(
+        renderer: Box<dyn Renderer>,
+        bank: Option<SourceBank>,
+        fx: Option<&FxHandle>,
+        sample_rate: u32,
+    ) -> SessionDsp {
+        SessionDsp {
+            renderer,
+            bank,
+            chain: fx.map(|fx| fx.new_chain(sample_rate)),
+        }
     }
 
     /// Renders one block into `output` (interleaved stereo). For the direct comparison
     /// (`bypass`) the main mix is folded to stereo, separated apps are added as plain
     /// stereo and the chain is skipped, as before. Real-time safe.
     #[inline]
-    fn process(&mut self, fold: &StereoFold, bypass: bool, input: &[f32], frames: usize, output: &mut [f32]) {
+    fn process(
+        &mut self,
+        fold: &StereoFold,
+        bypass: bool,
+        input: &[f32],
+        frames: usize,
+        output: &mut [f32],
+    ) {
         if bypass {
             fold.process(input, frames, output);
         } else {
@@ -293,7 +329,10 @@ impl SessionDsp {
         if bypass {
             return (0.0, 0);
         }
-        (self.renderer.latency_frames(), self.chain.as_ref().map(|c| c.latency_frames()).unwrap_or(0))
+        (
+            self.renderer.latency_frames(),
+            self.chain.as_ref().map(|c| c.latency_frames()).unwrap_or(0),
+        )
     }
 
     /// Publishes `latency` to the session's counters for the status reader.
@@ -306,12 +345,21 @@ impl SessionDsp {
 
 /// Renders (or, for the direct comparison, folds to stereo) one block, timing it.
 #[inline]
-fn render_block(session: &Session, dsp: &mut SessionDsp, fold: &StereoFold, bypass: bool, input: &[f32], frames: usize, output: &mut [f32]) {
+fn render_block(
+    session: &Session,
+    dsp: &mut SessionDsp,
+    fold: &StereoFold,
+    bypass: bool,
+    input: &[f32],
+    frames: usize,
+    output: &mut [f32],
+) {
     let t = Instant::now();
     dsp.process(fold, bypass, input, frames, output);
     let c = &session.counters;
     dsp.publish_latency(bypass, c);
-    c.dsp_ns.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    c.dsp_ns
+        .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
     c.dsp_frames.fetch_add(frames as u64, Ordering::Relaxed);
 }
 
@@ -369,13 +417,24 @@ impl EngineHost {
     }
 
     pub fn layout(&self) -> Option<SpeakerLayout> {
-        self.shared.session.lock().ok()?.as_ref().map(|s| s.layout.clone())
+        self.shared
+            .session
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|s| s.layout.clone())
     }
 
     /// The live session for diagnostics (None when no session is set up).
     pub fn view(&self) -> Option<EngineView> {
         let sess = self.shared.session.lock().ok()?.clone()?;
-        Some(EngineView { session: self.session(), running: self.is_running(), counters: sess.counters.clone(), ring: sess.ring.clone(), info: sess.info.clone() })
+        Some(EngineView {
+            session: self.session(),
+            running: self.is_running(),
+            counters: sess.counters.clone(),
+            ring: sess.ring.clone(),
+            info: sess.info.clone(),
+        })
     }
 
     /// Tracker updates per second as last measured by `status` (0 when stopped).
@@ -394,7 +453,10 @@ impl EngineHost {
             self.shared.quit.store(true, Ordering::SeqCst);
             if !join_with_timeout(t, STOP_TIMEOUT) {
                 let session = self.session();
-                (self.events)(EngineEvent::Faulted { session, fault: Fault::of(FaultReason::StopTimeout, Side::Engine) });
+                (self.events)(EngineEvent::Faulted {
+                    session,
+                    fault: Fault::of(FaultReason::StopTimeout, Side::Engine),
+                });
                 return;
             }
         }
@@ -427,7 +489,13 @@ impl EngineHost {
     pub fn status(&self) -> EngineStatus {
         let running = self.is_running();
         let (yaw, pitch, roll) = self.pose.snapshot();
-        let mut s = EngineStatus { running, yaw, pitch, roll, ..Default::default() };
+        let mut s = EngineStatus {
+            running,
+            yaw,
+            pitch,
+            roll,
+            ..Default::default()
+        };
         {
             let mut r = self.shared.rate.lock().unwrap_or_else(|e| e.into_inner());
             let elapsed = r.0.elapsed().as_secs_f64();
@@ -446,18 +514,38 @@ impl EngineHost {
         let session = self.shared.session.lock().ok().and_then(|g| g.clone());
         if let Some(sess) = session {
             if running {
-                s.channel_peaks = Some(sess.chan_peaks.iter().map(|p| f32::from_bits(p.swap(0, Ordering::Relaxed))).collect());
+                s.channel_peaks = Some(
+                    sess.chan_peaks
+                        .iter()
+                        .map(|p| f32::from_bits(p.swap(0, Ordering::Relaxed)))
+                        .collect(),
+                );
             }
             let rate = sess.source_rate.max(1) as f64;
             s.buffer_ms = 1000.0 * sess.ring.count() as f64 / rate;
             s.underruns = sess.ring.underruns();
             s.target_ms = 1000.0 * sess.ring.target_frames() as f64 / rate;
             let packet = sess.counters.last_packet_frames.load(Ordering::Relaxed);
-            let packet_ms = if packet > 0 { 1000.0 * packet as f64 / rate } else { sess.packet_ms };
+            let packet_ms = if packet > 0 {
+                1000.0 * packet as f64 / rate
+            } else {
+                sess.packet_ms
+            };
             let pad = sess.counters.last_padding_frames.load(Ordering::Relaxed);
-            let output_ms = if pad > 0 { 1000.0 * pad as f64 / sess.output_rate.max(1) as f64 } else { sess.output_ms };
+            let output_ms = if pad > 0 {
+                1000.0 * pad as f64 / sess.output_rate.max(1) as f64
+            } else {
+                sess.output_ms
+            };
             let (render, processing) = sess.counters.dsp_latency();
-            s.latency = LatencyBreakdown::from_parts(packet_ms, s.buffer_ms, output_ms, processing, render, sess.source_rate);
+            s.latency = LatencyBreakdown::from_parts(
+                packet_ms,
+                s.buffer_ms,
+                output_ms,
+                processing,
+                render,
+                sess.source_rate,
+            );
             s.latency_ms = s.latency.total_ms;
         }
         s
@@ -477,33 +565,76 @@ fn join_with_timeout(t: JoinHandle<()>, timeout: Duration) -> bool {
 }
 
 /// The renderer for a session and a short description of it.
-fn make_renderer(sample_rate: u32, layout: &SpeakerLayout, pose: Arc<HeadPose>, render: Arc<RenderSettings>, simple: bool, profile: &str, say: &dyn Fn(String)) -> (Box<dyn Renderer>, String) {
+fn make_renderer(
+    sample_rate: u32,
+    layout: &SpeakerLayout,
+    pose: Arc<HeadPose>,
+    render: Arc<RenderSettings>,
+    simple: bool,
+    profile: &str,
+    say: &dyn Fn(String),
+) -> (Box<dyn Renderer>, String) {
     let head: Arc<dyn HeadProvider> = pose;
     if !simple {
-        match HrtfBinaural::with_profile(profile, sample_rate, layout.clone(), head.clone(), render.clone()) {
+        match HrtfBinaural::with_profile(
+            profile,
+            sample_rate,
+            layout.clone(),
+            head.clone(),
+            render.clone(),
+        ) {
             Ok(r) => {
-                let what = format!("measured ear responses ({})", crate::dsp::hrtf_set::profile_name(profile));
+                let what = format!(
+                    "measured ear responses ({})",
+                    crate::dsp::hrtf_set::profile_name(profile)
+                );
                 say(format!("Sound  : {}", what));
                 return (Box::new(r), what);
             }
             Err(e) if profile != crate::dsp::hrtf_set::BUILT_IN => {
-                say(format!("Sound  : ear profile unavailable ({}); using the built-in one", e));
-                if let Ok(r) = HrtfBinaural::new(sample_rate, layout.clone(), head.clone(), render.clone()) {
-                    return (Box::new(r), format!("measured ear responses ({})", crate::dsp::hrtf_set::profile_name(crate::dsp::hrtf_set::BUILT_IN)));
+                say(format!(
+                    "Sound  : ear profile unavailable ({}); using the built-in one",
+                    e
+                ));
+                if let Ok(r) =
+                    HrtfBinaural::new(sample_rate, layout.clone(), head.clone(), render.clone())
+                {
+                    return (
+                        Box::new(r),
+                        format!(
+                            "measured ear responses ({})",
+                            crate::dsp::hrtf_set::profile_name(crate::dsp::hrtf_set::BUILT_IN)
+                        ),
+                    );
                 }
             }
-            Err(e) => say(format!("Sound  : measured ear responses unavailable ({}); using the head model", e)),
+            Err(e) => say(format!(
+                "Sound  : measured ear responses unavailable ({}); using the head model",
+                e
+            )),
         }
     } else {
         say("Sound  : simple head model".into());
     }
-    (Box::new(SimpleBinaural::with_settings(sample_rate, layout.clone(), head, render)), "simple head model".into())
+    (
+        Box::new(SimpleBinaural::with_settings(
+            sample_rate,
+            layout.clone(),
+            head,
+            render,
+        )),
+        "simple head model".into(),
+    )
 }
 
 /// Builds the queue for a session from the resolved plan.
 fn make_ring(source_rate: u32, output_rate: u32, plan: &LatencyPlan) -> Arc<StereoRing> {
     let sr = source_rate as f64;
-    let ring = Arc::new(StereoRing::with_ratio(source_rate as usize, (sr * plan.ring_ms / 1000.0) as usize, sr / output_rate.max(1) as f64));
+    let ring = Arc::new(StereoRing::with_ratio(
+        source_rate as usize,
+        (sr * plan.ring_ms / 1000.0) as usize,
+        sr / output_rate.max(1) as f64,
+    ));
     ring.set_max_target_frames((sr * plan.ring_max_ms / 1000.0) as usize);
     ring.set_adaptive(plan.adaptive);
     ring
@@ -536,7 +667,10 @@ fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: SessionDsp, si
     let mut lp = 0.0f64;
     let (period, on, fade) = (sr * 30 / 100, sr * 18 / 100, (sr / 200).max(1));
     let mut calib = match signal {
-        DemoSignal::Calibration(s) => Some(crate::calibration::signals::BurstGenerator::new(s, session.source_rate)),
+        DemoSignal::Calibration(s) => Some(crate::calibration::signals::BurstGenerator::new(
+            s,
+            session.source_rate,
+        )),
         DemoSignal::Noise => None,
     };
     let start = Instant::now();
@@ -555,7 +689,11 @@ fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: SessionDsp, si
                 }
                 let t = produced + i as i64;
                 let ph = t % period;
-                let env = if ph >= on { 0.0 } else { (ph.min(on - ph) as f64 / fade as f64).min(1.0) };
+                let env = if ph >= on {
+                    0.0
+                } else {
+                    (ph.min(on - ph) as f64 / fade as f64).min(1.0)
+                };
                 lp += 0.25 * (rng.signed() - lp); // soften the top end
                 let speaker = order[((t / period / BURSTS_PER_SPEAKER) as usize) % order.len()];
                 if speaker < ch {
@@ -576,7 +714,16 @@ fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: SessionDsp, si
 
 #[cfg(windows)]
 #[allow(clippy::too_many_arguments)]
-fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc<RenderSettings>, bypass: Arc<AtomicBool>, events: Arc<dyn Fn(EngineEvent) + Send + Sync>, fx: Option<FxHandle>, apps: Arc<crate::mixer::sources::AppSources>) {
+fn run(
+    opt: EngineOptions,
+    shared: Arc<Shared>,
+    pose: Arc<HeadPose>,
+    render: Arc<RenderSettings>,
+    bypass: Arc<AtomicBool>,
+    events: Arc<dyn Fn(EngineEvent) + Send + Sync>,
+    fx: Option<FxHandle>,
+    apps: Arc<crate::mixer::sources::AppSources>,
+) {
     use crate::diag::StreamInfo;
     use crate::pcm;
     use crate::remap::OutputMap;
@@ -599,12 +746,17 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
 
     let result: Result<(), Fault> = (|| {
         let endpoints = wasapi::render_endpoints().map_err(|e| e.fault(Side::Engine))?;
-        let find = |id: &Option<String>| -> Option<usize> { id.as_ref().and_then(|id| endpoints.iter().position(|e| &e.id == id)) };
-        let out_index = find(&opt.output_id).ok_or_else(|| Fault::of(FaultReason::OutputMissing, Side::Output))?;
+        let find = |id: &Option<String>| -> Option<usize> {
+            id.as_ref()
+                .and_then(|id| endpoints.iter().position(|e| &e.id == id))
+        };
+        let out_index = find(&opt.output_id)
+            .ok_or_else(|| Fault::of(FaultReason::OutputMissing, Side::Output))?;
         let src_index = if opt.demo {
             None
         } else {
-            let i = find(&opt.source_id).ok_or_else(|| Fault::of(FaultReason::SourceMissing, Side::Source))?;
+            let i = find(&opt.source_id)
+                .ok_or_else(|| Fault::of(FaultReason::SourceMissing, Side::Source))?;
             if endpoints[i].id == endpoints[out_index].id {
                 return Err(Fault::of(FaultReason::SameDevice, Side::Source));
             }
@@ -614,15 +766,30 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
         // ---- output ----
         let out_ep = &endpoints[out_index];
         let out_client = wasapi::activate(out_ep).map_err(|e| e.fault(Side::Output))?;
-        let out_fmt = wasapi::init_shared(&out_client, false, 1_000_000, None).map_err(|e| e.fault(Side::Output))?;
-        let out_sample = out_fmt.sample_format().ok_or_else(|| Fault::of(FaultReason::UnsupportedFormat, Side::Output))?;
-        let render_client = wasapi::render_client(&out_client).map_err(|e| e.fault(Side::Output))?;
+        let out_fmt = wasapi::init_shared(&out_client, false, 1_000_000, None)
+            .map_err(|e| e.fault(Side::Output))?;
+        let out_sample = out_fmt
+            .sample_format()
+            .ok_or_else(|| Fault::of(FaultReason::UnsupportedFormat, Side::Output))?;
+        let render_client =
+            wasapi::render_client(&out_client).map_err(|e| e.fault(Side::Output))?;
         let out_map = OutputMap::new(out_fmt.channels, out_fmt.channel_mask);
-        say(format!("Output : {}  [{}]  ({})", out_ep.name, out_fmt, out_map.describe()));
+        say(format!(
+            "Output : {}  [{}]  ({})",
+            out_ep.name,
+            out_fmt,
+            out_map.describe()
+        ));
 
         // ---- source ----
         let (src_fmt, layout, capture) = if opt.demo {
-            let mut f = WaveFormat { sample_rate: out_fmt.sample_rate, bits: 32, valid_bits: 32, is_float: true, ..Default::default() };
+            let mut f = WaveFormat {
+                sample_rate: out_fmt.sample_rate,
+                bits: 32,
+                valid_bits: 32,
+                is_float: true,
+                ..Default::default()
+            };
             let layout = if opt.demo_mask != 0 {
                 let bits = opt.demo_mask.count_ones() as usize;
                 f.channels = bits;
@@ -631,7 +798,10 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                 SpeakerLayout::from_mask(bits, opt.demo_mask)
             } else {
                 f.channels = 1;
-                say(format!("Source : built-in test noise at azimuth {:.0} deg, elevation {:.0} deg", opt.demo_azimuth, opt.demo_elevation));
+                say(format!(
+                    "Source : built-in test noise at azimuth {:.0} deg, elevation {:.0} deg",
+                    opt.demo_azimuth, opt.demo_elevation
+                ));
                 demo_source(&opt)
             };
             f.block_align = (f.channels * 4) as u16;
@@ -640,43 +810,76 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
             let src_ep = &endpoints[src_index.unwrap_or(0)];
             // Ask Windows to wake us the moment captured audio is ready. Some drivers refuse
             // events on loopback; then poll every millisecond instead.
-            let event = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }.ok().map(|h| Arc::new(OwnedHandle(h)));
+            let event = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }
+                .ok()
+                .map(|h| Arc::new(OwnedHandle(h)));
             let mut client = wasapi::activate(src_ep).map_err(|e| e.fault(Side::Source))?;
-            let fmt = match event.as_ref().map(|e| wasapi::init_shared(&client, true, 1_000_000, Some(e.0))) {
+            let fmt = match event
+                .as_ref()
+                .map(|e| wasapi::init_shared(&client, true, 1_000_000, Some(e.0)))
+            {
                 Some(Ok(f)) => {
                     _capture_event = event.clone();
                     f
                 }
-                Some(Err(e)) if e.reason == Some(FaultReason::UnsupportedFormat) => return Err(e.fault(Side::Source)),
+                Some(Err(e)) if e.reason == Some(FaultReason::UnsupportedFormat) => {
+                    return Err(e.fault(Side::Source))
+                }
                 _ => {
                     _capture_event = None;
                     client = wasapi::activate(src_ep).map_err(|e| e.fault(Side::Source))?;
-                    wasapi::init_shared(&client, true, 1_000_000, None).map_err(|e| e.fault(Side::Source))?
+                    wasapi::init_shared(&client, true, 1_000_000, None)
+                        .map_err(|e| e.fault(Side::Source))?
                 }
             };
-            say(format!("Capture: {}", if _capture_event.is_some() { "woken by audio events" } else { "polling every millisecond" }));
+            say(format!(
+                "Capture: {}",
+                if _capture_event.is_some() {
+                    "woken by audio events"
+                } else {
+                    "polling every millisecond"
+                }
+            ));
             let cap = wasapi::capture_client(&client).map_err(|e| e.fault(Side::Source))?;
             // The most one packet can hold: the capture buffers are sized for it now, so
             // the processing thread never allocates.
-            let max_frames = wasapi::buffer_frames(&client).map_err(|e| e.fault(Side::Source))?.max(1);
+            let max_frames = wasapi::buffer_frames(&client)
+                .map_err(|e| e.fault(Side::Source))?
+                .max(1);
             say(format!("Source : {}  [{}]", src_ep.name, fmt));
             let layout = SpeakerLayout::from_mask(fmt.channels, fmt.channel_mask);
             (fmt, layout, Some((client, cap, max_frames)))
         };
-        let src_sample = src_fmt.sample_format().ok_or_else(|| Fault::of(FaultReason::UnsupportedFormat, Side::Source))?;
+        let src_sample = src_fmt
+            .sample_format()
+            .ok_or_else(|| Fault::of(FaultReason::UnsupportedFormat, Side::Source))?;
         say(format!("Layout : {}", layout.describe()));
         if src_fmt.sample_rate != out_fmt.sample_rate {
-            say(format!("Rate   : {} Hz to {} Hz, resampled in the queue", src_fmt.sample_rate, out_fmt.sample_rate));
+            say(format!(
+                "Rate   : {} Hz to {} Hz, resampled in the queue",
+                src_fmt.sample_rate, out_fmt.sample_rate
+            ));
         }
 
         // ---- head tracking ----
         pose.reset();
         if opt.use_tracker {
             let ev = events.clone();
-            tracker = Some(Tracker::start(pose.clone(), Box::new(move |m| ev(EngineEvent::Log(m)))));
+            tracker = Some(Tracker::start(
+                pose.clone(),
+                Box::new(move |m| ev(EngineEvent::Log(m))),
+            ));
         }
 
-        let (dsp, renderer) = make_renderer(src_fmt.sample_rate, &layout, pose.clone(), render.clone(), opt.simple_model, &opt.ear_profile, &say);
+        let (dsp, renderer) = make_renderer(
+            src_fmt.sample_rate,
+            &layout,
+            pose.clone(),
+            render.clone(),
+            opt.simple_model,
+            &opt.ear_profile,
+            &say,
+        );
         let bank = app_bank(&opt, &apps, src_fmt.sample_rate, &pose, &say);
         let dsp = SessionDsp::new(dsp, bank, fx.as_ref(), src_fmt.sample_rate);
         let plan = LatencyPlan::resolve(opt.latency, &opt.buffering);
@@ -684,8 +887,16 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
         let ring = make_ring(sr, out_fmt.sample_rate, &plan);
         say(format!("Delay  : {}", describe_plan(opt.latency, &plan)));
         let info = SessionInfo {
-            source: src_index.map(|i| StreamInfo { id: endpoints[i].id.clone(), name: endpoints[i].name.clone(), format: src_fmt }),
-            output: Some(StreamInfo { id: out_ep.id.clone(), name: out_ep.name.clone(), format: out_fmt }),
+            source: src_index.map(|i| StreamInfo {
+                id: endpoints[i].id.clone(),
+                name: endpoints[i].name.clone(),
+                format: src_fmt,
+            }),
+            output: Some(StreamInfo {
+                id: out_ep.id.clone(),
+                name: out_ep.name.clone(),
+                format: out_fmt,
+            }),
             source_rate: sr,
             output_rate: out_fmt.sample_rate,
             source_channels: src_fmt.channels,
@@ -721,7 +932,12 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
         match capture {
             None => {
                 let (sh, se, signal) = (shared.clone(), session.clone(), opt.demo_signal);
-                threads.push(std::thread::Builder::new().name("dsp".into()).spawn(move || demo_loop(sh, se, dsp, signal)).map_err(|e| Fault::new(FaultReason::Other, Side::Engine, e.to_string()))?);
+                threads.push(
+                    std::thread::Builder::new()
+                        .name("dsp".into())
+                        .spawn(move || demo_loop(sh, se, dsp, signal))
+                        .map_err(|e| Fault::new(FaultReason::Other, Side::Engine, e.to_string()))?,
+                );
             }
             Some((client, cap, max_frames)) => {
                 let (sh, se, by) = (shared.clone(), session.clone(), bypass.clone());
@@ -752,7 +968,13 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                                             let mut data: *mut u8 = std::ptr::null_mut();
                                             let mut frames = 0u32;
                                             let mut flags = 0u32;
-                                            cap.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
+                                            cap.GetBuffer(
+                                                &mut data,
+                                                &mut frames,
+                                                &mut flags,
+                                                None,
+                                                None,
+                                            )?;
                                             let t0 = Instant::now();
                                             let total = frames as usize;
                                             // A packet never exceeds the stream's buffer; if a driver
@@ -760,26 +982,56 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                                             // allocated for.
                                             let n = total.min(max_frames);
                                             if total > n {
-                                                counters.capture_truncated.fetch_add((total - n) as u64, Ordering::Relaxed);
+                                                counters.capture_truncated.fetch_add(
+                                                    (total - n) as u64,
+                                                    Ordering::Relaxed,
+                                                );
                                             }
                                             if flags & wasapi::BUFFERFLAGS_DATA_DISCONTINUITY != 0 {
-                                                counters.discontinuities.fetch_add(1, Ordering::Relaxed);
+                                                counters
+                                                    .discontinuities
+                                                    .fetch_add(1, Ordering::Relaxed);
                                             }
-                                            if flags & wasapi::BUFFERFLAGS_SILENT != 0 || data.is_null() {
-                                                counters.silent_packets.fetch_add(1, Ordering::Relaxed);
+                                            if flags & wasapi::BUFFERFLAGS_SILENT != 0
+                                                || data.is_null()
+                                            {
+                                                counters
+                                                    .silent_packets
+                                                    .fetch_add(1, Ordering::Relaxed);
                                                 in_buf[..n * ch].fill(0.0);
                                             } else {
-                                                let bytes = std::slice::from_raw_parts(data as *const u8, n * block);
-                                                pcm::decode(src_sample, bytes, &mut in_buf[..n * ch]);
+                                                let bytes = std::slice::from_raw_parts(
+                                                    data as *const u8,
+                                                    n * block,
+                                                );
+                                                pcm::decode(
+                                                    src_sample,
+                                                    bytes,
+                                                    &mut in_buf[..n * ch],
+                                                );
                                             }
                                             cap.ReleaseBuffer(frames)?;
-                                            counters.capture_packets.fetch_add(1, Ordering::Relaxed);
-                                            counters.capture_frames.fetch_add(total as u64, Ordering::Relaxed);
-                                            counters.last_packet_frames.store(total as u32, Ordering::Relaxed);
+                                            counters
+                                                .capture_packets
+                                                .fetch_add(1, Ordering::Relaxed);
+                                            counters
+                                                .capture_frames
+                                                .fetch_add(total as u64, Ordering::Relaxed);
+                                            counters
+                                                .last_packet_frames
+                                                .store(total as u32, Ordering::Relaxed);
                                             let bypass_now = by.load(Ordering::Relaxed);
                                             // Main mix, apps captured on their own (none unless the
                                             // user asked) and the processing chain on their sum.
-                                            render_block(&se, &mut dsp, &fold, bypass_now, &in_buf, n, &mut out_buf);
+                                            render_block(
+                                                &se,
+                                                &mut dsp,
+                                                &fold,
+                                                bypass_now,
+                                                &in_buf,
+                                                n,
+                                                &mut out_buf,
+                                            );
                                             note_levels(&sh, &se, &in_buf, n, ch, &out_buf);
                                             se.ring.write(&out_buf, n);
                                             counters.process.record(t0.elapsed());
@@ -800,7 +1052,9 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                             })();
                             if let Err(e) = ok {
                                 if !sh.quit.load(Ordering::Relaxed) {
-                                    *sh.loop_fault.lock().unwrap_or_else(|e| e.into_inner()) = Some(Fault::from_hresult(e.code().0, Side::Source, &e.message()));
+                                    *sh.loop_fault.lock().unwrap_or_else(|e| e.into_inner()) = Some(
+                                        Fault::from_hresult(e.code().0, Side::Source, &e.message()),
+                                    );
                                     sh.quit.store(true, Ordering::SeqCst);
                                 }
                             }
@@ -831,8 +1085,12 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                                 let block = out_fmt2.block_align as usize;
                                 // Keep only this much queued in Windows' buffer for the headphones:
                                 // the smaller it is, the sooner each sound reaches them.
-                                let target_pad = ((out_fmt2.sample_rate as f64 * se.output_ms / 1000.0) as usize).max(1);
-                                let base_ratio = se.source_rate as f64 / out_fmt2.sample_rate as f64;
+                                let target_pad = ((out_fmt2.sample_rate as f64 * se.output_ms
+                                    / 1000.0)
+                                    as usize)
+                                    .max(1);
+                                let base_ratio =
+                                    se.source_rate as f64 / out_fmt2.sample_rate as f64;
                                 let mut tmp = vec![0f32; buffer_frames * ch];
                                 client.Start()?;
                                 let mut last_wake: Option<Instant> = None;
@@ -843,21 +1101,35 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                                     }
                                     last_wake = Some(t0);
                                     let pad = client.GetCurrentPadding()? as usize;
-                                    let want = buffer_frames.saturating_sub(pad).min(target_pad.saturating_sub(pad));
+                                    let want = buffer_frames
+                                        .saturating_sub(pad)
+                                        .min(target_pad.saturating_sub(pad));
                                     if want > 0 {
                                         let data = render.GetBuffer(want as u32)?;
                                         let out = &mut tmp[..want * ch];
-                                        se.ring.read_with(want, base_ratio, se.source_rate, |f, l, r| out_map.write(&mut out[f * ch..(f + 1) * ch], l, r));
-                                        let bytes = std::slice::from_raw_parts_mut(data, want * block);
+                                        se.ring.read_with(
+                                            want,
+                                            base_ratio,
+                                            se.source_rate,
+                                            |f, l, r| {
+                                                out_map.write(&mut out[f * ch..(f + 1) * ch], l, r)
+                                            },
+                                        );
+                                        let bytes =
+                                            std::slice::from_raw_parts_mut(data, want * block);
                                         let (_, clipped) = pcm::encode(out_sample, out, bytes);
                                         render.ReleaseBuffer(want as u32, 0)?;
                                         counters.add_clips(clipped);
-                                        counters.output_frames.fetch_add(want as u64, Ordering::Relaxed);
+                                        counters
+                                            .output_frames
+                                            .fetch_add(want as u64, Ordering::Relaxed);
                                         counters.occupancy.record(se.ring.count() as u32);
                                         counters.render_work.record(t0.elapsed());
                                     }
                                     // The newest frame waits behind everything queued before it.
-                                    counters.last_padding_frames.store((pad + want) as u32, Ordering::Relaxed);
+                                    counters
+                                        .last_padding_frames
+                                        .store((pad + want) as u32, Ordering::Relaxed);
                                     std::thread::sleep(Duration::from_millis(1));
                                 }
                             }
@@ -865,7 +1137,9 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
                         })();
                         if let Err(e) = ok {
                             if !sh.quit.load(Ordering::Relaxed) {
-                                *sh.loop_fault.lock().unwrap_or_else(|e| e.into_inner()) = Some(Fault::from_hresult(e.code().0, Side::Output, &e.message()));
+                                *sh.loop_fault.lock().unwrap_or_else(|e| e.into_inner()) = Some(
+                                    Fault::from_hresult(e.code().0, Side::Output, &e.message()),
+                                );
                                 sh.quit.store(true, Ordering::SeqCst);
                             }
                         }
@@ -900,14 +1174,21 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
     }
     wasapi::timer_resolution(false);
     if fault.is_none() {
-        fault = shared.loop_fault.lock().unwrap_or_else(|e| e.into_inner()).take();
+        fault = shared
+            .loop_fault
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
     }
     *shared.session.lock().unwrap_or_else(|e| e.into_inner()) = None;
     *shared.loop_fault.lock().unwrap_or_else(|e| e.into_inner()) = None;
     shared.running.store(false, Ordering::SeqCst);
     events(EngineEvent::StateChanged);
     if let Some(fault) = fault {
-        events(EngineEvent::Faulted { session: session_id, fault });
+        events(EngineEvent::Faulted {
+            session: session_id,
+            fault,
+        });
     }
 }
 
@@ -915,14 +1196,28 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
 /// set some app to be spatialised separately; None otherwise (the session then runs
 /// exactly as without the mixer).
 #[cfg_attr(not(windows), allow(dead_code))]
-fn app_bank(opt: &EngineOptions, apps: &Arc<crate::mixer::sources::AppSources>, sample_rate: u32, pose: &Arc<HeadPose>, say: &dyn Fn(String)) -> Option<SourceBank> {
+fn app_bank(
+    opt: &EngineOptions,
+    apps: &Arc<crate::mixer::sources::AppSources>,
+    sample_rate: u32,
+    pose: &Arc<HeadPose>,
+    say: &dyn Fn(String),
+) -> Option<SourceBank> {
     use crate::mixer::sources::FollowHead;
     if opt.demo || !apps.wanted() {
         return None;
     }
-    match SourceBank::build(apps.clone(), sample_rate, &opt.ear_profile, Arc::new(FollowHead(pose.clone()))) {
+    match SourceBank::build(
+        apps.clone(),
+        sample_rate,
+        &opt.ear_profile,
+        Arc::new(FollowHead(pose.clone())),
+    ) {
         Ok(b) => {
-            say(format!("Apps   : up to {} apps can play at positions of their own", crate::mixer::sources::MAX_SOURCES));
+            say(format!(
+                "Apps   : up to {} apps can play at positions of their own",
+                crate::mixer::sources::MAX_SOURCES
+            ));
             Some(b)
         }
         Err(e) => {
@@ -936,16 +1231,40 @@ fn app_bank(opt: &EngineOptions, apps: &Arc<crate::mixer::sources::AppSources>, 
 /// the engine testable on other systems.
 #[cfg(not(windows))]
 #[allow(clippy::too_many_arguments)]
-fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc<RenderSettings>, _bypass: Arc<AtomicBool>, events: Arc<dyn Fn(EngineEvent) + Send + Sync>, fx: Option<FxHandle>, _apps: Arc<crate::mixer::sources::AppSources>) {
+fn run(
+    opt: EngineOptions,
+    shared: Arc<Shared>,
+    pose: Arc<HeadPose>,
+    render: Arc<RenderSettings>,
+    _bypass: Arc<AtomicBool>,
+    events: Arc<dyn Fn(EngineEvent) + Send + Sync>,
+    fx: Option<FxHandle>,
+    _apps: Arc<crate::mixer::sources::AppSources>,
+) {
     let session_id = shared.session_id.load(Ordering::SeqCst);
     if !opt.demo {
         shared.running.store(false, Ordering::SeqCst);
-        events(EngineEvent::Faulted { session: session_id, fault: Fault::of(FaultReason::PlatformUnsupported, Side::Engine) });
+        events(EngineEvent::Faulted {
+            session: session_id,
+            fault: Fault::of(FaultReason::PlatformUnsupported, Side::Engine),
+        });
         return;
     }
-    let layout = if opt.demo_mask != 0 { SpeakerLayout::from_mask(opt.demo_mask.count_ones() as usize, opt.demo_mask) } else { demo_source(&opt) };
+    let layout = if opt.demo_mask != 0 {
+        SpeakerLayout::from_mask(opt.demo_mask.count_ones() as usize, opt.demo_mask)
+    } else {
+        demo_source(&opt)
+    };
     let say = |m: String| events(EngineEvent::Log(m));
-    let (dsp, renderer) = make_renderer(48000, &layout, pose, render, opt.simple_model, &opt.ear_profile, &say);
+    let (dsp, renderer) = make_renderer(
+        48000,
+        &layout,
+        pose,
+        render,
+        opt.simple_model,
+        &opt.ear_profile,
+        &say,
+    );
     let dsp = SessionDsp::new(dsp, None, fx.as_ref(), 48000);
     let plan = LatencyPlan::resolve(opt.latency, &opt.buffering);
     let ring = make_ring(48000, 48000, &plan);
@@ -985,8 +1304,14 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
     let mut tmp = vec![0f32; 480 * 2];
     while !shared.quit.load(Ordering::Relaxed) {
         session.ring.read(&mut tmp, 48, 2, 1.0, 48000);
-        session.counters.output_frames.fetch_add(48, Ordering::Relaxed);
-        session.counters.occupancy.record(session.ring.count() as u32);
+        session
+            .counters
+            .output_frames
+            .fetch_add(48, Ordering::Relaxed);
+        session
+            .counters
+            .occupancy
+            .record(session.ring.count() as u32);
         std::thread::sleep(Duration::from_millis(1));
     }
     let _ = t.join();
@@ -1004,13 +1329,21 @@ mod tests {
     #[test]
     fn walk_order_skips_lfe_and_goes_clockwise() {
         let l = SpeakerLayout::from_mask(8, 0x63F);
-        let names: Vec<&str> = walk_order(&l).iter().map(|&i| l.names[i].as_str()).collect();
+        let names: Vec<&str> = walk_order(&l)
+            .iter()
+            .map(|&i| l.names[i].as_str())
+            .collect();
         assert_eq!(names, ["FL", "FC", "FR", "SR", "BR", "BL", "SL"]);
     }
 
     #[test]
     fn plan_reaches_the_ring() {
-        let cfg = BufferConfig { queue_ms: 20.0, max_queue_ms: 40.0, output_ms: 0.0, adaptive: false };
+        let cfg = BufferConfig {
+            queue_ms: 20.0,
+            max_queue_ms: 40.0,
+            output_ms: 0.0,
+            adaptive: false,
+        };
         let plan = LatencyPlan::resolve(LatencyMode::Lowest, &cfg);
         let ring = make_ring(44100, 48000, &plan);
         assert_eq!(ring.target_frames(), 882);
@@ -1033,7 +1366,13 @@ mod tests {
             };
             let _ = tx.lock().unwrap().send(msg);
         }));
-        host.start(EngineOptions { demo: true, simple_model: true, use_tracker: false, demo_mask: 0x3F, ..Default::default() });
+        host.start(EngineOptions {
+            demo: true,
+            simple_model: true,
+            use_tracker: false,
+            demo_mask: 0x3F,
+            ..Default::default()
+        });
         let deadline = Instant::now() + Duration::from_secs(10);
         while !host.is_running() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
@@ -1048,16 +1387,35 @@ mod tests {
         assert_eq!(view.info.source_channels, 6);
         let mut monitor = crate::diag::Monitor::default();
         monitor.roll(&view);
-        let snap = monitor.snapshot(crate::diag::EngineState::Running, Some(&view), serde_json::json!({}), serde_json::json!({}));
+        let snap = monitor.snapshot(
+            crate::diag::EngineState::Running,
+            Some(&view),
+            serde_json::json!({}),
+            serde_json::json!({}),
+        );
         assert_eq!(snap["session"]["demo"], true);
-        assert!(snap["session"]["timing"]["dspCpuPercent"]["sinceStart"].as_f64().unwrap() > 0.0);
+        assert!(
+            snap["session"]["timing"]["dspCpuPercent"]["sinceStart"]
+                .as_f64()
+                .unwrap()
+                > 0.0
+        );
         let status = host.status();
         assert!(status.running && status.target_ms > 0.0);
         // the simple head model at 48 kHz: a front source reaches the ears 0.255 ms late
         let l = status.latency;
-        assert!((l.render_ms - 1000.0 * 0.0875 / 343.0).abs() < 1e-3, "render {}", l.render_ms);
+        assert!(
+            (l.render_ms - 1000.0 * 0.0875 / 343.0).abs() < 1e-3,
+            "render {}",
+            l.render_ms
+        );
         assert_eq!(l.processing_ms, 0.0, "no processing chain set");
-        assert!((l.total_ms - (l.capture_ms + l.queue_ms + l.output_buffer_ms + l.processing_ms + l.render_ms)).abs() < 1e-9);
+        assert!(
+            (l.total_ms
+                - (l.capture_ms + l.queue_ms + l.output_buffer_ms + l.processing_ms + l.render_ms))
+                .abs()
+                < 1e-9
+        );
         assert_eq!(status.latency_ms, l.total_ms);
         let lat = &snap["session"]["latency"];
         assert!((lat["renderMs"]["value"].as_f64().unwrap() - l.render_ms).abs() < 1e-9);
@@ -1088,7 +1446,14 @@ mod tests {
         let b = LatencyBreakdown::from_parts(1.0, 1.0, 1.0, f64::NAN, -5.0, 0);
         assert_eq!(b.total_ms, 3.0);
         let j = LatencyBreakdown::from_parts(1.0, 2.0, 3.0, 48.0, 96.0, 48000).to_json();
-        for (k, v) in [("totalMs", 9.0), ("captureMs", 1.0), ("queueMs", 2.0), ("outputBufferMs", 3.0), ("processingMs", 1.0), ("renderMs", 2.0)] {
+        for (k, v) in [
+            ("totalMs", 9.0),
+            ("captureMs", 1.0),
+            ("queueMs", 2.0),
+            ("outputBufferMs", 3.0),
+            ("processingMs", 1.0),
+            ("renderMs", 2.0),
+        ] {
             assert!((j[k].as_f64().unwrap() - v).abs() < 1e-12, "{}", k);
         }
     }
@@ -1101,7 +1466,13 @@ mod tests {
         use crate::dsp::FixedHead;
         let layout = SpeakerLayout::single(0.0);
         let settings = Arc::new(RenderSettings::with_room(0.0)); // tone match on, as by default
-        let renderer = HrtfBinaural::new(RATE, layout.clone(), Arc::new(FixedHead::default()), settings.clone()).unwrap();
+        let renderer = HrtfBinaural::new(
+            RATE,
+            layout.clone(),
+            Arc::new(FixedHead::default()),
+            settings.clone(),
+        )
+        .unwrap();
         let render_on = renderer.latency_frames();
         let mut p = ProcessingConfig::default();
         let h = FxHandle::new(&p, &RoomConfig::default());
@@ -1118,7 +1489,12 @@ mod tests {
             counters.dsp_latency()
         };
         let (render, processing) = run(&mut dsp, false);
-        assert!((render - render_on).abs() < 1e-3 && processing == 0.0, "{} {}", render, processing);
+        assert!(
+            (render - render_on).abs() < 1e-3 && processing == 0.0,
+            "{} {}",
+            render,
+            processing
+        );
         assert!(render > 256.0, "the tone match's 256 samples are in");
         p.limiter.enabled = true;
         p.limiter.lookahead_ms = 3.0;
@@ -1161,20 +1537,30 @@ mod tests {
 
     fn stereo_noise(frames: usize, amp: f64, seed: u64) -> Vec<f32> {
         let mut rng = Rng::new(seed);
-        (0..frames).flat_map(|_| {
-            let l = (rng.signed() * amp) as f32;
-            let r = (rng.signed() * amp) as f32;
-            [l, 0.6 * l + 0.4 * r]
-        }).collect()
+        (0..frames)
+            .flat_map(|_| {
+                let l = (rng.signed() * amp) as f32;
+                let r = (rng.signed() * amp) as f32;
+                [l, 0.6 * l + 0.4 * r]
+            })
+            .collect()
     }
 
     /// A bank with every slot in `slots` placed and fed by a capture at `capture_rate`.
     fn bank(slots: usize, capture_rate: u32) -> (Arc<AppSources>, SourceBank) {
         let sources = Arc::new(AppSources::default());
         let head: Arc<dyn HeadProvider> = Arc::new(crate::dsp::FixedHead::default());
-        let b = SourceBank::build(sources.clone(), RATE, crate::dsp::hrtf_set::BUILT_IN, head).expect("built-in profile loads");
+        let b = SourceBank::build(sources.clone(), RATE, crate::dsp::hrtf_set::BUILT_IN, head)
+            .expect("built-in profile loads");
         for (i, slot) in sources.slots.iter().take(slots).enumerate() {
-            slot.place(&SourcePlace { azimuth: 60.0 - 40.0 * i as f64, elevation: 0.0, distance: 2.0, gain_db: 0.0, width: 30.0, mute: false });
+            slot.place(&SourcePlace {
+                azimuth: 60.0 - 40.0 * i as f64,
+                elevation: 0.0,
+                distance: 2.0,
+                gain_db: 0.0,
+                width: 30.0,
+                mute: false,
+            });
             slot.attach(capture_rate);
         }
         (sources, b)
@@ -1190,7 +1576,10 @@ mod tests {
     fn strong_fx() -> (ProcessingConfig, RoomConfig) {
         let mut p = ProcessingConfig::default();
         p.eq.enabled = true;
-        p.eq.bands = vec![EqBand::new(FilterKind::LowShelf, 200.0, 9.0, 0.7), EqBand::new(FilterKind::Peaking, 3000.0, -8.0, 1.0)];
+        p.eq.bands = vec![
+            EqBand::new(FilterKind::LowShelf, 200.0, 9.0, 0.7),
+            EqBand::new(FilterKind::Peaking, 3000.0, -8.0, 1.0),
+        ];
         p.compressor.enabled = true;
         let mut r = RoomConfig::default();
         r.apply_preset("Living room").unwrap();
@@ -1229,11 +1618,24 @@ mod tests {
             // the raw sum without any chain
             let mut raw = main.clone();
             bank_c.mix(&mut raw, n, false);
-            diff += out.iter().zip(&raw).map(|(a, b)| ((a - b) as f64).powi(2)).sum::<f64>();
-            app_energy += raw.iter().zip(&main).map(|(a, b)| ((a - b) as f64).powi(2)).sum::<f64>();
+            diff += out
+                .iter()
+                .zip(&raw)
+                .map(|(a, b)| ((a - b) as f64).powi(2))
+                .sum::<f64>();
+            app_energy += raw
+                .iter()
+                .zip(&main)
+                .map(|(a, b)| ((a - b) as f64).powi(2))
+                .sum::<f64>();
         }
         assert!(app_energy > 1.0, "the app was heard ({})", app_energy);
-        assert!(diff > 0.05 * app_energy, "the chain changed the sum ({} vs {})", diff, app_energy);
+        assert!(
+            diff > 0.05 * app_energy,
+            "the chain changed the sum ({} vs {})",
+            diff,
+            app_energy
+        );
     }
 
     /// The EQ reaches a separated app on its own: with the main mix silent, a -12 dB
@@ -1266,7 +1668,11 @@ mod tests {
         }
         assert!(e_raw > 0.0);
         let db = 10.0 * (e_eq / e_raw).log10();
-        assert!((db + 12.0).abs() < 0.5, "EQ preamp on the separated app: {:.2} dB", db);
+        assert!(
+            (db + 12.0).abs() < 0.5,
+            "EQ preamp on the separated app: {:.2} dB",
+            db
+        );
     }
 
     /// One safety limiter, on the sum: a loud main mix plus a loud app stays under the
@@ -1279,7 +1685,8 @@ mod tests {
         let mut dsp = SessionDsp::new(Box::new(Pass), Some(bank_a), Some(&h), RATE);
         let mut raw_dsp = SessionDsp::new(Box::new(Pass), Some(bank_b), None, RATE);
         let fold = StereoFold::new(&SpeakerLayout::from_mask(2, 0x3));
-        let ceiling = crate::dsp::fx::dynamics::db_to_lin(crate::dsp::fx::dynamics::SAFETY_CEILING_DB) as f32;
+        let ceiling =
+            crate::dsp::fx::dynamics::db_to_lin(crate::dsp::fx::dynamics::SAFETY_CEILING_DB) as f32;
         let (mut peak, mut raw_peak) = (0f32, 0f32);
         for k in 0..40 {
             let main = stereo_noise(960, 0.7, 400 + k);
@@ -1292,8 +1699,17 @@ mod tests {
             peak = a.iter().fold(peak, |m, v| m.max(v.abs()));
             raw_peak = b.iter().fold(raw_peak, |m, v| m.max(v.abs()));
         }
-        assert!(raw_peak > 1.0, "the unlimited sum goes over full scale ({})", raw_peak);
-        assert!(peak <= ceiling + 1e-6, "limited sum peak {} above {}", peak, ceiling);
+        assert!(
+            raw_peak > 1.0,
+            "the unlimited sum goes over full scale ({})",
+            raw_peak
+        );
+        assert!(
+            peak <= ceiling + 1e-6,
+            "limited sum peak {} above {}",
+            peak,
+            ceiling
+        );
     }
 
     /// With no app separated (no bank, a bank with no slot enabled, or a capture at
@@ -1377,7 +1793,11 @@ mod tests {
                 dsp.process(&fold, k % 11 == 5, &blk[..n * 2], n, &mut out[..n * 2]);
             }
         });
-        assert_eq!(ops, 0, "the session's block path made {} heap operations", ops);
+        assert_eq!(
+            ops, 0,
+            "the session's block path made {} heap operations",
+            ops
+        );
     }
 
     #[cfg(not(windows))]
@@ -1390,7 +1810,10 @@ mod tests {
                 let _ = tx.lock().unwrap().send(fault.reason);
             }
         }));
-        host.start(EngineOptions { use_tracker: false, ..Default::default() });
+        host.start(EngineOptions {
+            use_tracker: false,
+            ..Default::default()
+        });
         let reason = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(reason, FaultReason::PlatformUnsupported);
         host.stop();

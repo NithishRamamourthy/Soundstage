@@ -75,7 +75,10 @@ impl StereoFifo {
 
     /// Frames queued now.
     pub fn len(&self) -> usize {
-        self.write.load(Ordering::Acquire).wrapping_sub(self.read.load(Ordering::Acquire)).min(self.capacity())
+        self.write
+            .load(Ordering::Acquire)
+            .wrapping_sub(self.read.load(Ordering::Acquire))
+            .min(self.capacity())
     }
 
     /// Producer side. Copies up to `frames` frames of interleaved stereo (`None` writes
@@ -108,7 +111,8 @@ impl StereoFifo {
         }
         self.write.store(w.wrapping_add(n), Ordering::Release);
         if frames > n {
-            self.overflow_frames.fetch_add((frames - n) as u64, Ordering::Relaxed);
+            self.overflow_frames
+                .fetch_add((frames - n) as u64, Ordering::Relaxed);
         }
         self.written_frames.fetch_add(n as u64, Ordering::Relaxed);
         n
@@ -117,7 +121,11 @@ impl StereoFifo {
     /// Consumer side: drops `frames` queued frames (or all of them). Real-time safe.
     fn skip(&self, frames: usize) -> usize {
         let r = self.read.load(Ordering::Relaxed);
-        let avail = self.write.load(Ordering::Acquire).wrapping_sub(r).min(self.capacity());
+        let avail = self
+            .write
+            .load(Ordering::Acquire)
+            .wrapping_sub(r)
+            .min(self.capacity());
         let n = frames.min(avail);
         self.read.store(r.wrapping_add(n), Ordering::Release);
         n
@@ -159,7 +167,11 @@ pub struct Reader {
 impl Reader {
     pub fn new(sample_rate: u32) -> Reader {
         let sr = sample_rate.max(1) as f64;
-        Reader { primed: false, preroll: (sr * PREROLL_MS / 1000.0) as usize, max_fill: (sr * MAX_FILL_MS / 1000.0) as usize }
+        Reader {
+            primed: false,
+            preroll: (sr * PREROLL_MS / 1000.0) as usize,
+            max_fill: (sr * MAX_FILL_MS / 1000.0) as usize,
+        }
     }
 
     /// Fills `dst` with `frames` frames: queued audio, then silence for whatever is
@@ -254,7 +266,10 @@ pub fn place_config(p: &SourcePlace) -> SpatialConfig {
     };
     let c = SpatialConfig {
         preset: "Custom".into(),
-        speakers: vec![speaker("FL", p.azimuth - half), speaker("FR", p.azimuth + half)],
+        speakers: vec![
+            speaker("FL", p.azimuth - half),
+            speaker("FR", p.azimuth + half),
+        ],
         ..Default::default()
     };
     // Only clamps and wraps: both channel names are valid.
@@ -264,7 +279,9 @@ pub fn place_config(p: &SourcePlace) -> SpatialConfig {
 impl SourceSlot {
     /// Control side: moves the source (taken by the renderer at its next block).
     pub fn place(&self, p: &SourcePlace) {
-        self.settings.spatial.publish_layout(place_config(p).resolve());
+        self.settings
+            .spatial
+            .publish_layout(place_config(p).resolve());
     }
     /// Control side: the room amount and tone match follow the main mix's.
     pub fn follow(&self, main: &RenderSettings) {
@@ -289,7 +306,10 @@ impl SourceSlot {
     }
     /// Control side: (captured peak, mixed peak) since the last call.
     pub fn take_peaks(&self) -> (f32, f32) {
-        (f32::from_bits(self.peak_in.swap(0, Ordering::Relaxed)), f32::from_bits(self.peak_out.swap(0, Ordering::Relaxed)))
+        (
+            f32::from_bits(self.peak_in.swap(0, Ordering::Relaxed)),
+            f32::from_bits(self.peak_out.swap(0, Ordering::Relaxed)),
+        )
     }
 }
 
@@ -306,7 +326,11 @@ pub struct AppSources {
 
 impl Default for AppSources {
     fn default() -> Self {
-        AppSources { slots: (0..MAX_SOURCES).map(|_| SourceSlot::default()).collect(), session_rate: AtomicU32::new(0), wanted: AtomicBool::new(false) }
+        AppSources {
+            slots: (0..MAX_SOURCES).map(|_| SourceSlot::default()).collect(),
+            session_rate: AtomicU32::new(0),
+            wanted: AtomicBool::new(false),
+        }
     }
 }
 
@@ -349,14 +373,32 @@ pub struct SourceBank {
 impl SourceBank {
     /// Builds the renderers (allocates; not on the audio thread) and opens the sources to
     /// captures at `rate`. Fails if the ear profile cannot be loaded at this rate.
-    pub fn build(sources: Arc<AppSources>, rate: u32, profile: &str, head: Arc<dyn HeadProvider>) -> Result<SourceBank, String> {
+    pub fn build(
+        sources: Arc<AppSources>,
+        rate: u32,
+        profile: &str,
+        head: Arc<dyn HeadProvider>,
+    ) -> Result<SourceBank, String> {
         let layout = SpeakerLayout::from_mask(2, 0x3);
         let mut renderers = Vec::with_capacity(MAX_SOURCES);
         for slot in &sources.slots {
-            renderers.push(HrtfBinaural::with_profile(profile, rate, layout.clone(), head.clone(), slot.settings.clone())?);
+            renderers.push(HrtfBinaural::with_profile(
+                profile,
+                rate,
+                layout.clone(),
+                head.clone(),
+                slot.settings.clone(),
+            )?);
         }
         sources.set_session_rate(rate);
-        Ok(SourceBank { sources, rate, renderers, readers: vec![Reader::new(rate); MAX_SOURCES], input: vec![0.0; CHUNK * 2], rendered: vec![0.0; CHUNK * 2] })
+        Ok(SourceBank {
+            sources,
+            rate,
+            renderers,
+            readers: vec![Reader::new(rate); MAX_SOURCES],
+            input: vec![0.0; CHUNK * 2],
+            rendered: vec![0.0; CHUNK * 2],
+        })
     }
 
     /// Adds every enabled source to `out` (interleaved stereo, `frames` frames). With
@@ -417,7 +459,10 @@ mod tests {
         assert_eq!(f.push(Some(&data[..6]), 3), 3);
         let mut rest = vec![0f32; 16];
         assert_eq!(f.pop(&mut rest, 8), 8);
-        assert_eq!(&rest[..10], &[6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0]);
+        assert_eq!(
+            &rest[..10],
+            &[6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0]
+        );
         assert_eq!(&rest[10..], &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
         assert_eq!(f.len(), 0);
         f.push(None, 2);
@@ -432,7 +477,11 @@ mod tests {
         let mut out = vec![1f32; 20];
         let one = vec![0.5f32; 2048];
         f.push(Some(&one), 10);
-        assert_eq!(r.read(&f, &mut out, 10), 0, "silence until the pre-roll is queued");
+        assert_eq!(
+            r.read(&f, &mut out, 10),
+            0,
+            "silence until the pre-roll is queued"
+        );
         assert!(out.iter().all(|&v| v == 0.0));
         f.push(Some(&one), 15);
         assert_eq!(r.read(&f, &mut out, 10), 10);
@@ -497,15 +546,21 @@ mod tests {
     }
 
     fn energy(buf: &[f32], ch: usize) -> f64 {
-        buf.iter().skip(ch).step_by(2).map(|&v| (v as f64) * (v as f64)).sum()
+        buf.iter()
+            .skip(ch)
+            .step_by(2)
+            .map(|&v| (v as f64) * (v as f64))
+            .sum()
     }
 
     fn noise(frames: usize) -> Vec<f32> {
         let mut rng = crate::dsp::Rng::new(7);
-        (0..frames).flat_map(|_| {
-            let v = (rng.signed() * 0.3) as f32;
-            [v, v]
-        }).collect()
+        (0..frames)
+            .flat_map(|_| {
+                let v = (rng.signed() * 0.3) as f32;
+                [v, v]
+            })
+            .collect()
     }
 
     /// A mono-compatible source placed to the right comes out louder in the right ear,
@@ -515,10 +570,19 @@ mod tests {
         for (az, right_louder) in [(70.0, true), (-70.0, false)] {
             let sources = Arc::new(AppSources::default());
             let head: Arc<dyn HeadProvider> = Arc::new(FixedHead::default());
-            let mut bank = SourceBank::build(sources.clone(), 48000, crate::dsp::hrtf_set::BUILT_IN, head).expect("built-in profile loads");
+            let mut bank =
+                SourceBank::build(sources.clone(), 48000, crate::dsp::hrtf_set::BUILT_IN, head)
+                    .expect("built-in profile loads");
             assert_eq!(sources.session_rate(), 48000);
             let slot = &sources.slots[1];
-            slot.place(&SourcePlace { azimuth: az, elevation: 0.0, distance: 2.0, gain_db: 0.0, width: 0.0, mute: false });
+            slot.place(&SourcePlace {
+                azimuth: az,
+                elevation: 0.0,
+                distance: 2.0,
+                gain_db: 0.0,
+                width: 0.0,
+                mute: false,
+            });
             let input = noise(48000);
             let mut out = vec![0f32; 4800 * 2];
             // Disabled: nothing is added even with audio queued.
@@ -553,16 +617,28 @@ mod tests {
     fn bank_ignores_captures_at_another_rate_and_mutes_on_request() {
         let sources = Arc::new(AppSources::default());
         let head: Arc<dyn HeadProvider> = Arc::new(FixedHead::default());
-        let mut bank = SourceBank::build(sources.clone(), 48000, crate::dsp::hrtf_set::BUILT_IN, head).unwrap();
+        let mut bank =
+            SourceBank::build(sources.clone(), 48000, crate::dsp::hrtf_set::BUILT_IN, head)
+                .unwrap();
         let slot = &sources.slots[0];
         slot.attach(44100);
         let input = noise(4800);
         slot.fifo.push(Some(&input), 4800);
         let mut out = vec![0f32; 960 * 2];
         bank.mix(&mut out, 960, false);
-        assert!(out.iter().all(|&v| v == 0.0), "a capture at the wrong rate is not played");
+        assert!(
+            out.iter().all(|&v| v == 0.0),
+            "a capture at the wrong rate is not played"
+        );
         slot.attach(48000);
-        slot.place(&SourcePlace { azimuth: 0.0, elevation: 0.0, distance: 2.0, gain_db: 0.0, width: 60.0, mute: true });
+        slot.place(&SourcePlace {
+            azimuth: 0.0,
+            elevation: 0.0,
+            distance: 2.0,
+            gain_db: 0.0,
+            width: 60.0,
+            mute: true,
+        });
         let mut heard = 0f64;
         for (i, block) in noise(48000).chunks(960 * 2).take(20).enumerate() {
             slot.fifo.push(Some(block), 960);
@@ -575,7 +651,14 @@ mod tests {
         }
         assert!(heard < 1e-6, "a muted source is silent ({})", heard);
         // Bypass adds the capture as plain stereo.
-        slot.place(&SourcePlace { azimuth: 0.0, elevation: 0.0, distance: 2.0, gain_db: 0.0, width: 60.0, mute: false });
+        slot.place(&SourcePlace {
+            azimuth: 0.0,
+            elevation: 0.0,
+            distance: 2.0,
+            gain_db: 0.0,
+            width: 60.0,
+            mute: false,
+        });
         let block = vec![0.25f32; 960 * 2];
         slot.fifo.push(Some(&block), 960);
         let mut o = vec![0f32; 960 * 2];
@@ -587,7 +670,9 @@ mod tests {
     fn mixing_does_not_allocate() {
         let sources = Arc::new(AppSources::default());
         let head: Arc<dyn HeadProvider> = Arc::new(FixedHead::default());
-        let mut bank = SourceBank::build(sources.clone(), 48000, crate::dsp::hrtf_set::BUILT_IN, head).unwrap();
+        let mut bank =
+            SourceBank::build(sources.clone(), 48000, crate::dsp::hrtf_set::BUILT_IN, head)
+                .unwrap();
         for slot in &sources.slots {
             slot.attach(48000);
         }
@@ -610,7 +695,14 @@ mod tests {
 
     #[test]
     fn placement_spreads_a_stereo_pair() {
-        let c = place_config(&SourcePlace { azimuth: 170.0, elevation: 100.0, distance: 99.0, gain_db: 3.0, width: 40.0, mute: false });
+        let c = place_config(&SourcePlace {
+            azimuth: 170.0,
+            elevation: 100.0,
+            distance: 99.0,
+            gain_db: 3.0,
+            width: 40.0,
+            mute: false,
+        });
         assert_eq!(c.preset, "Custom");
         assert_eq!(c.speakers.len(), 2);
         assert_eq!(c.speakers[0].azimuth, 150.0);

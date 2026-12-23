@@ -12,7 +12,11 @@ impl PairedDevice {
     /// Whether the name looks like Sony headphones or earbuds.
     pub fn looks_like_sony(&self) -> bool {
         let n = self.name.to_uppercase();
-        n.starts_with("WH-") || n.starts_with("WF-") || n.starts_with("WI-") || n.contains("LINKBUDS") || n.contains("ULT WEAR")
+        n.starts_with("WH-")
+            || n.starts_with("WF-")
+            || n.starts_with("WI-")
+            || n.contains("LINKBUDS")
+            || n.contains("ULT WEAR")
     }
 }
 
@@ -40,7 +44,10 @@ mod imp {
     }
 
     pub fn empty_info() -> BLUETOOTH_DEVICE_INFO {
-        BLUETOOTH_DEVICE_INFO { dwSize: std::mem::size_of::<BLUETOOTH_DEVICE_INFO>() as u32, ..Default::default() }
+        BLUETOOTH_DEVICE_INFO {
+            dwSize: std::mem::size_of::<BLUETOOTH_DEVICE_INFO>() as u32,
+            ..Default::default()
+        }
     }
 
     /// Every paired device on one radio (or all radios when `radio` is null), as the raw
@@ -50,7 +57,9 @@ mod imp {
         let params = search_params(radio);
         let mut info = empty_info();
         unsafe {
-            let Ok(find) = BluetoothFindFirstDevice(&params, &mut info) else { return out };
+            let Ok(find) = BluetoothFindFirstDevice(&params, &mut info) else {
+                return out;
+            };
             loop {
                 out.push(info);
                 info = empty_info();

@@ -103,25 +103,49 @@ pub struct Recovery {
 
 impl Default for Recovery {
     fn default() -> Self {
-        Recovery { phase: Phase::Idle, step: 0, episode: None, history: VecDeque::new(), last_reason: None }
+        Recovery {
+            phase: Phase::Idle,
+            step: 0,
+            episode: None,
+            history: VecDeque::new(),
+            last_reason: None,
+        }
     }
 }
 
 impl Recovery {
     fn record(&mut self, now: Instant, outcome: Outcome) {
-        let Some(ep) = self.episode.take() else { return };
-        let ttr = if outcome == Outcome::Recovered { Some(now.duration_since(ep.started).as_millis() as u64) } else { None };
+        let Some(ep) = self.episode.take() else {
+            return;
+        };
+        let ttr = if outcome == Outcome::Recovered {
+            Some(now.duration_since(ep.started).as_millis() as u64)
+        } else {
+            None
+        };
         if self.history.len() == HISTORY {
             self.history.pop_front();
         }
-        self.history.push_back(RecoveryRecord { started_unix_ms: ep.started_unix_ms, ended_unix_ms: unix_ms(), reason: ep.reason, outcome, attempts: ep.attempts, time_to_recover_ms: ttr });
+        self.history.push_back(RecoveryRecord {
+            started_unix_ms: ep.started_unix_ms,
+            ended_unix_ms: unix_ms(),
+            reason: ep.reason,
+            outcome,
+            attempts: ep.attempts,
+            time_to_recover_ms: ttr,
+        });
     }
 
     /// The session faulted (or a restart attempt failed before running).
     pub fn on_fault(&mut self, now: Instant, reason: FaultReason) -> Decision {
         self.last_reason = Some(reason);
         if self.episode.is_none() {
-            self.episode = Some(Episode { started: now, started_unix_ms: unix_ms(), reason, attempts: 0 });
+            self.episode = Some(Episode {
+                started: now,
+                started_unix_ms: unix_ms(),
+                reason,
+                attempts: 0,
+            });
         } else if let Some(ep) = self.episode.as_mut() {
             ep.reason = reason;
         }
@@ -166,7 +190,12 @@ impl Recovery {
             Phase::GaveUp => {
                 // A new episode: the device came back after timed retries stopped.
                 let reason = self.last_reason.unwrap_or(FaultReason::OutputMissing);
-                self.episode = Some(Episode { started: now, started_unix_ms: unix_ms(), reason, attempts: 0 });
+                self.episode = Some(Episode {
+                    started: now,
+                    started_unix_ms: unix_ms(),
+                    reason,
+                    attempts: 0,
+                });
                 self.step = 0;
                 self.phase = Phase::Waiting { next: now };
                 true
@@ -206,7 +235,12 @@ impl Recovery {
     pub fn manual_retry(&mut self, now: Instant) {
         if self.episode.is_none() {
             let reason = self.last_reason.unwrap_or(FaultReason::Other);
-            self.episode = Some(Episode { started: now, started_unix_ms: unix_ms(), reason, attempts: 0 });
+            self.episode = Some(Episode {
+                started: now,
+                started_unix_ms: unix_ms(),
+                reason,
+                attempts: 0,
+            });
         }
         self.step = 0;
         self.phase = Phase::Waiting { next: now };
@@ -311,7 +345,9 @@ mod tests {
     fn device_return_triggers_an_immediate_attempt() {
         let t0 = Instant::now();
         let mut r = Recovery::default();
-        let Decision::RetryAt(at) = r.on_fault(t0, FaultReason::DeviceInvalidated) else { panic!() };
+        let Decision::RetryAt(at) = r.on_fault(t0, FaultReason::DeviceInvalidated) else {
+            panic!()
+        };
         assert!(at > t0);
         let now = t0 + secs(0.1);
         assert!(r.on_device_back(now));
@@ -331,7 +367,10 @@ mod tests {
         let t0 = Instant::now();
         let mut r = Recovery::default();
         r.on_fault(t0, FaultReason::OutputMissing);
-        assert_eq!(r.on_fault(t0 + GIVE_UP_AFTER, FaultReason::OutputMissing), Decision::GiveUp);
+        assert_eq!(
+            r.on_fault(t0 + GIVE_UP_AFTER, FaultReason::OutputMissing),
+            Decision::GiveUp
+        );
         assert!(!r.due(t0 + GIVE_UP_AFTER * 10));
         let back = t0 + secs(600.0);
         assert!(r.on_device_back(back));
@@ -346,19 +385,25 @@ mod tests {
     fn flapping_device_keeps_backing_off() {
         let t0 = Instant::now();
         let mut r = Recovery::default();
-        let Decision::RetryAt(a1) = r.on_fault(t0, FaultReason::DeviceInvalidated) else { panic!() };
+        let Decision::RetryAt(a1) = r.on_fault(t0, FaultReason::DeviceInvalidated) else {
+            panic!()
+        };
         r.on_attempt(a1);
         r.on_running(a1);
         // Drops again after three seconds: not yet stable, so the delay keeps growing.
         let t1 = a1 + secs(3.0);
-        let Decision::RetryAt(a2) = r.on_fault(t1, FaultReason::DeviceInvalidated) else { panic!() };
+        let Decision::RetryAt(a2) = r.on_fault(t1, FaultReason::DeviceInvalidated) else {
+            panic!()
+        };
         assert_eq!(a2 - t1, backoff(1));
         r.on_attempt(a2);
         r.on_running(a2);
         r.tick(a2 + STABLE_AFTER);
         // Stable for ten seconds: the next fault starts from the first delay again.
         let t2 = a2 + STABLE_AFTER + secs(5.0);
-        let Decision::RetryAt(a3) = r.on_fault(t2, FaultReason::DeviceInvalidated) else { panic!() };
+        let Decision::RetryAt(a3) = r.on_fault(t2, FaultReason::DeviceInvalidated) else {
+            panic!()
+        };
         assert_eq!(a3 - t2, backoff(0));
     }
 
@@ -383,7 +428,10 @@ mod tests {
         r.cancel(t0 + secs(2.0));
         assert!(!r.is_recovering());
         assert_eq!(r.history().last().unwrap().outcome, Outcome::Cancelled);
-        let Decision::RetryAt(at) = r.on_fault(t0 + secs(3.0), FaultReason::ServiceNotRunning) else { panic!() };
+        let Decision::RetryAt(at) = r.on_fault(t0 + secs(3.0), FaultReason::ServiceNotRunning)
+        else {
+            panic!()
+        };
         assert_eq!(at - (t0 + secs(3.0)), backoff(0));
     }
 

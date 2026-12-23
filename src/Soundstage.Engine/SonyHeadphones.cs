@@ -171,7 +171,7 @@ namespace Soundstage.Engine
                 while (BluetoothFindNextDevice(find, ref info));
             }
             finally { BluetoothFindDeviceClose(find); }
-            list.Sort(delegate(BluetoothDevice a, BluetoothDevice b) { return b.Connected.CompareTo(a.Connected); });
+            list.Sort(delegate (BluetoothDevice a, BluetoothDevice b) { return b.Connected.CompareTo(a.Connected); });
             return list;
         }
 
@@ -407,18 +407,21 @@ namespace Soundstage.Engine
                     if (sub == 0x01) _state.Model = text; else if (sub == 0x02) _state.Firmware = text;
                     return true;
 
-                case 0x23: case 0x25:   // battery
+                case 0x23:
+                case 0x25:   // battery
                     if (sub != 0x00 || p.Length < 4) return false;
                     _state.Battery = p[2];
                     _state.Charging = p[3] == 1;
                     return true;
 
-                case 0x13: case 0x15:   // codec
+                case 0x13:
+                case 0x15:   // codec
                     if (sub != 0x02 || p.Length < 3) return false;
                     _state.Codec = p[2];
                     return true;
 
-                case 0x67: case 0x69:   // noise control: status, on/off, mode, voice, level[, auto, sensitivity]
+                case 0x67:
+                case 0x69:   // noise control: status, on/off, mode, voice, level[, auto, sensitivity]
                     if (p.Length < 7 || (sub != 0x19 && sub != 0x17 && sub != 0x15)) return false;
                     if (_noiseType != 0 && sub != _noiseType) return false;
                     _state.NoiseControlSupported = true;
@@ -433,7 +436,8 @@ namespace Soundstage.Engine
                     }
                     return true;
 
-                case 0x57: case 0x59:   // equalizer: preset, band count, bands
+                case 0x57:
+                case 0x59:   // equalizer: preset, band count, bands
                     if (sub != 0x00 || p.Length < 4 || p.Length < 4 + p[3]) return false;
                     _state.EqSupported = true;
                     _state.EqPreset = p[2];
@@ -444,14 +448,16 @@ namespace Soundstage.Engine
                     _state.EqCentre = bands.Length == 6 ? 10 : 6;
                     return true;
 
-                case 0xF7: case 0xF9:   // system switches (0 = on)
+                case 0xF7:
+                case 0xF9:   // system switches (0 = on)
                     if (p.Length < 3) return false;
                     if (sub == 0x0C) _state.SpeakToChat = p[2] == 0;
                     else if (sub == 0x01) _state.PauseWhenRemoved = p[2] == 0;
                     else return false;
                     return true;
 
-                case 0xFB: case 0xFD:   // speak-to-chat options
+                case 0xFB:
+                case 0xFD:   // speak-to-chat options
                     if (sub != 0x0C || p.Length < 4) return false;
                     _state.SpeakToChatSensitivity = p[2];
                     _state.SpeakToChatTimeout = p[3];
@@ -464,20 +470,23 @@ namespace Soundstage.Engine
                     _state.AutoPowerOffOptions = options;
                     return true;
 
-                case 0x27: case 0x29:   // auto power off: current, last timed choice
+                case 0x27:
+                case 0x29:   // auto power off: current, last timed choice
                     if ((sub != 0x04 && sub != 0x05) || p.Length < 4) return false;
                     _state.AutoPowerOff = p[2];
                     _autoPowerOffLast = p[3];
                     return true;
 
-                case 0xE7: case 0xE9:   // audio
+                case 0xE7:
+                case 0xE9:   // audio
                     if (p.Length < 3) return false;
                     if (sub == 0x01) _state.Dsee = p[2] == 1;
                     else if (sub == 0x00 || sub == 0x02 || sub == 0x05) _state.ConnectionPriority = p[2];
                     else return false;
                     return true;
 
-                case 0xA7: case 0xA9:   // volume
+                case 0xA7:
+                case 0xA9:   // volume
                     if (p.Length < 3 || (sub != 0x20 && sub != 0x30)) return false;
                     _state.Volume = p[2];
                     return true;
@@ -491,7 +500,8 @@ namespace Soundstage.Engine
                     created.Name = Encoding.UTF8.GetString(p, 5, n);
                     return true;
 
-                case 0xD7: case 0xD9:   // switch value (0 = on)
+                case 0xD7:
+                case 0xD9:   // switch value (0 = on)
                     if (p.Length < 4 || p[2] != 0x00) return false;
                     SonySwitch sw = FindSwitch(sub);
                     if (sw == null) return false;

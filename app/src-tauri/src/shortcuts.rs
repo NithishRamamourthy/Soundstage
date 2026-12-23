@@ -86,7 +86,10 @@ impl Binding {
     }
 
     fn modifier_count(&self) -> usize {
-        [self.ctrl, self.alt, self.shift, self.win].iter().filter(|m| **m).count()
+        [self.ctrl, self.alt, self.shift, self.win]
+            .iter()
+            .filter(|m| **m)
+            .count()
     }
 }
 
@@ -100,10 +103,16 @@ fn key_name(token: &str) -> Option<String> {
     if single(t) {
         return Some(t.to_ascii_uppercase());
     }
-    if let Some(rest) = lower.strip_prefix("key").filter(|r| r.len() == 1 && r.as_bytes()[0].is_ascii_alphabetic()) {
+    if let Some(rest) = lower
+        .strip_prefix("key")
+        .filter(|r| r.len() == 1 && r.as_bytes()[0].is_ascii_alphabetic())
+    {
         return Some(rest.to_ascii_uppercase());
     }
-    if let Some(rest) = lower.strip_prefix("digit").filter(|r| r.len() == 1 && r.as_bytes()[0].is_ascii_digit()) {
+    if let Some(rest) = lower
+        .strip_prefix("digit")
+        .filter(|r| r.len() == 1 && r.as_bytes()[0].is_ascii_digit())
+    {
         return Some(rest.to_string());
     }
     if let Some(n) = lower.strip_prefix('f').and_then(|r| r.parse::<u32>().ok()) {
@@ -130,7 +139,13 @@ pub fn parse(text: &str) -> Result<Binding, String> {
     if tokens.iter().any(|t| t.is_empty()) {
         return Err(format!("\"{}\" is not a shortcut.", text));
     }
-    let mut b = Binding { ctrl: false, alt: false, shift: false, win: false, key: String::new() };
+    let mut b = Binding {
+        ctrl: false,
+        alt: false,
+        shift: false,
+        win: false,
+        key: String::new(),
+    };
     let (key, mods) = tokens.split_last().expect("split gives at least one token");
     for m in mods {
         let flag = match m.to_ascii_lowercase().as_str() {
@@ -138,7 +153,12 @@ pub fn parse(text: &str) -> Result<Binding, String> {
             "alt" => &mut b.alt,
             "shift" => &mut b.shift,
             "win" | "super" | "meta" => &mut b.win,
-            _ => return Err(format!("\"{}\" is not a modifier key. Use Ctrl, Alt, Shift or Win.", m)),
+            _ => {
+                return Err(format!(
+                    "\"{}\" is not a modifier key. Use Ctrl, Alt, Shift or Win.",
+                    m
+                ))
+            }
         };
         if *flag {
             return Err(format!("{} appears twice.", m));
@@ -188,7 +208,13 @@ pub fn check(b: &Binding) -> Result<(), String> {
             label
         ));
     }
-    if WINDOWS_RESERVED.iter().any(|r| *r == label) || (b.win && b.shift && matches!(b.key.as_str(), "Left" | "Right" | "Up" | "Down") && !b.ctrl && !b.alt) {
+    if WINDOWS_RESERVED.iter().any(|r| *r == label)
+        || (b.win
+            && b.shift
+            && matches!(b.key.as_str(), "Left" | "Right" | "Up" | "Down")
+            && !b.ctrl
+            && !b.alt)
+    {
         return Err(format!("Windows uses {} itself.", label));
     }
     Ok(())
@@ -199,12 +225,18 @@ pub type Set = Vec<(&'static str, Binding)>;
 
 /// The default shortcuts.
 pub fn defaults() -> Set {
-    ACTIONS.iter().map(|(id, _, d)| (*id, parse(d).expect("defaults parse"))).collect()
+    ACTIONS
+        .iter()
+        .map(|(id, _, d)| (*id, parse(d).expect("defaults parse")))
+        .collect()
 }
 
 /// The engine command an action runs.
 pub fn command_of(action: &str) -> Option<&'static str> {
-    ACTIONS.iter().find(|(id, _, _)| *id == action).map(|(_, cmd, _)| *cmd)
+    ACTIONS
+        .iter()
+        .find(|(id, _, _)| *id == action)
+        .map(|(_, cmd, _)| *cmd)
 }
 
 /// Checks a requested set: every entry must name a known action and pass [`check`], no two
@@ -215,7 +247,10 @@ pub fn validate_set(entries: &[(&str, &str)], current: &Set) -> Result<Set, Vec<
     let mut set: Set = current.clone();
     for (action, text) in entries {
         let Some(slot) = set.iter_mut().find(|(id, _)| id == action) else {
-            problems.push((action.to_string(), format!("There is no shortcut called \"{}\".", action)));
+            problems.push((
+                action.to_string(),
+                format!("There is no shortcut called \"{}\".", action),
+            ));
             continue;
         };
         match parse(text).and_then(|b| check(&b).map(|_| b)) {
@@ -226,7 +261,11 @@ pub fn validate_set(entries: &[(&str, &str)], current: &Set) -> Result<Set, Vec<
     for i in 0..set.len() {
         for j in (i + 1)..set.len() {
             if set[i].1 == set[j].1 {
-                let message = format!("{} is already the shortcut for {}.", set[j].1.label(), describe(set[i].0));
+                let message = format!(
+                    "{} is already the shortcut for {}.",
+                    set[j].1.label(),
+                    describe(set[i].0)
+                );
                 if !problems.iter().any(|(a, _)| a == set[j].0) {
                     problems.push((set[j].0.to_string(), message));
                 }
@@ -289,7 +328,20 @@ mod tests {
 
     #[test]
     fn refuses_malformed_text() {
-        for bad in ["", "Ctrl+", "+S", "Ctrl++S", "Ctrl+Alt", "Hyper+S", "Ctrl+Ctrl+S", "Ctrl+Alt+F25", "Ctrl+Alt+F0", "Ctrl+Alt+Tab", "Ctrl+Alt+SS", "Ctrl+Alt+é"] {
+        for bad in [
+            "",
+            "Ctrl+",
+            "+S",
+            "Ctrl++S",
+            "Ctrl+Alt",
+            "Hyper+S",
+            "Ctrl+Ctrl+S",
+            "Ctrl+Alt+F25",
+            "Ctrl+Alt+F0",
+            "Ctrl+Alt+Tab",
+            "Ctrl+Alt+SS",
+            "Ctrl+Alt+é",
+        ] {
             assert!(parse(bad).is_err(), "{:?} should not parse", bad);
         }
         assert!(parse(&format!("Ctrl+Alt+{}", "x".repeat(80))).is_err());
@@ -316,7 +368,11 @@ mod tests {
     fn validates_a_set_and_finds_conflicts() {
         let set = set_of(&[("recenter", "Ctrl+Shift+R")]).unwrap();
         assert_eq!(set[1].1.label(), "Ctrl+Shift+R");
-        assert_eq!(set[0].1.label(), "Ctrl+Alt+S", "untouched actions keep theirs");
+        assert_eq!(
+            set[0].1.label(),
+            "Ctrl+Alt+S",
+            "untouched actions keep theirs"
+        );
 
         let clash = set_of(&[("recenter", "ctrl+alt+s")]).unwrap_err();
         assert_eq!(clash.len(), 1);
@@ -324,11 +380,17 @@ mod tests {
         assert!(clash[0].1.contains("spatial audio"), "{}", clash[0].1);
 
         // Swapping two shortcuts in one request is fine.
-        let swapped = set_of(&[("toggleSpatial", "Ctrl+Alt+R"), ("recenter", "Ctrl+Alt+S")]).unwrap();
+        let swapped =
+            set_of(&[("toggleSpatial", "Ctrl+Alt+R"), ("recenter", "Ctrl+Alt+S")]).unwrap();
         assert_eq!(swapped[0].1.label(), "Ctrl+Alt+R");
         assert_eq!(swapped[1].1.label(), "Ctrl+Alt+S");
 
-        let many = set_of(&[("toggleSpatial", "Ctrl+X"), ("bogus", "Ctrl+Alt+B"), ("toggleNoise", "nonsense+")]).unwrap_err();
+        let many = set_of(&[
+            ("toggleSpatial", "Ctrl+X"),
+            ("bogus", "Ctrl+Alt+B"),
+            ("toggleNoise", "nonsense+"),
+        ])
+        .unwrap_err();
         let actions: Vec<&str> = many.iter().map(|(a, _)| a.as_str()).collect();
         assert_eq!(actions, ["toggleSpatial", "bogus", "toggleNoise"]);
     }

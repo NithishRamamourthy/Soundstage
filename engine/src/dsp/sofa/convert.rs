@@ -60,7 +60,11 @@ fn round2(x: f64) -> f64 {
 }
 
 fn gcd(a: u64, b: u64) -> u64 {
-    if b == 0 { a } else { gcd(b, a % b) }
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
 }
 
 /// The up and down factors that take `rate` to 48 kHz, or an error when the ratio needs
@@ -103,7 +107,12 @@ impl Resampler {
         let g = gcd(up, down);
         let (up, down) = ((up / g) as usize, (down / g) as usize);
         if up == 1 && down == 1 {
-            return Resampler { up, down, h: vec![1.0], pre_remove: 0 };
+            return Resampler {
+                up,
+                down,
+                h: vec![1.0],
+                pre_remove: 0,
+            };
         }
         // firwin(2 * half_len + 1, 1 / max_rate, window=('kaiser', 5.0)), scaled by up.
         let max_rate = up.max(down);
@@ -134,7 +143,12 @@ impl Resampler {
         let pre_remove = (half_len + pre_pad) / down;
         let mut padded = vec![0.0; pre_pad];
         padded.extend_from_slice(&h);
-        Resampler { up, down, h: padded, pre_remove }
+        Resampler {
+            up,
+            down,
+            h: padded,
+            pre_remove,
+        }
     }
 
     pub fn is_identity(&self) -> bool {
@@ -154,7 +168,11 @@ impl Resampler {
         for (i, out) in y.iter_mut().enumerate() {
             let t = (i + self.pre_remove) * down;
             let k_hi = (t / up).min(n_in.saturating_sub(1));
-            let k_lo = if t + 1 > hl { (t + 1 - hl).div_ceil(up) } else { 0 };
+            let k_lo = if t + 1 > hl {
+                (t + 1 - hl).div_ceil(up)
+            } else {
+                0
+            };
             let mut acc = 0.0;
             let mut k = k_lo;
             while k <= k_hi && k < n_in {
@@ -230,7 +248,10 @@ fn fft(a: &mut [C], inverse: bool) {
         let tw: Vec<C> = (0..half)
             .map(|k| {
                 let ang = sign * 2.0 * PI * k as f64 / len as f64;
-                C { re: ang.cos(), im: ang.sin() }
+                C {
+                    re: ang.cos(),
+                    im: ang.sin(),
+                }
             })
             .collect();
         let mut i = 0;
@@ -239,9 +260,18 @@ fn fft(a: &mut [C], inverse: bool) {
                 let u = a[i + k];
                 let w = tw[k];
                 let b = a[i + k + half];
-                let v = C { re: b.re * w.re - b.im * w.im, im: b.re * w.im + b.im * w.re };
-                a[i + k] = C { re: u.re + v.re, im: u.im + v.im };
-                a[i + k + half] = C { re: u.re - v.re, im: u.im - v.im };
+                let v = C {
+                    re: b.re * w.re - b.im * w.im,
+                    im: b.re * w.im + b.im * w.re,
+                };
+                a[i + k] = C {
+                    re: u.re + v.re,
+                    im: u.im + v.im,
+                };
+                a[i + k + half] = C {
+                    re: u.re - v.re,
+                    im: u.im - v.im,
+                };
             }
             i += len;
         }
@@ -263,7 +293,10 @@ fn power_spectrum(x: &[f64]) -> Vec<f64> {
         slot.re = v;
     }
     fft(&mut a, false);
-    a[..=N_FFT / 2].iter().map(|c| c.re * c.re + c.im * c.im).collect()
+    a[..=N_FFT / 2]
+        .iter()
+        .map(|c| c.re * c.re + c.im * c.im)
+        .collect()
 }
 
 /// `min_phase_inverse` in build.py: the minimum-phase inverse of a diffuse-field power
@@ -293,7 +326,10 @@ fn min_phase_inverse(mean_power: &[f64]) -> Vec<f64> {
             mag[i]
         };
     }
-    let band: Vec<f64> = (0..bins).filter(|&i| freqs[i] > 300.0 && freqs[i] < 3000.0).map(|i| smooth[i] * smooth[i]).collect();
+    let band: Vec<f64> = (0..bins)
+        .filter(|&i| freqs[i] > 300.0 && freqs[i] < 3000.0)
+        .map(|i| smooth[i] * smooth[i])
+        .collect();
     let reference = (pairwise_sum(&band) / band.len() as f64).sqrt();
     let mut log_mag = vec![0.0; bins];
     for i in 0..bins {
@@ -331,7 +367,10 @@ fn min_phase_inverse(mean_power: &[f64]) -> Vec<f64> {
     fft(&mut fold, false);
     for c in fold.iter_mut() {
         let r = c.re.exp();
-        *c = C { re: r * c.im.cos(), im: r * c.im.sin() };
+        *c = C {
+            re: r * c.im.cos(),
+            im: r * c.im.sin(),
+        };
     }
     fft(&mut fold, true);
     fold[..EQ_TAPS].iter().map(|c| c.re).collect()
@@ -371,36 +410,66 @@ fn convolve(x: &[f64], h: &[f64]) -> Vec<f64> {
 /// Converts responses `ir` (`m` measurements x 2 ears x `n` taps, row-major) measured at
 /// `pos` (azimuth anticlockwise in degrees, elevation in degrees, distance in metres) and
 /// `rate` Hz into a pack.
-pub fn convert(ir: &[f64], m: usize, n: usize, pos: &[[f64; 3]], rate: f64) -> Result<Packed, String> {
+pub fn convert(
+    ir: &[f64],
+    m: usize,
+    n: usize,
+    pos: &[[f64; 3]],
+    rate: f64,
+) -> Result<Packed, String> {
     if ir.len() != m * 2 * n || pos.len() != m || m == 0 || n == 0 {
         return Err("The responses and positions do not match in size.".into());
     }
     let mut dist: Vec<f64> = pos.iter().map(|p| p[2]).collect();
     dist.sort_by(|a, b| a.total_cmp(b));
-    let median = if m % 2 == 1 { dist[m / 2] } else { (dist[m / 2 - 1] + dist[m / 2]) / 2.0 };
+    let median = if m % 2 == 1 {
+        dist[m / 2]
+    } else {
+        (dist[m / 2 - 1] + dist[m / 2]) / 2.0
+    };
     let in_rate = round_even(rate) as u64;
-    let facts = Facts { measured_rate: in_rate as u32, measured_directions: m, distance_m: round2(median) };
+    let facts = Facts {
+        measured_rate: in_rate as u32,
+        measured_directions: m,
+        distance_m: round2(median),
+    };
     let (up, down) = resample_factors(in_rate)?;
     let out_len = (n as u64 * up).div_ceil(down);
     if out_len > MAX_RESAMPLED_TAPS as u64 {
-        return Err(format!("The impulse responses are too long: {} samples at 48 kHz (at most {}).", out_len, MAX_RESAMPLED_TAPS));
+        return Err(format!(
+            "The impulse responses are too long: {} samples at 48 kHz (at most {}).",
+            out_len, MAX_RESAMPLED_TAPS
+        ));
     }
     let resampler = Resampler::new(up, down);
 
     // SOFA azimuth runs anticlockwise (90 is the left); the pack runs clockwise.
-    let az: Vec<f64> = pos.iter().map(|p| (360.0 - p[0]).rem_euclid(360.0)).collect();
+    let az: Vec<f64> = pos
+        .iter()
+        .map(|p| (360.0 - p[0]).rem_euclid(360.0))
+        .collect();
     let rounded: Vec<f64> = pos.iter().map(|p| round_even(p[1] * 2.0) / 2.0).collect();
-    let mut levels: Vec<f64> = rounded.iter().copied().filter(|e| (-45.0..=90.0).contains(e)).collect();
+    let mut levels: Vec<f64> = rounded
+        .iter()
+        .copied()
+        .filter(|e| (-45.0..=90.0).contains(e))
+        .collect();
     levels.sort_by(|a, b| a.total_cmp(b));
     levels.dedup();
     let mut chosen: Vec<(i32, u32, usize)> = Vec::new();
     for &e in &levels {
-        let right: Vec<usize> = (0..m).filter(|&i| rounded[i] == e && az[i] <= 180.0 + 1e-6).collect();
+        let right: Vec<usize> = (0..m)
+            .filter(|&i| rounded[i] == e && az[i] <= 180.0 + 1e-6)
+            .collect();
         if right.is_empty() {
             continue;
         }
         let step = az_step(e);
-        let targets: Vec<u32> = if step == 360 || right.len() == 1 { vec![0] } else { (0..=180).step_by(step as usize).collect() };
+        let targets: Vec<u32> = if step == 360 || right.len() == 1 {
+            vec![0]
+        } else {
+            (0..=180).step_by(step as usize).collect()
+        };
         let mut picked: Vec<usize> = Vec::new();
         for &t in &targets {
             let mut best = right[0];
@@ -409,7 +478,9 @@ pub fn convert(ir: &[f64], m: usize, n: usize, pos: &[[f64; 3]], rate: f64) -> R
                     best = i;
                 }
             }
-            if (step == 360 || (az[best] - t as f64).abs() <= step as f64 / 2.0) && !picked.contains(&best) {
+            if (step == 360 || (az[best] - t as f64).abs() <= step as f64 / 2.0)
+                && !picked.contains(&best)
+            {
                 picked.push(best);
             }
         }
@@ -426,7 +497,11 @@ pub fn convert(ir: &[f64], m: usize, n: usize, pos: &[[f64; 3]], rate: f64) -> R
 
     let work = chosen.len() as u64 * 2 * (out_len + EQ_TAPS as u64) * EQ_TAPS as u64;
     if work > MAX_WORK {
-        return Err(format!("This file would take too long to convert ({} directions of {} samples).", chosen.len(), out_len));
+        return Err(format!(
+            "This file would take too long to convert ({} directions of {} samples).",
+            chosen.len(),
+            out_len
+        ));
     }
 
     // Resample the picked responses (each row on its own, as resample_poly does).
@@ -434,7 +509,10 @@ pub fn convert(ir: &[f64], m: usize, n: usize, pos: &[[f64; 3]], rate: f64) -> R
     for &(_, _, i) in &chosen {
         rows.entry(i).or_insert_with(|| {
             let base = i * 2 * n;
-            [resampler.apply(&ir[base..base + n]), resampler.apply(&ir[base + n..base + 2 * n])]
+            [
+                resampler.apply(&ir[base..base + n]),
+                resampler.apply(&ir[base + n..base + 2 * n]),
+            ]
         });
     }
 
@@ -469,7 +547,11 @@ pub fn convert(ir: &[f64], m: usize, n: usize, pos: &[[f64; 3]], rate: f64) -> R
             .min()
             .unwrap_or(0);
         let start = onset.saturating_sub(16);
-        let cut = |p: &Vec<f64>| -> Vec<f64> { (0..TAPS).map(|k| p.get(start + k).copied().unwrap_or(0.0)).collect() };
+        let cut = |p: &Vec<f64>| -> Vec<f64> {
+            (0..TAPS)
+                .map(|k| p.get(start + k).copied().unwrap_or(0.0))
+                .collect()
+        };
         let kept = [cut(&y[0]), cut(&y[1])];
         for p in &kept {
             peak = peak.max(p.iter().fold(0.0f64, |m, v| m.max(v.abs())));
@@ -506,7 +588,11 @@ pub fn convert(ir: &[f64], m: usize, n: usize, pos: &[[f64; 3]], rate: f64) -> R
             directions += 1;
         }
     }
-    Ok(Packed { bytes: out, directions, facts })
+    Ok(Packed {
+        bytes: out,
+        directions,
+        facts,
+    })
 }
 
 #[cfg(test)]
@@ -531,7 +617,10 @@ mod tests {
         // A constant stays constant away from the edges.
         assert!((y[240] - 1.0).abs() < 1e-3, "{}", y[240]);
         assert!(Resampler::new(48000, 48000).is_identity());
-        assert!(resample_factors(44_101).is_err() || resample_factors(44_101).unwrap().0 <= MAX_RESAMPLE_FACTOR);
+        assert!(
+            resample_factors(44_101).is_err()
+                || resample_factors(44_101).unwrap().0 <= MAX_RESAMPLE_FACTOR
+        );
     }
 
     #[test]

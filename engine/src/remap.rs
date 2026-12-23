@@ -33,7 +33,10 @@ fn fold_gain(name: &str, azimuth: f64, is_lfe: bool) -> (f32, f32) {
             // azimuth with constant power, at -3 dB like the other extra channels.
             let az = azimuth.clamp(-90.0, 90.0);
             let theta = (az + 90.0) / 180.0 * std::f64::consts::FRAC_PI_2;
-            ((theta.cos() as f32) * MINUS_3DB, (theta.sin() as f32) * MINUS_3DB)
+            (
+                (theta.cos() as f32) * MINUS_3DB,
+                (theta.sin() as f32) * MINUS_3DB,
+            )
         }
     }
 }
@@ -49,7 +52,9 @@ impl StereoFold {
             // A single channel (mono source or test noise) plays at full level in both ears.
             vec![(1.0, 1.0)]
         } else {
-            (0..layout.count()).map(|i| fold_gain(&layout.names[i], layout.azimuth[i], layout.is_lfe[i])).collect()
+            (0..layout.count())
+                .map(|i| fold_gain(&layout.names[i], layout.azimuth[i], layout.is_lfe[i]))
+                .collect()
         };
         StereoFold { gains }
     }
@@ -98,12 +103,24 @@ impl OutputMap {
     pub fn new(channels: usize, mask: u32) -> OutputMap {
         let channels = channels.max(1);
         if channels == 1 {
-            return OutputMap { channels, left: 0, right: 0 };
+            return OutputMap {
+                channels,
+                left: 0,
+                right: 0,
+            };
         }
         match (position(mask, 0x1), position(mask, 0x2)) {
-            (Some(l), Some(r)) if l < channels && r < channels => OutputMap { channels, left: l, right: r },
+            (Some(l), Some(r)) if l < channels && r < channels => OutputMap {
+                channels,
+                left: l,
+                right: r,
+            },
             // No front pair described: the first two channels, as Windows plays stereo.
-            _ => OutputMap { channels, left: 0, right: 1 },
+            _ => OutputMap {
+                channels,
+                left: 0,
+                right: 1,
+            },
         }
     }
 
@@ -131,7 +148,12 @@ impl OutputMap {
         } else if self.channels == 2 {
             "stereo".into()
         } else {
-            format!("left to channel {}, right to channel {}, {} others silent", self.left, self.right, self.channels - 2)
+            format!(
+                "left to channel {}, right to channel {}, {} others silent",
+                self.left,
+                self.right,
+                self.channels - 2
+            )
         }
     }
 }
@@ -184,7 +206,10 @@ mod tests {
         assert_eq!(side.gain(7), (0.0, MINUS_3DB));
         // A single channel plays in both ears at full level.
         assert_eq!(StereoFold::new(&layout(1, 0)).gain(0), (1.0, 1.0));
-        assert_eq!(StereoFold::new(&SpeakerLayout::single(40.0)).gain(0), (1.0, 1.0));
+        assert_eq!(
+            StereoFold::new(&SpeakerLayout::single(40.0)).gain(0),
+            (1.0, 1.0)
+        );
     }
 
     #[test]
@@ -211,10 +236,38 @@ mod tests {
 
     #[test]
     fn output_map_finds_front_pair_and_silences_the_rest() {
-        assert_eq!(OutputMap::new(2, 0x3), OutputMap { channels: 2, left: 0, right: 1 });
-        assert_eq!(OutputMap::new(2, 0), OutputMap { channels: 2, left: 0, right: 1 });
-        assert_eq!(OutputMap::new(6, 0x3F), OutputMap { channels: 6, left: 0, right: 1 });
-        assert_eq!(OutputMap::new(8, 0x63F), OutputMap { channels: 8, left: 0, right: 1 });
+        assert_eq!(
+            OutputMap::new(2, 0x3),
+            OutputMap {
+                channels: 2,
+                left: 0,
+                right: 1
+            }
+        );
+        assert_eq!(
+            OutputMap::new(2, 0),
+            OutputMap {
+                channels: 2,
+                left: 0,
+                right: 1
+            }
+        );
+        assert_eq!(
+            OutputMap::new(6, 0x3F),
+            OutputMap {
+                channels: 6,
+                left: 0,
+                right: 1
+            }
+        );
+        assert_eq!(
+            OutputMap::new(8, 0x63F),
+            OutputMap {
+                channels: 8,
+                left: 0,
+                right: 1
+            }
+        );
         // A mask whose front pair is not first.
         let odd = OutputMap::new(3, 0x4 | 0x100 | 0x3); // FL FR FC BC -> 4 bits, 3 channels
         assert_eq!((odd.left, odd.right), (0, 1));
