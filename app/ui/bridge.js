@@ -123,7 +123,7 @@ window.Bridge = (() => {
     isLfe: [false, false, false, true, false, false, false, false],
   };
   const state = {
-    version: "0.8.2", engine: "rust", engineState: "Idle", recovering: false,
+    version: "0.9.0", engine: "rust", engineState: "Idle", recovering: false,
     isOn: false, isRunning: false, testing: false, directCompare: false, isFixing: false,
     trackerMissing: false, statusText: "Off", statusKind: "idle", error: null, devices,
     outputId: "hp", sourceId: "steam", sourceLayoutText: "Set to 7.1 surround.", canSetUpSurround: false,
@@ -171,7 +171,7 @@ window.Bridge = (() => {
       ["viking-q", "KEMAR with replica ears Q (Viking)", "Viking v2", "dummy head, replica ears", 701, false],
       ["viking-s", "KEMAR with replica ears S (Viking)", "Viking v2", "dummy head, replica ears", 693, false],
     ].map(([id, name, dataset, kind, itdUs, recommended]) => ({ id, name, source: "", dataset, kind, recommended, itdUs, origin: "bundled" }))),
-    layout: layout71, update: { version: "0.8.3", url: "https://github.com/NithishRamamourthy/Soundstage/releases/latest" },
+    layout: layout71, update: { version: "0.9.1", url: "https://github.com/NithishRamamourthy/Soundstage/releases/latest" },
     settings: {
       tracking: true, autoCenter: true, predictionMs: 100, measuredModel: true, earProfile: "mit-kemar", roomPercent: 15, matchDirect: true,
       autoSwitchOutput: true, closeToTray: true, hotkeys: true, checkForUpdates: true, latency: 0, engine: 0,
