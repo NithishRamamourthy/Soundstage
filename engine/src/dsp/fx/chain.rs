@@ -269,6 +269,9 @@ struct Control {
     hpc: Option<Correction>,
     /// Quick A/B: play without the correction (not saved).
     hpc_compare: bool,
+    /// Settings played in place of the stored ones ("Use Soundstage defaults"), while
+    /// `processing` and `room` keep following the user's edits.
+    overlay: Option<(ProcessingConfig, RoomConfig)>,
 }
 
 impl Control {
@@ -277,9 +280,19 @@ impl Control {
         self.chains.iter().filter_map(|w| w.upgrade()).collect()
     }
 
+    /// The processing and room settings that play: the overlay while one is set, else the
+    /// stored ones.
+    fn playing(&self) -> (&ProcessingConfig, &RoomConfig) {
+        match &self.overlay {
+            Some((p, r)) => (p, r),
+            None => (&self.processing, &self.room),
+        }
+    }
+
     fn params_for(&self, rate: u32) -> FxParams {
         let hpc = if self.hpc_compare { None } else { self.hpc.as_ref() };
-        FxParams::compile_with(&self.processing, &self.room, rate as f64, self.ir.is_some(), self.compare, hpc)
+        let (p, r) = self.playing();
+        FxParams::compile_with(p, r, rate as f64, self.ir.is_some(), self.compare, hpc)
     }
 
     fn publish(&mut self) {
@@ -314,7 +327,7 @@ impl FxHandle {
             },
             None => (None, None),
         };
-        let c = Control { processing, room, compare: false, ir, ir_error, chains: Vec::new(), spectrum_on: false, spectrum_gen: 0, hpc: None, hpc_compare: false };
+        let c = Control { processing, room, compare: false, ir, ir_error, chains: Vec::new(), spectrum_on: false, spectrum_gen: 0, hpc: None, hpc_compare: false, overlay: None };
         FxHandle { inner: Arc::new(Mutex::new(c)) }
     }
 
@@ -409,7 +422,30 @@ impl FxHandle {
     /// processing chain on).
     pub fn correction_active(&self) -> bool {
         let c = self.lock();
-        c.hpc.is_some() && !c.hpc_compare && c.processing.enabled
+        c.hpc.is_some() && !c.hpc_compare && c.playing().0.enabled
+    }
+
+    /// Plays `overlay` in place of the stored settings (None: the stored ones again). The
+    /// stored settings keep taking `update`s meanwhile, so nothing the user edits is lost,
+    /// and a loaded impulse response stays loaded (it plays only if the overlay's room
+    /// asks for it).
+    pub fn set_overlay(&self, overlay: Option<(ProcessingConfig, RoomConfig)>) {
+        let mut c = self.lock();
+        let overlay = overlay.map(|(mut p, mut r)| {
+            p.sanitize();
+            r.sanitize();
+            (p, r)
+        });
+        if c.overlay == overlay {
+            return;
+        }
+        c.overlay = overlay;
+        c.publish();
+    }
+
+    /// Whether an overlay plays in place of the stored settings.
+    pub fn overlaid(&self) -> bool {
+        self.lock().overlay.is_some()
     }
 
     pub fn set_compare(&self, on: bool) {
@@ -638,6 +674,29 @@ mod tests {
         let mut r = RoomConfig::default();
         r.apply_preset("Living room").unwrap();
         (p, r)
+    }
+
+    #[test]
+    fn overlay_plays_in_place_of_the_stored_settings() {
+        let (p, r) = everything_on();
+        let h = FxHandle::new(&p, &r);
+        let stored = || h.lock().params_for(48000);
+        let mine = stored();
+        let plain = FxParams::compile(&ProcessingConfig::default(), &RoomConfig::default(), 48000.0, false, false);
+        assert_ne!(mine, plain);
+        h.set_overlay(Some((ProcessingConfig::default(), RoomConfig::default())));
+        assert!(h.overlaid());
+        assert_eq!(stored(), plain, "the overlay plays");
+        // edits made meanwhile are kept, not played
+        let mut p2 = p.clone();
+        p2.width_percent = 70.0;
+        h.update(&p2, &r);
+        assert_eq!(stored(), plain);
+        assert_eq!(h.lock().processing, p2, "the stored settings follow the edit");
+        h.set_overlay(None);
+        assert!(!h.overlaid());
+        let back = stored();
+        assert_eq!(back, FxParams::compile(&p2, &r, 48000.0, false, false), "the user's settings, edit included, play again");
     }
 
     #[test]

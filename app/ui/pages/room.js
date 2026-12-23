@@ -187,8 +187,11 @@
     const ctx = canvas.getContext("2d");
     const vizNote = h("p", { class: "hint rm-viznote" }, "Illustration computed from these settings with the engine's room geometry (image sources up to second order, decay from RT60). It is not a measurement.");
 
+    // While "Use Soundstage defaults" plays (use-defaults.js), say that these settings are kept.
+    const defaultsNote = window.UseDefaults ? window.UseDefaults.banner(api, "room") : null;
     const root = h("div", { class: "pg-room" },
       banner,
+      defaultsNote && defaultsNote.el,
       h("section", { class: "card", "data-search": "room-presets" },
         h("div", { class: "card-head" },
           h("div", null, h("h2", null, "Room acoustics", null /* the shell shows the Preview badge */), nowLine),
@@ -511,6 +514,7 @@
 
     return () => {
       alive = false;
+      if (defaultsNote) defaultsNote.destroy();
       sendSoon.flush();
       sendRoomPercent.flush();
       // Compare is a momentary listening aid: leaving the page plays the room again.

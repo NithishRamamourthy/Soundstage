@@ -132,6 +132,7 @@ calculated figure, not a measurement; **Not implemented**.
 |---|---|
 | A blind listening test that compares ear profiles, scores how well you placed sounds (with confidence ranges) and suggests one only when the results are clear; history kept | Scoring tested offline; hardware testing pending |
 | Headphone correction per model (WH-1000XM4, XM5, XM6): picked from the headphones in use or chosen by hand, its own stage before the limiters, quick A/B, notes when the noise control mode does not match. No measurement data is built in (none found is licensed for redistribution): import a ParametricEQ, FixedBandEQ or GraphicEQ file you obtained, or use the Soundstage EQ | Tested offline; hardware testing pending |
+| *Use Soundstage defaults*: one switch for the default ear profile, room and processing with no headphone correction, keeping every choice you made for when you switch it off; the ear profile, EQ and correction also switch on their own | Tested offline; hardware testing pending |
 
 It helps you choose among the installed profiles; it does not create a personal HRTF.
 

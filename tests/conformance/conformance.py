@@ -735,6 +735,11 @@ def rust_headphone_correction(sb, res):
         ev = after({"cmd": "correction.compare", "on": True}, lambda d: d.get("compare") is True)
         res.add("contract", "correction[rust]: compare plays without the correction", ev is not None and ev["data"].get("active") is False, "")
         after({"cmd": "correction.compare", "on": False}, lambda d: d.get("compare") is False)
+        ev = after({"cmd": "defaults.set", "enabled": True}, lambda d: d.get("defaultsOn") is True)
+        on_ok = ev is not None and ev["data"].get("active") is False and (model(ev, "WH-1000XM5").get("correction") or {}).get("enabled") is True
+        ev = after({"cmd": "defaults.set", "enabled": False}, lambda d: d.get("defaultsOn") is False)
+        res.add("contract", "correction[rust]: Soundstage defaults stop it playing and keep it; off applies it again",
+                on_ok and ev is not None and ev["data"].get("active") is True, "")
         ev = after({"cmd": "correction.set", "enabled": False}, lambda d: (model({"data": d}, "WH-1000XM5").get("correction") or {}).get("enabled") is False)
         res.add("contract", "correction[rust]: switching it off keeps it but stops applying it", ev is not None and ev["data"].get("active") is False, "")
         time.sleep(0.3)
@@ -755,6 +760,86 @@ def rust_headphone_correction(sb, res):
                 f"{len(changed)} correction event(s)")
         ev = after({"cmd": "correction.clear", "model": "WH-1000XM5"}, lambda d: model({"data": d}, "WH-1000XM5").get("correction") is None)
         res.add("contract", "correction[rust]: clear removes the model's correction", ev is not None, "")
+        eng.stop("shutdown")
+    finally:
+        eng.kill()
+
+
+def defaults_switch(sb, which, res):
+    """"Use Soundstage defaults" (defaults.*): the defaults play, the user's sound settings
+    stay stored, edits made meanwhile are kept, and switching it off brings them back. Both
+    engines; the Rust engine also overlays its processing chain."""
+    mine = {"measuredModel": False, "earProfile": "sadie-h3", "roomPercent": 40, "matchDirect": False}
+    seed = dict(SEED)
+    seed.update({"MeasuredModel": False, "EarProfile": "sadie-h3", "RoomPercent": 40.0, "MatchDirect": False})
+    if which == "rust":
+        seed["Processing"] = {"Enabled": True, "WidthPercent": 140.0}
+    sb.write_settings(seed)
+    ud = lambda s: (s or {}).get("useDefaults") or {}
+
+    def reply(eng, rid, cmd):
+        since = eng.mark()
+        eng.send(dict(cmd, id=rid))
+        ev = eng.wait(lambda e: e["type"] == "reply" and e["data"].get("id") == rid, since, 8.0)
+        return ev["data"] if ev else None
+
+    eng = sb.engine(which)
+    try:
+        st = first_state(eng)
+        res.add("contract", f"defaults[{which}]: the state reports the switch, off, with the user's settings in effect",
+                st is not None and ud(st).get("enabled") is False and subset_eq(mine, ud(st).get("effective")),
+                f"{ud(st)}")
+        r = reply(eng, 9101, {"cmd": "defaults.set", "enabled": True})
+        got = eng.barrier()
+        eff = ud(got).get("effective") or {}
+        res.add("contract", f"defaults[{which}]: on plays the defaults and keeps the user's settings",
+                r is not None and r.get("ok") is True and (r.get("result") or {}).get("enabled") is True
+                and eff.get("earProfile") == "mit-kemar" and eff.get("measuredModel") is True and num_eq(eff.get("roomPercent"), 15)
+                and eff.get("matchDirect") is True and subset_eq(mine, got.get("settings")),
+                f"reply {r}, effective {eff}, settings {got and got.get('settings')}")
+        time.sleep(0.3)
+        f = sb.read_settings()
+        kept = f.get("EarProfile") == "sadie-h3" and num_eq(f.get("RoomPercent"), 40) and f.get("MatchDirect") is False and f.get("MeasuredModel") is False
+        if which == "rust":
+            kept = kept and num_eq((f.get("Processing") or {}).get("WidthPercent"), 140)
+        res.add("contract", f"defaults[{which}]: saved as UseDefaults.Enabled, the user's keys unchanged",
+                (f.get("UseDefaults") or {}).get("Enabled") is True and kept, f"UseDefaults {f.get('UseDefaults')}")
+        got, ok = eng.state_after({"cmd": "setSetting", "key": "roomPercent", "value": 55}, lambda s: num_eq(s["settings"]["roomPercent"], 55))
+        res.add("contract", f"defaults[{which}]: a change while on is stored and does not play",
+                ok and num_eq(ud(got)["effective"]["roomPercent"], 15), f"{ud(got).get('effective')}")
+        got, _ = eng.state_after({"cmd": "setSetting", "key": "earProfile", "value": "mit-kemar"}, lambda s: s["settings"]["earProfile"] == "mit-kemar")
+        back = ud(got).get("previousEarProfile")
+        got2, _ = eng.state_after({"cmd": "setSetting", "key": "earProfile", "value": "sadie-h3"}, lambda s: s["settings"]["earProfile"] == "sadie-h3")
+        res.add("contract", f"defaults[{which}]: choosing the default ear profile offers the way back, going back clears it",
+                back == "sadie-h3" and ud(got).get("previousEarProfileName") and ud(got2).get("previousEarProfile") is None,
+                f"after default {back!r}, after back {ud(got2).get('previousEarProfile')!r}")
+        if which == "rust":
+            since = eng.mark()
+            eng.send({"cmd": "fx.get"})
+            ev = eng.wait(lambda e: e["type"] == "fx", since, 8.0)
+            res.add("contract", "defaults[rust]: the fx event says the defaults play and shows the user's chain",
+                    ev is not None and ev["data"].get("defaults") is True and num_eq(ev["data"]["config"].get("widthPercent"), 140),
+                    f"defaults {ev and ev['data'].get('defaults')}, width {ev and ev['data']['config'].get('widthPercent')}")
+        bad = reply(eng, 9102, {"cmd": "defaults.set", "enabled": "yes"})
+        res.add("contract", f"defaults[{which}]: a bad value is refused", bad is not None and bad.get("ok") is False
+                and (bad.get("error") or {}).get("code") == "invalid_argument", f"{bad}")
+        eng.stop("shutdown")
+    finally:
+        eng.kill()
+
+    # The switch is kept between runs, and off brings back everything, the change made meanwhile included.
+    eng = sb.engine(which)
+    try:
+        st = first_state(eng)
+        persisted = ud(st).get("enabled") is True
+        got, ok = eng.state_after({"cmd": "defaults.set", "enabled": False}, lambda s: ud(s).get("enabled") is False)
+        want = dict(mine, roomPercent=55)
+        res.add("contract", f"defaults[{which}]: kept between runs; off plays the user's settings again",
+                persisted and ok and subset_eq(want, ud(got).get("effective")) and subset_eq(want, got.get("settings")),
+                f"persisted {persisted}, effective {ud(got).get('effective')}")
+        info = reply(eng, 9103, {"cmd": "hello", "protocol": 2})
+        caps = ((info or {}).get("result") or {}).get("capabilities") or []
+        res.add("contract", f"defaults[{which}]: engineInfo lists sound.defaults", "sound.defaults" in caps, f"{caps}")
         eng.stop("shutdown")
     finally:
         eng.kill()
@@ -913,6 +998,8 @@ def main():
                 handoff(sb, "classic", "rust", res)
                 classic_keeps_rust_keys(sb, res)
                 rust_headphone_correction(sb, res)
+                defaults_switch(sb, "rust", res)
+                defaults_switch(sb, "classic", res)
         finally:
             sb.cleanup()
 

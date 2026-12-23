@@ -220,6 +220,9 @@ pub fn state_json(fx: &FxHandle, processing: &ProcessingConfig, room_cfg: &RoomC
             "ir": fx.ir_info().map(|i| i.to_json()),
             "irError": fx.ir_error(),
         },
+        // "Use Soundstage defaults" is on: these are the user's settings, kept, while the
+        // defaults play.
+        "defaults": fx.overlaid(),
         "error": error,
         "notice": notice,
     })
@@ -403,7 +406,7 @@ mod tests {
         let r = RoomConfig::default();
         let fx = FxHandle::new(&p, &r);
         let s = state_json(&fx, &p, &r, None, None);
-        for k in ["config", "builtinPresets", "userPresets", "eqCurve", "meters", "spectrumOn", "spectrumFreqs", "room", "running"] {
+        for k in ["config", "builtinPresets", "userPresets", "eqCurve", "meters", "spectrumOn", "spectrumFreqs", "room", "running", "defaults"] {
             assert!(s.get(k).is_some(), "{}", k);
         }
         assert_eq!(s["room"]["mode"], "off");

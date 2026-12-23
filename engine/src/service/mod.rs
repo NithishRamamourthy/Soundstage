@@ -9,6 +9,7 @@ pub mod protocol;
 pub mod profiles;
 pub mod settings;
 pub mod update;
+pub mod use_defaults;
 pub mod validate;
 
 use protocol::{log, protocol_error, Args, CmdError, Code, Line, Request, Responder};

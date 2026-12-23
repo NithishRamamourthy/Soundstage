@@ -264,6 +264,27 @@
   $("earPrev").onclick = () => stepEar(-1);
   $("earNext").onclick = () => stepEar(1);
 
+  // "Use Soundstage defaults" (use-defaults.js): one switch for the default ear profile,
+  // room and processing; the user's own settings stay saved. The ear profile also has its
+  // own shortcut: the default one, then back to the one chosen before.
+  function renderDefaults(s) {
+    const ud = UseDefaults.info(s);
+    $("useDefaultsRow").hidden = !ud;
+    $("useDefaultsNote").hidden = !(ud && ud.enabled);
+    setChecked($("useDefaults"), ud && ud.enabled);
+    if (ud) text("useDefaultsSub", UseDefaults.summary(ud) || "Plays the default sound. Your own choices stay saved.");
+    $("earProfileRow").classList.toggle("defaults-on", !!(ud && ud.enabled));
+    const quick = UseDefaults.earQuick(s);
+    const btn = $("earQuick");
+    btn.hidden = !quick || !s.settings.measuredModel;
+    if (quick) { text("earQuick", quick.label); btn.dataset.id = quick.id; }
+  }
+  $("useDefaults").onchange = (e) => {
+    const on = e.target.checked;
+    UseDefaults.set({ request: B.request, toast }, on).catch(() => { if (state) renderDefaults(state); });
+  };
+  $("earQuick").onclick = () => { const id = $("earQuick").dataset.id; if (id) chooseEar(id); };
+
   // Settings stored by the engine: switches send at once, sliders after a short pause.
   const sendSetting = (key, value) => B.send({ cmd: "setSetting", key, value });
   const sendSettingSoon = debounce(sendSetting, 120);
@@ -379,6 +400,7 @@
     moveLatency(st.latency || 0);
     renderEngine(s);
     renderEarProfiles(s);
+    renderDefaults(s);
 
     renderUpdate();
 

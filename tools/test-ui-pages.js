@@ -3,7 +3,8 @@
 // troubleshooting rules and report privacy, the profiles name and path checks, and the
 // Headphones page's control states (hp-access.js) with the browser preview's devices data
 // (pages/preview-data.js) for each previewed model, automatic switching rule edits, and the
-// Calibration page's headphone correction helpers and preview answers.
+// Calibration page's headphone correction helpers and preview answers, and "Use Soundstage
+// defaults" (use-defaults.js) with the preview's state and answers for it.
 // Node only, no packages: node tools/test-ui-pages.js [path/to/app/ui]
 "use strict";
 const fs = require("fs");
@@ -152,5 +153,54 @@ const pvHrtf = previewFor("WH-1000XM6", false).R["hrtf.list"]();
 ok(pvHrtf.profiles.map((p) => p.id).join() === bundledIds.join(), "preview hrtf.list matches assets/ear-profiles/index.json (" + pvHrtf.profiles.length + " profiles)");
 ok(pvHrtf.profiles.every((p) => { const q = index.profiles.find((x) => x.id === p.id); return !q || (q.name === p.name && q.dataset === p.dataset && !!q.recommended === !!p.recommended && q.itdUs === p.itdUs); }), "preview profile names, datasets, recommendations and ITDs match the index");
 ok(bundledIds.every((id) => bsrc.includes('"' + id + '"')), "bridge.js preview state lists every bundled profile");
+// "Use Soundstage defaults" (use-defaults.js), the preview's state for it (bridge.js) and
+// the preview's fx and correction answers while it is on (preview-data.js).
+vm.runInContext(fs.readFileSync(path.join(ui, "use-defaults.js"), "utf8"), ctxv);
+const U = win.UseDefaults;
+const RUST_COVERS = ["earProfile", "measuredModel", "room", "matchDirect", "processing", "headphoneCorrection"];
+const udState = (over, settings) => ({ settings: Object.assign({ earProfile: "sadie-h3", measuredModel: true }, settings),
+  useDefaults: Object.assign({ enabled: false, covers: RUST_COVERS, defaultEarProfile: "mit-kemar", defaultEarProfileName: "KEMAR dummy head (MIT)", previousEarProfile: null, previousEarProfileName: null }, over) });
+ok(U.info({}) === null && U.info(null) === null && U.earQuick({ settings: { earProfile: "x" } }) === null, "older engine without useDefaults: no switch, no shortcut");
+ok(/default ear profile \(KEMAR dummy head \(MIT\)\)/.test(U.summary(udState().useDefaults)) && /processing chain/.test(U.summary(udState().useDefaults)) && /no headphone correction/.test(U.summary(udState().useDefaults)) && /stay saved/.test(U.summary(udState().useDefaults)), "summary names what plays and that choices are kept");
+const classicUd = udState({ covers: ["earProfile", "measuredModel", "room", "matchDirect"] }).useDefaults;
+ok(!/processing/.test(U.summary(classicUd)) && !/correction/.test(U.summary(classicUd)), "classic engine: summary leaves out what it does not have");
+ok(U.pageNote(udState().useDefaults, "eq") === "" && /not playing/.test(U.pageNote(udState({ enabled: true }).useDefaults, "eq")) && /default room/.test(U.pageNote(udState({ enabled: true }).useDefaults, "room")), "page notes only while on");
+ok(U.pageNote(Object.assign({}, classicUd, { enabled: true }), "eq") === "" && /default ear profile/.test(U.pageNote(Object.assign({}, classicUd, { enabled: true }), "calibration")), "page notes follow what the engine covers");
+let q = U.earQuick(udState());
+ok(q && q.action === "default" && q.id === "mit-kemar" && /KEMAR/.test(q.label), "ear shortcut: use the default");
+q = U.earQuick(udState({ previousEarProfile: "sadie-h3", previousEarProfileName: "Listener 3" }, { earProfile: "mit-kemar" }));
+ok(q && q.action === "back" && q.id === "sadie-h3" && q.label === "Back to Listener 3", "ear shortcut: back to the previous profile");
+ok(U.earQuick(udState({}, { earProfile: "mit-kemar" })) === null, "ear shortcut: none on the default with nothing to go back to");
+let sentDefaults = null;
+U.set({ request: (cmd, args) => { sentDefaults = [cmd, args]; return Promise.resolve({}); } }, 1);
+ok(sentDefaults[0] === "defaults.set" && sentDefaults[1].enabled === true, "set sends defaults.set with a boolean");
+// bridge.js preview
+const bwin = {};
+const bctx = vm.createContext({ window: bwin, location: { search: "" }, console, JSON, Math, Object, Array, String, Number, Promise, Error, URLSearchParams, Map, Set, Date,
+  setTimeout: (fn) => { fn(); return 0; }, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {}, performance: { now: () => 0 } });
+vm.runInContext(fs.readFileSync(path.join(ui, "bridge.js"), "utf8"), bctx);
+const PB = bwin.Bridge;
+let bstate = null;
+PB.on("state", (st) => { bstate = st; });
+PB.send({ cmd: "hello" });
+ok(bstate && bstate.useDefaults && bstate.useDefaults.enabled === false && bstate.useDefaults.effective.earProfile === "mit-kemar", "preview state reports the switch, off");
+PB.send({ cmd: "setSetting", key: "earProfile", value: "sadie-h3" });
+PB.send({ cmd: "setSetting", key: "earProfile", value: "mit-kemar" });
+ok(bstate.useDefaults.previousEarProfile === "sadie-h3" && bstate.useDefaults.previousEarProfileName === "Listener 3", "preview: choosing the default remembers the one before");
+PB.send({ cmd: "setSetting", key: "earProfile", value: "sadie-h3" });
+ok(bstate.useDefaults.previousEarProfile === null, "preview: going back clears it");
+PB.send({ cmd: "setSetting", key: "roomPercent", value: 40 });
+PB.send({ cmd: "defaults.set", enabled: true });
+ok(bstate.useDefaults.enabled && bstate.useDefaults.effective.earProfile === "mit-kemar" && bstate.useDefaults.effective.roomPercent === 15 && bstate.settings.earProfile === "sadie-h3" && bstate.settings.roomPercent === 40, "preview: on plays the defaults and keeps the settings");
+PB.send({ cmd: "defaults.set", enabled: false });
+ok(!bstate.useDefaults.enabled && bstate.useDefaults.effective.earProfile === "sadie-h3" && bstate.useDefaults.effective.roomPercent === 40, "preview: off plays the settings again");
+// preview-data.js follows the state
+const pdSubs = {};
+const pdB = { preview: true, previewResponders: {}, previewModel: "WH-1000XM5", previewEmit: () => {}, on: (t, fn) => { (pdSubs[t] = pdSubs[t] || []).push(fn); return () => {}; }, setPreviewHpGate: () => {} };
+const pdctx = vm.createContext({ window: { Bridge: pdB, HpAccess: HA }, console, JSON, Math, Object, Array, String, Number, setTimeout: (fn) => fn(), clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {}, performance: { now: () => 0 }, Promise, Error, URLSearchParams, Float32Array, Float64Array, Map, Set, Date });
+vm.runInContext(fs.readFileSync(path.join(ui, "pages", "preview-data.js"), "utf8"), pdctx);
+ok(pdB.previewResponders["fx.get"]().defaults === false && pdB.previewResponders["correction.get"]().defaultsOn === false, "preview fx and correction: defaults off");
+(pdSubs.state || []).forEach((fn) => fn({ useDefaults: { enabled: true } }));
+ok(pdB.previewResponders["fx.get"]().defaults === true && pdB.previewResponders["correction.get"]().defaultsOn === true && pdB.previewResponders["correction.get"]().active === false, "preview fx and correction: defaults on, no correction plays");
 console.log(fails ? "test-ui-pages: FAIL (" + fails + ")" : "test-ui-pages: PASS");
 process.exit(fails ? 1 : 0);

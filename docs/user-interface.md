@@ -124,10 +124,35 @@ Actions that cannot be undone ask first, in one dialog: powering off the headpho
 deleting a profile, saving the current settings over a profile, resetting the shortcuts or
 the head-tracking options, replacing an existing file on export or import.
 
+## Use Soundstage defaults
+
+The Spatial audio page's **Sound** card starts with *Use Soundstage defaults*: one switch
+that plays the sound a fresh install has (the default ear profile, room and tone match, a
+fresh Soundstage processing chain with the EQ off, no headphone correction) while every
+choice you made stays saved. Its line lists what it covers for the engine that runs (the
+classic engine covers the ear profile, room and tone match only). While it is on:
+
+- the Sound card says the defaults are playing and that the settings below are your own,
+  kept for later; they stay editable and changes are saved, not played;
+- the Soundstage EQ, Room acoustics and HRTF library pages show a note at the top with a
+  *Use my settings* button that switches the defaults off;
+- the Calibration page has the same switch as its first card, and the headphone correction
+  card says the correction is kept but not applied.
+
+Switching it off plays everything you had, including what you changed in the meantime.
+Each part also has its own control: under the ear profile picker, *Use the default (KEMAR
+dummy head (MIT))* picks the default profile and then turns into *Back to <your profile>*;
+the EQ page keeps its *Processing* and *EQ* switches; the headphone correction keeps its
+on/off switch and the *None* model. A profile you apply never switches the defaults off
+(the switch is not part of a profile). The switch is shared by both engines through
+`UseDefaults` in settings.json ([configuration.md](configuration.md#use-soundstage-defaults));
+an engine without it (`state.useDefaults` absent) shows no switch. The shared code is
+`app/ui/use-defaults.js`.
+
 ## Calibration page: headphone model
 
-The first card of the Calibration page is the headphone correction
-([calibration.md](calibration.md#headphone-correction)):
+After the *Use Soundstage defaults* card (above), the Calibration page shows the headphone
+correction ([calibration.md](calibration.md#headphone-correction)):
 
 - **Model in use**: *Automatic* names what was detected and where (the Windows output
   device or the connected headphones), or says nothing supported was found; or one of the
@@ -144,7 +169,8 @@ The first card of the Calibration page is the headphone correction
   *Measured in* to record the source's noise control mode.
 - **Notes** (amber) for what does not match or cannot be checked: mode not stated, cable
   measurement, a different noise control mode on the connected headphones, a mode that
-  cannot be read on this model, the headphones' own EQ not flat, processing switched off.
+  cannot be read on this model, the headphones' own EQ not flat, processing switched off,
+  Soundstage defaults on (the correction is kept, not applied).
 - **Import**: the absolute path of a `.txt` correction file, the mode it was measured in
   and where it came from (optional). The page checks the path first; the engine checks the
   file line by line and its refusal (with the line number) is shown under the field.
@@ -340,7 +366,8 @@ tracking, diagnostics, health and in-memory profiles. `?model=xm5` (or `xm4`, `w
 model not in the table; default `xm6`) previews other headphones, with the capability table
 from `pages/preview-data.js` and the engine's refusal of unverified controls, so the
 Headphones page's greyed-out state can be seen; `?unverified=1` starts with *Allow unverified
-controls* on (the Devices page switch changes it too). Page modules show a **Preview**
+controls* on (the Devices page switch changes it too), and `?defaults=1` starts with *Use
+Soundstage defaults* on (the preview's `fx` and `correction` answers follow it). Page modules show a **Preview**
 badge. Page workers can add their own preview data in `pages/preview-data.js`, which is
 loaded only in the preview, through two hooks:
 

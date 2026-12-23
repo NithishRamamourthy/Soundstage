@@ -226,6 +226,22 @@ start) or the profile fails to load. The renderer rejects a bundle built for ano
 sample rate (a session that restarted meanwhile); `hrtf.list` reports the counts of
 applied and rejected live switches.
 
+## The default profile and *Use Soundstage defaults*
+
+The default ear profile is the built-in `mit-kemar` (KEMAR dummy head, MIT), as it has
+been since 0.2. Under the Sound card's ear profile picker, *Use the default (KEMAR dummy
+head (MIT))* selects it; the engine then remembers the profile that was selected before
+(`UseDefaults.PreviousEarProfile`) and the button becomes *Back to <name>*. Selecting any
+other profile clears it ([protocol.md](protocol.md#use-soundstage-defaults)).
+
+While *Use Soundstage defaults* is on ([configuration.md](configuration.md#use-soundstage-defaults)),
+the renderer plays `mit-kemar` with measured ear responses whatever is selected: selecting,
+importing with *Use it after importing*, `hrtf.preview` and `calib.apply` change the stored
+choice (which plays once the switch is off) but not what is heard, and this library page
+says so at the top. Switching the defaults on or off switches the profile live like any
+other change (or restarts the session when the measured model changes). Both engines
+follow it; `hrtf.list`'s `selected` stays the stored choice.
+
 ## Protocol: `hrtf.*`
 
 | command | arguments | reply event |
