@@ -11,7 +11,10 @@
 .pg-calibration .pg-calib-seg button.on { color: var(--text); background: var(--panel-hi); }
 .pg-calibration .pg-calib-seg { margin-bottom: 8px; }
 .pg-calibration .pg-calib-profiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 16px; margin: 12px 0 16px; }
-.pg-calibration .pg-calib-profiles.muted { opacity: .55; }
+.pg-calibration .pg-calib-pick { margin: 12px 0 16px; max-height: 360px; overflow-y: auto; padding-right: 4px; }
+.pg-calibration .pg-calib-pick .pg-calib-profiles { margin: 4px 0 10px; }
+.pg-calibration .pg-calib-grouplabel { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }
+.pg-calibration .pg-calib-top { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 13px; }
 .pg-calibration .pg-calib-check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; min-width: 0; }
 .pg-calibration .pg-calib-check span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pg-calibration .pg-calib-check input { accent-color: var(--accent-1); width: 15px; height: 15px; margin: 0; flex: none; }

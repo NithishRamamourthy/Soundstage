@@ -16,20 +16,56 @@ when the data is used in any research or commercial application."
 The samples are unchanged; only the container differs (one binary file instead
 of 368 WAV files). `soundstage-cli --pack-hrtf diffuse.zip <out>` regenerates it.
 
-## SADIE II ear profiles
+## Bundled ear profiles
 
-The packs in `assets/ear-profiles/` (installed as the `ear-profiles` folder) are built
-from the SADIE II Database by the University of York's Audio Lab:
+The packs in `assets/ear-profiles/` (installed as the `ear-profiles` folder) are built by
+`tools/ear-profiles/build.py`, run by the `ear-profiles` workflow, which downloads each
+source file from the dataset's own host and checks it against a pinned SHA-256 (and the
+MD5 Zenodo lists, where it lists one). Changes made to every set: resampled to 48 kHz,
+reduced to one half of the head at 10 to 30 degree spacing (5 degrees between rings for
+the Viking set), diffuse-field equalized, cut to 192 samples and repacked into
+Soundstage's `.hrir` format. `ear-profiles/ATTRIBUTION.txt` ships with them and repeats
+this section; `ear-profiles/index.json` names the dataset and subject of every pack.
+
+### SADIE II (`sadie-*.hrir`)
 
 > C. Armstrong, L. Thresh, D. Murphy and G. Kearney, "A Perceptual Evaluation of
 > Individual and Non-Individual HRTFs: A Case Study of the SADIE II Database",
-> Applied Sciences 8(11), 2029, 2018. https://zenodo.org/records/12092466
+> Applied Sciences 8(11), 2029, 2018. SADIE II Database, Audio Lab, University of
+> York. https://zenodo.org/records/12092466
 
-The database is licensed under the Apache License 2.0; its license text ships as
-`ear-profiles/SADIE-LICENSE.txt`. Changes made: each subject's 48 kHz HRIRs were
-reduced to one half of the head at 10 to 30 degree spacing, diffuse-field equalized,
-cut to 192 samples and repacked, by `tools/ear-profiles/build.py` (run by the
-`ear-profiles` workflow, which checks every download against Zenodo's MD5).
+Licensed under the Apache License 2.0; its license text ships as
+`ear-profiles/SADIE-LICENSE.txt`. All 20 subjects (18 listeners, the KEMAR and
+Neumann KU 100 dummy heads).
+
+### HUTUBS (`hutubs-*.hrir`)
+
+> F. Brinkmann, M. Dinakaran, R. Pelzer, P. Grosche, D. Voss and S. Weinzierl, "A
+> cross-evaluated database of measured and simulated HRTFs including 3D head meshes,
+> anthropometric features, and headphone impulse responses", J. Audio Eng. Soc.
+> 67(9), 705-718, 2019. The HUTUBS head-related transfer function (HRTF) database,
+> Technische Universität Berlin, 2019. https://doi.org/10.14279/depositonce-8487
+
+Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0,
+https://creativecommons.org/licenses/by/4.0/). Used: the measured HRIRs of the FABIAN
+dummy head (pp1) and of nine listeners (pp7, pp10, pp24, pp27, pp44, pp68, pp71, pp81,
+pp85). The converted packs are licensed under CC BY 4.0 as well.
+
+### Viking HRTF dataset v2 (`viking-*.hrir`)
+
+> S. Spagnol, R. Miccini and R. Unnthorsson, "The Viking HRTF dataset v2", Zenodo,
+> 2020. https://doi.org/10.5281/zenodo.4160401 (first described in S. Spagnol,
+> K. B. Purkhús, S. K. Björnsson and R. Unnthórsson, "The Viking HRTF dataset",
+> Proc. 16th Sound and Music Computing Conference, 2019). Aalborg University and
+> University of Iceland.
+
+Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0,
+https://creativecommons.org/licenses/by/4.0/). Used: the KEMAR measurements with its
+standard large pinnae (T) and with eight pairs of replica pinnae (C, F, H, I, N, O, Q,
+S). The converted packs are licensed under CC BY 4.0 as well.
+
+No endorsement of Soundstage by the authors of these datasets or their institutions is
+implied.
 
 ## sony-head-tracker
 

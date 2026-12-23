@@ -39,14 +39,45 @@ namespace Soundstage.Tests
         }
 
         [Fact]
-        public void RepositoryListsTwentyOneProfilesWithTheBuiltInFirst()
+        public void RepositoryListsEveryIndexedProfileWithTheBuiltInFirst()
         {
             var list = EarProfiles.List();
-            Assert.Equal(21, list.Count);
+            using var index = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Repo.EarProfileFolder, "index.json")));
+            int indexed = index.RootElement.GetProperty("profiles").GetArrayLength();
+            Assert.True(indexed >= 39, "SADIE II, HUTUBS and Viking packs expected");
+            Assert.Equal(indexed + 1, list.Count);
             Assert.Equal(EarProfiles.BuiltIn, list[0].Id);
             Assert.Equal("KEMAR dummy head (MIT)", list[0].Name);
             Assert.Equal(list.Count, list.Select(p => p.Id).Distinct().Count());
+            Assert.Equal(list.Count, list.Select(p => p.Name).Distinct().Count());
             Assert.All(list, p => Assert.False(string.IsNullOrWhiteSpace(p.Name)));
+        }
+
+        [Fact]
+        public void EarlierProfileIdsKeepTheirPlaceAndNames()
+        {
+            // Settings files store these ids; the SADIE II list keeps its ids, names and order.
+            var list = EarProfiles.List();
+            Assert.Equal("sadie-d1", list[1].Id);
+            Assert.Equal("Neumann KU 100 dummy head", list[2].Name);
+            for (int n = 3; n <= 20; n++)
+                Assert.Equal("Listener " + n, EarProfiles.Find("sadie-h" + n).Name);
+        }
+
+        [Fact]
+        public void GroupingMetadataIsRead()
+        {
+            var list = EarProfiles.List();
+            Assert.True(list[0].Recommended);
+            Assert.Equal("builtIn", list[0].Origin);
+            var rec = list.Where(p => p.Recommended).Select(p => p.Id).ToArray();
+            Assert.Equal(new[] { EarProfiles.BuiltIn, "sadie-d2", "hutubs-pp1", "viking-t" }, rec);
+            Assert.All(list, p => Assert.False(string.IsNullOrEmpty(p.Dataset), p.Id));
+            Assert.All(list, p => Assert.InRange(p.ItdUs, 400, 1000));
+            Assert.Equal("HUTUBS", EarProfiles.Find("hutubs-pp1").Dataset);
+            Assert.Equal("dummy head", EarProfiles.Find("hutubs-pp1").Kind);
+            Assert.Equal("listener", EarProfiles.Find("sadie-h3").Kind);
+            Assert.All(list.Skip(1), p => Assert.Equal("bundled", p.Origin));
         }
 
         [Fact]

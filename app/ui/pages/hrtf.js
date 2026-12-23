@@ -1,5 +1,7 @@
 // HRTF library: the ear profiles the Rust engine knows (built in, bundled, user), with
-// their metadata, attribution and licence; search and filters; side-by-side comparison
+// their metadata, attribution and licence, grouped like the Sound card's dropdown
+// (recommended first, then by dataset; ear-groups.js); search, filters and a head-size
+// sort; side-by-side comparison
 // with a quick A/B listen; preview; choosing the profile; importing a .hrir pack after
 // validating it; exporting; removing user profiles. Everything shown comes from the
 // engine (hrtf.list and the replies of hrtf.validate / import / export).
@@ -58,6 +60,8 @@
     let query = "";
     let originFilter = "all";
     let datasetFilter = "";
+    let kindFilter = "all";
+    let sortBy = "groups";
     let previewing = null;      // { id, before } while the preview plays
     let validated = null;       // { path, pack } after a successful validation
     let inflight = 0;
@@ -71,6 +75,12 @@
     originSel.addEventListener("change", () => { originFilter = originSel.value; renderList(); });
     const datasetSel = h("select", { "aria-label": "Filter by dataset" });
     datasetSel.addEventListener("change", () => { datasetFilter = datasetSel.value; renderList(); });
+    const kindSel = h("select", { "aria-label": "Filter by kind" }, h("option", { value: "all" }, "Dummy heads and listeners"), h("option", { value: "dummy" }, "Dummy heads"), h("option", { value: "listener" }, "Listeners"));
+    kindSel.value = "all";
+    kindSel.addEventListener("change", () => { kindFilter = kindSel.value; renderList(); });
+    const sortSel = h("select", { "aria-label": "Order" }, h("option", { value: "groups" }, "Grouped"), h("option", { value: "head" }, "Head size, small to large"));
+    sortSel.value = "groups";
+    sortSel.addEventListener("change", () => { sortBy = sortSel.value; renderList(); });
     const list = h("div", { class: "hr-list", role: "listbox", "aria-label": "Ear profiles" });
     const countLine = h("p", { class: "hint hr-count" });
     const detail = h("div", { class: "hr-detail" });
@@ -99,13 +109,13 @@
         h("section", { class: "card hr-listcard", "data-search": "hrtf-list" },
           h("div", { class: "card-head" }, h("div", null, h("h2", null, "Ear profiles", null /* the shell shows the Preview badge */), h("p", { class: "hint", text: "HRTF sets the measured renderer can use." }))),
           search,
-          h("div", { class: "hr-filters" }, h("div", { class: "select-wrap compact" }, originSel), h("div", { class: "select-wrap compact" }, datasetSel)),
+          h("div", { class: "hr-filters" }, h("div", { class: "select-wrap compact" }, originSel), h("div", { class: "select-wrap compact" }, datasetSel), h("div", { class: "select-wrap compact" }, kindSel), h("div", { class: "select-wrap compact" }, sortSel)),
           countLine, list, libLine),
         h("div", { class: "hr-col" },
           h("section", { class: "card", "data-search": "hrtf-detail" }, detail),
           h("section", { class: "card", "data-search": "hrtf-compare" }, h("div", { class: "card-head" }, h("div", null, h("h2", { text: "Compare" }), h("p", { class: "hint", text: "Pick A and B in the list (the A and B buttons on each row)." }))), compareBox),
           h("section", { class: "card", "data-search": "hrtf-import" },
-            h("div", { class: "card-head" }, h("div", null, h("h2", { text: "Import a profile" }), h("p", { class: "hint", text: "Soundstage pack format (SSHR, .hrir). SOFA files must be converted first (tools/ear-profiles/build.py does this for SADIE II). The pack is checked before anything is copied." }))),
+            h("div", { class: "card-head" }, h("div", null, h("h2", { text: "Import a profile" }), h("p", { class: "hint", text: "Soundstage pack format (SSHR, .hrir). SOFA files must be converted first (tools/ear-profiles/build.py does this for the bundled sets). The pack is checked before anything is copied." }))),
             h("div", { class: "hr-row" }, impPath.el, validateBtn),
             valBox,
             h("div", { class: "hr-meta" }, meta.name.el, meta.dataset.el, meta.subject.el, meta.licence.el, meta.sourceUrl.el, meta.attribution.el),
@@ -255,29 +265,45 @@
       datasetFilter = sets.includes(keep) ? keep : "";
       datasetSel.value = datasetFilter;
     }
+    const isDummy = (p) => /dummy/i.test(p.kind || "") || (!p.kind && /dummy head/i.test(p.name || ""));
     function matches(p) {
       if (originFilter !== "all" && p.origin !== originFilter) return false;
       if (datasetFilter && p.dataset !== datasetFilter) return false;
+      if (kindFilter === "dummy" && !isDummy(p)) return false;
+      if (kindFilter === "listener" && isDummy(p)) return false;
       if (!query) return true;
-      return [p.name, p.id, p.dataset, p.subject, p.licence, p.source].some((v) => v && String(v).toLowerCase().includes(query));
+      return [p.name, p.id, p.dataset, p.subject, p.licence, p.source, p.kind].some((v) => v && String(v).toLowerCase().includes(query));
+    }
+    function headText(p) {
+      if (!(p.itdUs > 0)) return "";
+      const size = EarGroups.headSize(p, lib ? lib.profiles : []);
+      const note = { smaller: "smaller head than most here", larger: "larger head than most here", average: "about average here" }[size];
+      return `${p.itdUs} µs` + (note ? ` (${note})` : "");
     }
     function renderList() {
       list.textContent = "";
       if (!lib) return;
       const shown = lib.profiles.filter(matches);
       countLine.textContent = `${shown.length} of ${lib.profiles.length} profile${lib.profiles.length === 1 ? "" : "s"}`;
-      for (const p of shown) {
-        const inUse = lib.selected === p.id;
-        const row = h("div", { class: "hr-item" + (p.id === detailId ? " open" : "") + (inUse ? " inuse" : ""), role: "option", "aria-selected": p.id === detailId ? "true" : "false" },
-          h("button", { type: "button", class: "hr-itemmain", "aria-label": `${p.name}, ${p.dataset || "no dataset"}${inUse ? ", in use" : ""}`, onclick: () => { detailId = p.id; renderList(); renderDetail(); } },
-            h("span", { class: "hr-itemname" }, p.name, inUse ? h("span", { class: "hr-inuse", text: "In use" }) : null),
-            h("span", { class: "hr-itemsub", text: [p.dataset, p.subject].filter(Boolean).join(" · ") || p.id })),
-          h("span", { class: "hr-origin hr-o-" + p.origin, text: ORIGIN_LABEL[p.origin] || p.origin }),
-          h("button", { type: "button", class: "hr-ab" + (compare.a === p.id ? " on" : ""), "aria-pressed": compare.a === p.id ? "true" : "false", "aria-label": `Compare ${p.name} as A`, onclick: () => setCompare("a", p.id) }, "A"),
-          h("button", { type: "button", class: "hr-ab" + (compare.b === p.id ? " on" : ""), "aria-pressed": compare.b === p.id ? "true" : "false", "aria-label": `Compare ${p.name} as B`, onclick: () => setCompare("b", p.id) }, "B"));
-        list.append(row);
+      const sections = sortBy === "head"
+        ? [{ key: "head", label: "", items: shown.filter((p) => p.itdUs > 0).sort((a, b) => a.itdUs - b.itdUs || a.name.localeCompare(b.name)).concat(shown.filter((p) => !(p.itdUs > 0))) }]
+        : EarGroups.group(shown);
+      for (const g of sections) {
+        if (g.label) list.append(h("div", { class: "hr-group", role: "presentation" }, h("span", { class: "hr-grouplabel", text: `${g.label} (${g.items.length})` }), g.hint ? h("span", { class: "hr-grouphint", text: g.hint }) : null));
+        for (const p of g.items) renderRow(p);
       }
       if (!shown.length) list.append(h("p", { class: "hint hr-none", text: "No profile matches." }));
+    }
+    function renderRow(p) {
+      const inUse = lib.selected === p.id;
+      const row = h("div", { class: "hr-item" + (p.id === detailId ? " open" : "") + (inUse ? " inuse" : ""), role: "option", "aria-selected": p.id === detailId ? "true" : "false" },
+        h("button", { type: "button", class: "hr-itemmain", "aria-label": `${p.name}, ${p.dataset || "no dataset"}${inUse ? ", in use" : ""}`, onclick: () => { detailId = p.id; renderList(); renderDetail(); } },
+          h("span", { class: "hr-itemname" }, p.name, inUse ? h("span", { class: "hr-inuse", text: "In use" }) : null),
+          h("span", { class: "hr-itemsub", text: [p.dataset, p.subject, sortBy === "head" && p.itdUs > 0 ? p.itdUs + " µs" : ""].filter(Boolean).join(" · ") || p.id })),
+        h("span", { class: "hr-origin hr-o-" + p.origin, text: ORIGIN_LABEL[p.origin] || p.origin }),
+        h("button", { type: "button", class: "hr-ab" + (compare.a === p.id ? " on" : ""), "aria-pressed": compare.a === p.id ? "true" : "false", "aria-label": `Compare ${p.name} as A`, onclick: () => setCompare("a", p.id) }, "A"),
+        h("button", { type: "button", class: "hr-ab" + (compare.b === p.id ? " on" : ""), "aria-pressed": compare.b === p.id ? "true" : "false", "aria-label": `Compare ${p.name} as B`, onclick: () => setCompare("b", p.id) }, "B"));
+      list.append(row);
     }
     function setCompare(k, id) {
       compare[k] = compare[k] === id ? null : id;
@@ -309,7 +335,9 @@
           p.origin === "user" ? h("button", { type: "button", class: "btn small danger", disabled: off, onclick: () => removeProfile(p) }, "Remove") : null),
         previewing ? h("p", { class: "hint hr-prevnote", text: "Preview switches the ear profile in use (it is saved) and plays the test sound through it." }) : null,
         h("div", { class: "hr-kv" },
-          kv("Dataset", p.dataset), kv("Subject", p.subject), kv("Source", p.source), kv("Licence", p.licence),
+          kv("Dataset", p.dataset), kv("Subject", p.subject), kv("Kind", p.kind), kv("Source", p.source), kv("Licence", p.licence),
+          kv("Head width cue (ITD at 90°)", headText(p)),
+          kv("Measured", measuredText(p)),
           kv("Sample rate", p.sampleRate ? p.sampleRate + " Hz" : ""), kv("Directions", p.directions ? `${p.directions} on ${p.rings} rings` : ""), kv("Taps", p.taps),
           kv("Version", p.version ? `${p.version} (pack format ${p.formatVersion})` : ""), kv("SHA-256", p.sha256, true)),
         p.sourceUrl ? h("div", { class: "hr-url" }, h("span", { class: "field-label", text: "Source URL" }), h("div", { class: "hr-urlrow" }, h("span", { class: "hr-urltext", text: p.sourceUrl }), copyBtn(p.sourceUrl))) : null,
@@ -318,6 +346,10 @@
           h("div", { class: "hr-row" }, exportPath, h("button", { type: "button", class: "btn small", disabled: off, onclick: () => exportProfile(p.id, api.cleanPath(exportPath.value), overwrite.checked) }, "Export")),
           h("label", { class: "hr-check" }, overwrite, h("span", { text: "Replace an existing file" })))];
       for (const n of parts) if (n) detail.append(n);
+    }
+    function measuredText(p) {
+      const parts = [p.measuredRate ? (p.measuredRate / 1000).toFixed(1).replace(/\.0$/, "") + " kHz" : "", p.measuredDirections ? p.measuredDirections + " directions" : "", p.distanceM ? p.distanceM + " m away" : ""].filter(Boolean);
+      return parts.join(", ");
     }
     function copyBtn(text) {
       return h("button", { type: "button", class: "btn small ghost", onclick: () => {
@@ -334,7 +366,8 @@
         return;
       }
       const rows = [
-        ["Name", (p) => p.name], ["Origin", (p) => ORIGIN_LABEL[p.origin] || p.origin], ["Dataset", (p) => p.dataset], ["Subject", (p) => p.subject], ["Licence", (p) => p.licence],
+        ["Name", (p) => p.name], ["Origin", (p) => ORIGIN_LABEL[p.origin] || p.origin], ["Dataset", (p) => p.dataset], ["Subject", (p) => p.subject], ["Kind", (p) => p.kind], ["Licence", (p) => p.licence],
+        ["ITD at 90°", (p) => (p.itdUs ? p.itdUs + " µs" : "")], ["Measured", (p) => measuredText(p)],
         ["Sample rate", (p) => (p.sampleRate ? p.sampleRate + " Hz" : "")], ["Rings", (p) => p.rings], ["Directions", (p) => p.directions], ["Taps", (p) => p.taps],
         ["Version", (p) => p.version], ["Pack format", (p) => p.formatVersion], ["SHA-256", (p) => (p.sha256 ? p.sha256.slice(0, 16) + "…" : "")],
       ];
@@ -386,7 +419,7 @@
   window.SoundstagePages[NAME] = {
     title: "HRTF library",
     search: [
-      { label: "Ear profiles (HRTF library)", keywords: ["hrtf", "hrir", "ear profile", "kemar", "sadie", "dummy head"], anchor: "hrtf-list" },
+      { label: "Ear profiles (HRTF library)", keywords: ["hrtf", "hrir", "ear profile", "kemar", "sadie", "hutubs", "viking", "fabian", "ku 100", "dummy head", "recommended", "head size"], anchor: "hrtf-list" },
       { label: "Ear profile attribution and licence", keywords: ["licence", "license", "attribution", "source", "checksum", "sha-256"], anchor: "hrtf-detail" },
       { label: "Compare ear profiles", keywords: ["compare", "a/b", "listen"], anchor: "hrtf-compare" },
       { label: "Import an ear profile", keywords: ["import hrtf", "validate", "sofa", "pack"], anchor: "hrtf-import" },

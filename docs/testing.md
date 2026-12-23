@@ -55,7 +55,7 @@ test project compiles the engine's source files into the test assembly instead o
 referencing the project. Adding `<InternalsVisibleTo Include="Soundstage.Tests" />` to
 `Soundstage.Engine.csproj` would allow a normal project reference later.
 
-Result on 22 December 2026 (Linux, main after 0.8.0): 76 passed, 1 skipped, about 4 seconds.
+Result on 23 December 2026 (Linux, with the 40 ear profiles): 84 passed, 1 skipped, about 4 seconds.
 
 ## Cross-engine conformance
 
@@ -70,7 +70,7 @@ with `--parity fail` (the default) and only warn with `--parity warn`, which CI 
 the Rust engine's renderer changed in 0.6.0 and the classic one did not. Full description, tolerances, intentional
 differences and known divergences: [tests/conformance/README.md](../tests/conformance/README.md).
 
-Result on 22 December 2026 (Linux, main after 0.8.0, `--parity warn`): 147 checks passed, 6 parity
+Result on 23 December 2026 (Linux, with the 40 ear profiles, `--parity warn`): 148 checks passed, 6 parity
 warnings, and 3 known divergences (XFAIL, all from the `setSetting` rounding difference).
 Five warnings are self-test figures of the measured renderer, which differ because the Rust
 renderer changed in 0.6.0; the sixth is the status after turning spatial audio on without
