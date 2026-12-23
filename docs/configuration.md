@@ -41,7 +41,7 @@ file in the same folder, then renamed over the old one), so a crash never leaves
 | `CloseToTray` | bool | true | Closing the window keeps Soundstage running in the tray. |
 | `Hotkeys` | bool | true | Ctrl+Alt+S / R / N system-wide shortcuts. |
 | `SpatialOn` | bool | false | The user left spatial audio on; it resumes when the app or headphones come back. |
-| `PreviousOutputId` | string or null | null | What Windows played to before Soundstage switched it. |
+| `PreviousOutputId` | string or null | null | What Windows played to before Soundstage switched it. **Keep** in the Windows output notice sets it to the kept output; **Switch back** leaves it unchanged. |
 | `Latency` | number | 0 | 0 lowest delay, 1 balanced, 2 safest. |
 | `CheckForUpdates` | bool | true | Ask GitHub for a newer release at startup. |
 | `Engine` | number | 0 | Which engine the app starts: 0 Rust, 1 classic. |

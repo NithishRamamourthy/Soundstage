@@ -64,6 +64,7 @@ const CAPABILITIES: &[&str] = &[
     "calibration.history",
     "calibration.headphoneCorrection",
     "sound.defaults",
+    "output.switchBack",
     "mixer.sessions",
     "mixer.groups",
 ];
@@ -551,6 +552,7 @@ fn spec(cmd: &str) -> Option<Spec> {
         "calib.apply" => &[("profile", Str, true), ("runId", Str, false)],
         "defaults.get" => &[],
         "defaults.set" => &[("enabled", Bool, true)],
+        "output.switchBack" | "output.keep" => &[],
         "mixer.list" => &[],
         "mixer.subscribe" => &[("on", Bool, true)],
         "mixer.setVolume" => &[("pid", Num, false), ("sessionKey", Str, false), ("volume", Num, true)],
@@ -847,8 +849,9 @@ mod tests {
     #[test]
     fn capabilities_name_the_v2_features() {
         let c = capabilities();
-        for f in ["protocol.ids", "settings.schema", "profiles"] {
+        for f in ["protocol.ids", "settings.schema", "profiles", "output.switchBack"] {
             assert!(c.contains(&f));
         }
+        assert!(is_known("output.switchBack") && is_known("output.keep"));
     }
 }

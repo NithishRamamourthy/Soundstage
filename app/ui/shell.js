@@ -62,20 +62,38 @@ window.Shell = (() => {
   const capabilities = () => (latest.engineInfo && Array.isArray(latest.engineInfo.capabilities) ? latest.engineInfo.capabilities.slice() : []);
 
   // ---------------------------------------------------------------------- toasts
-  /** Shows a short message. kind: "" | "ok" | "warn" | "error". Errors stay longer and can be closed. */
-  function toast(message, kind = "") {
+  /**
+   * Shows a short message. kind: "" | "ok" | "warn" | "error". Errors stay longer and can be closed.
+   * opts (optional): { key, actions: [{ label, onclick, primary }], sticky }. A toast with a key
+   * replaces the one showing with the same key and can be taken down with dismissToast(key);
+   * an action button closes the toast and runs its onclick; a sticky toast stays until closed.
+   */
+  function toast(message, kind = "", opts) {
     message = String(message == null ? "" : message);
     if (!message) return;
+    const o = opts || {};
     const box = $("toasts");
-    const same = $$(".toast", box).find((t) => t.dataset.msg === message && !t.classList.contains("out"));
+    if (o.key) dismissToast(o.key);
+    const same = !o.key && $$(".toast", box).find((t) => t.dataset.msg === message && !t.dataset.key && !t.classList.contains("out"));
     if (same) { same.classList.remove("bump"); void same.offsetWidth; same.classList.add("bump"); clearTimeout(+same.dataset.timer); same.dataset.timer = String(setTimeout(() => dismiss(same), life(kind))); return; }
     const el = h("div", { class: "toast " + kind, role: kind === "error" ? "alert" : "status" }, h("span", { class: "toast-text", text: message }));
     el.dataset.msg = message;
+    if (o.key) el.dataset.key = o.key;
+    const actions = Array.isArray(o.actions) ? o.actions.filter((x) => x && x.label) : [];
+    if (actions.length) {
+      el.classList.add("has-actions");
+      el.append(h("div", { class: "toast-actions" }, actions.map((x) =>
+        h("button", { class: "btn small" + (x.primary ? "" : " ghost"), type: "button", onclick: () => { dismiss(el); if (typeof x.onclick === "function") x.onclick(); } }, x.label))));
+    }
     const close = h("button", { class: "toast-close", "aria-label": "Close", onclick: () => dismiss(el) }, "×");
     el.append(close);
     box.appendChild(el);
     while (box.children.length > 4) box.firstElementChild.remove();
-    el.dataset.timer = String(setTimeout(() => dismiss(el), life(kind)));
+    if (!o.sticky) el.dataset.timer = String(setTimeout(() => dismiss(el), life(kind)));
+  }
+  /** Takes down the toast shown with this key, if any. */
+  function dismissToast(key) {
+    for (const t of $$(".toast", $("toasts"))) if (t.dataset.key === key) { clearTimeout(+t.dataset.timer); dismiss(t); }
   }
   const life = (kind) => (kind === "error" ? 8000 : kind === "warn" ? 6000 : 4200);
   function dismiss(el) {
@@ -202,6 +220,7 @@ window.Shell = (() => {
       capabilities,
       has: (cap) => capabilities().includes(cap),
       toast,
+      dismissToast,
       confirm,
       navigate,
       preview: !!B.preview,
@@ -859,5 +878,5 @@ window.Shell = (() => {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else setTimeout(start, 0);
 
-  return { toast, confirm, navigate, onShow, shortcutLabel, h, store, pages: () => Object.keys(pages).filter((n) => pages[n].nav && !pages[n].nav.hidden), current: () => current };
+  return { toast, dismissToast, confirm, navigate, onShow, shortcutLabel, h, store, pages: () => Object.keys(pages).filter((n) => pages[n].nav && !pages[n].nav.hidden), current: () => current };
 })();
