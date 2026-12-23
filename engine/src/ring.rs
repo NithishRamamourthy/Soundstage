@@ -58,15 +58,32 @@ pub struct BufferConfig {
 
 impl Default for BufferConfig {
     fn default() -> Self {
-        BufferConfig { queue_ms: 0.0, max_queue_ms: 0.0, output_ms: 0.0, adaptive: true }
+        BufferConfig {
+            queue_ms: 0.0,
+            max_queue_ms: 0.0,
+            output_ms: 0.0,
+            adaptive: true,
+        }
     }
 }
 
 impl BufferConfig {
     /// Applies the values given (None leaves a field as it is). Sizes of 0 or less go
     /// back to the mode's size; others are kept within the allowed range.
-    pub fn apply(&mut self, queue_ms: Option<f64>, max_queue_ms: Option<f64>, output_ms: Option<f64>, adaptive: Option<bool>) {
-        let size = |v: f64, range: (f64, f64)| if v.is_finite() && v > 0.0 { (v.clamp(range.0, range.1) * 10.0).round() / 10.0 } else { 0.0 };
+    pub fn apply(
+        &mut self,
+        queue_ms: Option<f64>,
+        max_queue_ms: Option<f64>,
+        output_ms: Option<f64>,
+        adaptive: Option<bool>,
+    ) {
+        let size = |v: f64, range: (f64, f64)| {
+            if v.is_finite() && v > 0.0 {
+                (v.clamp(range.0, range.1) * 10.0).round() / 10.0
+            } else {
+                0.0
+            }
+        };
         if let Some(v) = queue_ms {
             self.queue_ms = size(v, QUEUE_MS_RANGE);
         }
@@ -111,9 +128,24 @@ pub struct LatencyPlan {
 impl LatencyPlan {
     pub fn for_mode(mode: LatencyMode) -> Self {
         match mode {
-            LatencyMode::Safest => LatencyPlan { ring_ms: 35.0, ring_max_ms: 60.0, output_ms: 30.0, adaptive: true },
-            LatencyMode::Balanced => LatencyPlan { ring_ms: 18.0, ring_max_ms: 45.0, output_ms: 15.0, adaptive: true },
-            LatencyMode::Lowest => LatencyPlan { ring_ms: 8.0, ring_max_ms: 35.0, output_ms: 10.0, adaptive: true },
+            LatencyMode::Safest => LatencyPlan {
+                ring_ms: 35.0,
+                ring_max_ms: 60.0,
+                output_ms: 30.0,
+                adaptive: true,
+            },
+            LatencyMode::Balanced => LatencyPlan {
+                ring_ms: 18.0,
+                ring_max_ms: 45.0,
+                output_ms: 15.0,
+                adaptive: true,
+            },
+            LatencyMode::Lowest => LatencyPlan {
+                ring_ms: 8.0,
+                ring_max_ms: 35.0,
+                output_ms: 10.0,
+                adaptive: true,
+            },
         }
     }
 
@@ -121,9 +153,16 @@ impl LatencyPlan {
     pub fn resolve(mode: LatencyMode, cfg: &BufferConfig) -> Self {
         let base = LatencyPlan::for_mode(mode);
         let ring_ms = custom(cfg.queue_ms, QUEUE_MS_RANGE).unwrap_or(base.ring_ms);
-        let ring_max_ms = custom(cfg.max_queue_ms, (QUEUE_MS_RANGE.0, MAX_QUEUE_MS_LIMIT)).unwrap_or(base.ring_max_ms).max(ring_ms);
+        let ring_max_ms = custom(cfg.max_queue_ms, (QUEUE_MS_RANGE.0, MAX_QUEUE_MS_LIMIT))
+            .unwrap_or(base.ring_max_ms)
+            .max(ring_ms);
         let output_ms = custom(cfg.output_ms, OUTPUT_MS_RANGE).unwrap_or(base.output_ms);
-        LatencyPlan { ring_ms, ring_max_ms, output_ms, adaptive: cfg.adaptive }
+        LatencyPlan {
+            ring_ms,
+            ring_max_ms,
+            output_ms,
+            adaptive: cfg.adaptive,
+        }
     }
 }
 
@@ -311,7 +350,8 @@ impl StereoRing {
         }
         let frames = frames.min(stereo.len() / 2);
         let c = self.chunk.load(Ordering::Relaxed) as usize;
-        self.chunk.store(frames.max(c - c / 64) as u32, Ordering::Relaxed);
+        self.chunk
+            .store(frames.max(c - c / 64) as u32, Ordering::Relaxed);
         let w = self.written.load(Ordering::Relaxed);
         let r = self.consumed.load(Ordering::Acquire);
         let used = w.saturating_sub(r) as usize;
@@ -325,14 +365,22 @@ impl StereoRing {
         self.written.store(w + n as u64, Ordering::Release);
         if n < frames {
             self.overruns.fetch_add(1, Ordering::Relaxed);
-            self.dropped_frames.fetch_add((frames - n) as u64, Ordering::Relaxed);
+            self.dropped_frames
+                .fetch_add((frames - n) as u64, Ordering::Relaxed);
         }
         self.writer_busy.store(false, Ordering::Release);
     }
 
     /// Fills `frames` output frames; `base_ratio` is input rate / output rate. Left and
     /// right go to the first two channels and any others are silenced.
-    pub fn read(&self, dst: &mut [f32], frames: usize, dst_channels: usize, base_ratio: f64, input_rate: u32) {
+    pub fn read(
+        &self,
+        dst: &mut [f32],
+        frames: usize,
+        dst_channels: usize,
+        base_ratio: f64,
+        input_rate: u32,
+    ) {
         let ch = dst_channels.max(1);
         let frames = frames.min(dst.len() / ch);
         self.read_with(frames, base_ratio, input_rate, |f, l, r| {
@@ -348,7 +396,13 @@ impl StereoRing {
     }
 
     /// Produces `frames` output frames, handing each (index, left, right) to `sink`.
-    pub fn read_with(&self, frames: usize, base_ratio: f64, input_rate: u32, mut sink: impl FnMut(usize, f32, f32)) {
+    pub fn read_with(
+        &self,
+        frames: usize,
+        base_ratio: f64,
+        input_rate: u32,
+        mut sink: impl FnMut(usize, f32, f32),
+    ) {
         if self.reader_busy.swap(true, Ordering::Acquire) {
             self.misuse.fetch_add(1, Ordering::Relaxed);
             for f in 0..frames {
@@ -369,12 +423,14 @@ impl StereoRing {
             rpos += drop as u64;
             count -= drop;
             s.fill_avg = count as f64;
-            self.skipped_frames.fetch_add(drop as u64, Ordering::Relaxed);
+            self.skipped_frames
+                .fetch_add(drop as u64, Ordering::Relaxed);
         }
         s.fill_avg = 0.99 * s.fill_avg + 0.01 * count as f64;
         let rate = input_rate.max(1) as f64;
         let eps = (0.2 * (s.fill_avg - target as f64) / rate).clamp(-0.005, 0.005);
-        self.epsilon_bits.store((eps as f32).to_bits(), Ordering::Relaxed);
+        self.epsilon_bits
+            .store((eps as f32).to_bits(), Ordering::Relaxed);
         let ratio = base_ratio * (1.0 + eps);
         let chunk = self.chunk.load(Ordering::Relaxed) as usize;
         let half = self.kernel.half();
@@ -406,7 +462,11 @@ impl StereoRing {
                     s.fade_out = FADE_FRAMES;
                     self.underruns.fetch_add(1, Ordering::Relaxed);
                     let burst = (s.since_underrun_out as f64) < BURST_SECS * out_rate;
-                    let step = if burst { 2 * self.grow_step } else { self.grow_step };
+                    let step = if burst {
+                        2 * self.grow_step
+                    } else {
+                        self.grow_step
+                    };
                     let max = self.max_target_frames();
                     if target < max {
                         target = max.min(target + step);
@@ -421,7 +481,10 @@ impl StereoRing {
                     let start = rpos as i64 + base;
                     let (il, ir) = self.kernel.interpolate(t, |k| {
                         let slot = ((start + k) as usize & self.mask) * 2;
-                        (f32::from_bits(self.buf[slot].load(Ordering::Relaxed)), f32::from_bits(self.buf[slot + 1].load(Ordering::Relaxed)))
+                        (
+                            f32::from_bits(self.buf[slot].load(Ordering::Relaxed)),
+                            f32::from_bits(self.buf[slot + 1].load(Ordering::Relaxed)),
+                        )
                     });
                     l = il;
                     r = ir;
@@ -456,7 +519,10 @@ impl StereoRing {
             s.stable_out += frames as u64;
             s.since_underrun_out = s.since_underrun_out.saturating_add(frames as u64);
             let base_target = self.base_target_frames();
-            if self.adaptive.load(Ordering::Relaxed) && target > base_target && s.stable_out as f64 >= SHRINK_AFTER_SECS * out_rate {
+            if self.adaptive.load(Ordering::Relaxed)
+                && target > base_target
+                && s.stable_out as f64 >= SHRINK_AFTER_SECS * out_rate
+            {
                 // A long stretch without dropouts, and the queue never came close to empty:
                 // give back one millisecond. The clock correction drains the extra audio
                 // gradually, so nothing is cut.
@@ -504,9 +570,17 @@ mod tests {
                 ring.read_with(out_block, ratio, in_rate, |_, l, _| out.push(l));
             }
             let after = &out[written_at..];
-            let peak = (0..after.len()).max_by(|&a, &b| after[a].abs().total_cmp(&after[b].abs())).unwrap();
+            let peak = (0..after.len())
+                .max_by(|&a, &b| after[a].abs().total_cmp(&after[b].abs()))
+                .unwrap();
             let delay_in = peak as f64 * ratio;
-            assert!(after[peak] > 0.3, "{} -> {}: impulse lost ({})", in_rate, out_rate, after[peak]);
+            assert!(
+                after[peak] > 0.3,
+                "{} -> {}: impulse lost ({})",
+                in_rate,
+                out_rate,
+                after[peak]
+            );
             assert!((delay_in - ahead as f64).abs() <= 1.0 + ratio, "{} -> {}: impulse after {:.1} input frames, {} were queued ahead of it (kernel half {})", in_rate, out_rate, delay_in, ahead, ring.kernel_delay_frames());
         }
     }
@@ -539,7 +613,13 @@ mod tests {
     fn assert_smooth(left: &[f32], period: f64) {
         let limit = max_step(period);
         for (i, p) in left.windows(2).enumerate() {
-            assert!((p[1] - p[0]).abs() <= limit, "jump at {}: {} -> {}", i, p[0], p[1]);
+            assert!(
+                (p[1] - p[0]).abs() <= limit,
+                "jump at {}: {} -> {}",
+                i,
+                p[0],
+                p[1]
+            );
         }
     }
 
@@ -689,7 +769,12 @@ mod tests {
         let avg = fills.iter().sum::<f64>() / fills.len() as f64;
         assert_eq!(ring.underruns(), 0);
         assert_eq!(ring.overruns(), 0);
-        assert!((avg - target).abs() < 240.0 + 0.1 * target, "avg fill {} vs target {}", avg, target);
+        assert!(
+            (avg - target).abs() < 240.0 + 0.1 * target,
+            "avg fill {} vs target {}",
+            avg,
+            target
+        );
         // The slower output must take about 200 ppm more input per output frame.
         let eps = ring.epsilon();
         assert!((eps - 200e-6).abs() < 120e-6, "epsilon {}", eps);
@@ -727,7 +812,10 @@ mod tests {
         ring.read(&mut out, 400, 2, 1.0, 48000);
         assert_eq!(ring.underruns(), 1);
         let left: Vec<f32> = out.chunks(2).map(|p| p[0]).collect();
-        assert!(left.iter().any(|&v| (v - 0.8).abs() < 1e-3), "never reached full level");
+        assert!(
+            left.iter().any(|&v| (v - 0.8).abs() < 1e-3),
+            "never reached full level"
+        );
         for p in left.windows(2) {
             assert!((p[1] - p[0]).abs() < 0.05, "step {} -> {}", p[0], p[1]);
         }
@@ -815,7 +903,11 @@ mod tests {
         writer.join().unwrap();
         assert_eq!(ring.overruns(), 0);
         assert_eq!(ring.misuse(), 0);
-        assert!(got.len() >= total - 4000, "reader got only {} frames", got.len());
+        assert!(
+            got.len() >= total - 4000,
+            "reader got only {} frames",
+            got.len()
+        );
         // Skip the silent priming and the fade-in.
         let start = got.iter().position(|v| v.abs() > 0.0).unwrap_or(0) + 80;
         assert_smooth(&got[start..], period);
@@ -834,7 +926,10 @@ mod tests {
         let (mut t_w, mut t_r) = (0.0f64, 0.0f64);
         while t_r < seconds {
             if t_w <= t_r + 0.025 {
-                let chunk: Vec<f32> = sine_frames(n, in_chunk, period).iter().map(|v| 0.5 * v).collect();
+                let chunk: Vec<f32> = sine_frames(n, in_chunk, period)
+                    .iter()
+                    .map(|v| 0.5 * v)
+                    .collect();
                 ring.write(&chunk, in_chunk);
                 n += in_chunk as u64;
                 t_w += in_chunk as f64 / in_rate;
@@ -872,11 +967,23 @@ mod tests {
         let out = tone_through(in_rate, out_rate, 1000.0, 30.0);
         let steady = settled(&out, out_rate);
         let a = level(steady, out_rate, 1000.0);
-        assert!((a - 0.5).abs() < 0.02, "{} -> {}: 1 kHz at {}", in_rate, out_rate, a);
+        assert!(
+            (a - 0.5).abs() < 0.02,
+            "{} -> {}: 1 kHz at {}",
+            in_rate,
+            out_rate,
+            a
+        );
         if (in_rate - out_rate).abs() > 1.0 {
             // Played at the wrong speed the tone would land here instead.
             let off = level(steady, out_rate, 1000.0 * in_rate / out_rate);
-            assert!(off < 0.01, "{} -> {}: wrong-pitch tone {}", in_rate, out_rate, off);
+            assert!(
+                off < 0.01,
+                "{} -> {}: wrong-pitch tone {}",
+                in_rate,
+                out_rate,
+                off
+            );
         }
     }
 
@@ -913,14 +1020,27 @@ mod tests {
     #[test]
     fn plan_resolves_custom_sizes_within_bounds() {
         let base = LatencyPlan::for_mode(LatencyMode::Balanced);
-        assert_eq!(LatencyPlan::resolve(LatencyMode::Balanced, &BufferConfig::default()), base);
-        let cfg = BufferConfig { queue_ms: 12.0, max_queue_ms: 0.0, output_ms: 1.0, adaptive: false };
+        assert_eq!(
+            LatencyPlan::resolve(LatencyMode::Balanced, &BufferConfig::default()),
+            base
+        );
+        let cfg = BufferConfig {
+            queue_ms: 12.0,
+            max_queue_ms: 0.0,
+            output_ms: 1.0,
+            adaptive: false,
+        };
         let p = LatencyPlan::resolve(LatencyMode::Safest, &cfg);
         assert_eq!(p.ring_ms, 12.0);
         assert_eq!(p.ring_max_ms, 60.0);
         assert_eq!(p.output_ms, OUTPUT_MS_RANGE.0);
         assert!(!p.adaptive);
-        let cfg = BufferConfig { queue_ms: 9000.0, max_queue_ms: 10.0, output_ms: f64::NAN, adaptive: true };
+        let cfg = BufferConfig {
+            queue_ms: 9000.0,
+            max_queue_ms: 10.0,
+            output_ms: f64::NAN,
+            adaptive: true,
+        };
         let p = LatencyPlan::resolve(LatencyMode::Lowest, &cfg);
         assert_eq!(p.ring_ms, QUEUE_MS_RANGE.1);
         assert_eq!(p.ring_max_ms, QUEUE_MS_RANGE.1); // never below the queue size
@@ -929,7 +1049,11 @@ mod tests {
 
     #[test]
     fn default_plan_does_not_raise_latency() {
-        for (mode, ring, out) in [(LatencyMode::Lowest, 8.0, 10.0), (LatencyMode::Balanced, 18.0, 15.0), (LatencyMode::Safest, 35.0, 30.0)] {
+        for (mode, ring, out) in [
+            (LatencyMode::Lowest, 8.0, 10.0),
+            (LatencyMode::Balanced, 18.0, 15.0),
+            (LatencyMode::Safest, 35.0, 30.0),
+        ] {
             let p = LatencyPlan::resolve(mode, &BufferConfig::default());
             assert_eq!((p.ring_ms, p.output_ms), (ring, out));
         }
@@ -939,21 +1063,38 @@ mod tests {
     fn buffer_config_apply_sanitises() {
         let mut c = BufferConfig::default();
         c.apply(Some(12.34), None, Some(-5.0), Some(false));
-        assert_eq!(c, BufferConfig { queue_ms: 12.3, max_queue_ms: 0.0, output_ms: 0.0, adaptive: false });
+        assert_eq!(
+            c,
+            BufferConfig {
+                queue_ms: 12.3,
+                max_queue_ms: 0.0,
+                output_ms: 0.0,
+                adaptive: false
+            }
+        );
         c.apply(Some(1e9), Some(f64::NAN), Some(1.0), None);
         assert_eq!(c.queue_ms, QUEUE_MS_RANGE.1);
         assert_eq!(c.max_queue_ms, 0.0);
         assert_eq!(c.output_ms, OUTPUT_MS_RANGE.0);
         assert!(!c.adaptive);
         c.apply(Some(0.0), None, None, Some(true));
-        assert_eq!(c, BufferConfig { queue_ms: 0.0, max_queue_ms: 0.0, output_ms: OUTPUT_MS_RANGE.0, adaptive: true });
+        assert_eq!(
+            c,
+            BufferConfig {
+                queue_ms: 0.0,
+                max_queue_ms: 0.0,
+                output_ms: OUTPUT_MS_RANGE.0,
+                adaptive: true
+            }
+        );
     }
 
     #[test]
     fn buffer_config_reads_old_and_partial_json() {
         let c: BufferConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(c, BufferConfig::default());
-        let c: BufferConfig = serde_json::from_str(r#"{"QueueMs": 20, "Adaptive": false}"#).unwrap();
+        let c: BufferConfig =
+            serde_json::from_str(r#"{"QueueMs": 20, "Adaptive": false}"#).unwrap();
         assert_eq!(c.queue_ms, 20.0);
         assert!(!c.adaptive);
         let text = serde_json::to_string(&BufferConfig::default()).unwrap();

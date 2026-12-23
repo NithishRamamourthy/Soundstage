@@ -43,7 +43,12 @@ pub struct Quaternion {
 
 impl Default for Quaternion {
     fn default() -> Self {
-        Quaternion { w: 1.0, x: 0.0, y: 0.0, z: 0.0 }
+        Quaternion {
+            w: 1.0,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        }
     }
 }
 
@@ -67,11 +72,21 @@ pub fn normalize(q: Quaternion) -> Quaternion {
     if n < 1e-12 {
         return Quaternion::default();
     }
-    Quaternion { w: q.w / n, x: q.x / n, y: q.y / n, z: q.z / n }
+    Quaternion {
+        w: q.w / n,
+        x: q.x / n,
+        y: q.y / n,
+        z: q.z / n,
+    }
 }
 
 pub fn conjugate(q: Quaternion) -> Quaternion {
-    Quaternion { w: q.w, x: -q.x, y: -q.y, z: -q.z }
+    Quaternion {
+        w: q.w,
+        x: -q.x,
+        y: -q.y,
+        z: -q.z,
+    }
 }
 
 pub fn multiply(a: Quaternion, b: Quaternion) -> Quaternion {
@@ -89,13 +104,23 @@ pub fn rotation_vector_to_quaternion(v: Vec3) -> Quaternion {
         return Quaternion::default();
     }
     let s = (angle / 2.0).sin() / angle;
-    normalize(Quaternion { w: (angle / 2.0).cos(), x: v.x * s, y: v.y * s, z: v.z * s })
+    normalize(Quaternion {
+        w: (angle / 2.0).cos(),
+        x: v.x * s,
+        y: v.y * s,
+        z: v.z * s,
+    })
 }
 
 pub fn quaternion_to_rotation_vector(q: Quaternion) -> Vec3 {
     let mut q = normalize(q);
     if q.w < 0.0 {
-        q = Quaternion { w: -q.w, x: -q.x, y: -q.y, z: -q.z };
+        q = Quaternion {
+            w: -q.w,
+            x: -q.x,
+            y: -q.y,
+            z: -q.z,
+        };
     }
     let half = q.w.clamp(-1.0, 1.0).acos();
     let s = half.sin();
@@ -115,7 +140,11 @@ pub fn quaternion_to_euler(q: Quaternion) -> Euler {
     let siny = 2.0 * (q.w * q.z + q.x * q.y);
     let cosy = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
     let d = 180.0 / std::f64::consts::PI;
-    Euler { yaw: siny.atan2(cosy) * d, pitch: sinp.asin() * d, roll: sinr.atan2(cosr) * d }
+    Euler {
+        yaw: siny.atan2(cosy) * d,
+        pitch: sinp.asin() * d,
+        roll: sinr.atan2(cosr) * d,
+    }
 }
 
 pub fn slerp(a: Quaternion, b: Quaternion, t: f64) -> Quaternion {
@@ -124,7 +153,12 @@ pub fn slerp(a: Quaternion, b: Quaternion, t: f64) -> Quaternion {
     let t = t.clamp(0.0, 1.0);
     let mut dot = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z;
     if dot < 0.0 {
-        b = Quaternion { w: -b.w, x: -b.x, y: -b.y, z: -b.z };
+        b = Quaternion {
+            w: -b.w,
+            x: -b.x,
+            y: -b.y,
+            z: -b.z,
+        };
         dot = -dot;
     }
     if dot > 0.9995 {
@@ -148,7 +182,11 @@ pub fn slerp(a: Quaternion, b: Quaternion, t: f64) -> Quaternion {
 }
 
 pub fn remap(v: Vec3, m: &AxisMapping) -> Vec3 {
-    Vec3::new(v.get(m.source[0]) * m.sign[0], v.get(m.source[1]) * m.sign[1], v.get(m.source[2]) * m.sign[2])
+    Vec3::new(
+        v.get(m.source[0]) * m.sign[0],
+        v.get(m.source[1]) * m.sign[1],
+        v.get(m.source[2]) * m.sign[2],
+    )
 }
 
 // ---- Additions for the quaternion head pose (Soundstage) ----
@@ -215,12 +253,22 @@ pub fn twist_z(q: Quaternion) -> Quaternion {
     if n < 1e-9 {
         return Quaternion::default();
     }
-    Quaternion { w: q.w / n, x: 0.0, y: 0.0, z: q.z / n }
+    Quaternion {
+        w: q.w / n,
+        x: 0.0,
+        y: 0.0,
+        z: q.z / n,
+    }
 }
 
 /// Rotates the vector `v` by `q` (q v q^-1).
 pub fn rotate(q: Quaternion, v: Vec3) -> Vec3 {
-    let p = Quaternion { w: 0.0, x: v.x, y: v.y, z: v.z };
+    let p = Quaternion {
+        w: 0.0,
+        x: v.x,
+        y: v.y,
+        z: v.z,
+    };
     let q = normalize(q);
     // Not `multiply`, which would normalise the pure quaternion.
     let mul = |a: Quaternion, b: Quaternion| Quaternion {
@@ -262,7 +310,10 @@ mod tests {
         assert!(close(e.yaw, 90.0, 1e-9));
         // Identity is neutral and q * conj(q) is identity.
         assert!(same_rotation(multiply(a, Quaternion::default()), a));
-        assert!(same_rotation(multiply(a, conjugate(a)), Quaternion::default()));
+        assert!(same_rotation(
+            multiply(a, conjugate(a)),
+            Quaternion::default()
+        ));
         // Non-commutative for different axes.
         let b = rotation_vector_to_quaternion(Vec3::new(PI / 2.0, 0.0, 0.0));
         assert!(!same_rotation(multiply(a, b), multiply(b, a)));
@@ -317,20 +368,38 @@ mod tests {
     fn rotation_vector_round_trip_and_power() {
         let v = Vec3::new(0.3, -0.2, 1.1);
         let back = quaternion_to_rotation_vector(rotation_vector_to_quaternion(v));
-        assert!(close(back.x, v.x, 1e-12) && close(back.y, v.y, 1e-12) && close(back.z, v.z, 1e-12));
+        assert!(
+            close(back.x, v.x, 1e-12) && close(back.y, v.y, 1e-12) && close(back.z, v.z, 1e-12)
+        );
         let q = rotation_vector_to_quaternion(Vec3::new(0.0, 0.0, 0.4));
-        assert!(close(quaternion_to_euler(power(q, 2.0)).yaw, 0.8f64.to_degrees(), 1e-9));
+        assert!(close(
+            quaternion_to_euler(power(q, 2.0)).yaw,
+            0.8f64.to_degrees(),
+            1e-9
+        ));
         assert!(same_rotation(power(q, 0.0), Quaternion::default()));
     }
 
     #[test]
     fn twist_extracts_yaw_only() {
-        let q = euler_to_quaternion(Euler { yaw: 40.0, pitch: 0.0, roll: 0.0 });
+        let q = euler_to_quaternion(Euler {
+            yaw: 40.0,
+            pitch: 0.0,
+            roll: 0.0,
+        });
         assert!(same_rotation(twist_z(q), q));
-        let tilted = euler_to_quaternion(Euler { yaw: 0.0, pitch: 20.0, roll: -15.0 });
+        let tilted = euler_to_quaternion(Euler {
+            yaw: 0.0,
+            pitch: 20.0,
+            roll: -15.0,
+        });
         assert!(angle_between(twist_z(tilted), Quaternion::default()) < 0.05);
         // Pure pitch has no twist at all.
-        let p = euler_to_quaternion(Euler { yaw: 0.0, pitch: 30.0, roll: 0.0 });
+        let p = euler_to_quaternion(Euler {
+            yaw: 0.0,
+            pitch: 30.0,
+            roll: 0.0,
+        });
         assert!(same_rotation(twist_z(p), Quaternion::default()));
     }
 
@@ -345,7 +414,11 @@ mod tests {
 
     #[test]
     fn angular_velocity_undoes_a_body_rotation() {
-        let q = euler_to_quaternion(Euler { yaw: 10.0, pitch: 5.0, roll: -3.0 });
+        let q = euler_to_quaternion(Euler {
+            yaw: 10.0,
+            pitch: 5.0,
+            roll: -3.0,
+        });
         let w = Vec3::new(0.2, -0.4, 1.5);
         let q2 = multiply(q, rotation_vector_to_quaternion(w.scale(0.05)));
         let est = angular_velocity(q, q2, 0.05);

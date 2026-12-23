@@ -22,15 +22,27 @@ pub struct CrossfeedConfig {
 
 impl Default for CrossfeedConfig {
     fn default() -> Self {
-        CrossfeedConfig { enabled: false, cutoff_hz: 700.0, feed_db: 4.5 }
+        CrossfeedConfig {
+            enabled: false,
+            cutoff_hz: 700.0,
+            feed_db: 4.5,
+        }
     }
 }
 
 impl CrossfeedConfig {
     pub fn sanitize(&mut self) {
         let d = CrossfeedConfig::default();
-        self.cutoff_hz = if self.cutoff_hz.is_finite() { self.cutoff_hz.clamp(300.0, 2000.0) } else { d.cutoff_hz };
-        self.feed_db = if self.feed_db.is_finite() { self.feed_db.clamp(1.0, 15.0) } else { d.feed_db };
+        self.cutoff_hz = if self.cutoff_hz.is_finite() {
+            self.cutoff_hz.clamp(300.0, 2000.0)
+        } else {
+            d.cutoff_hz
+        };
+        self.feed_db = if self.feed_db.is_finite() {
+            self.feed_db.clamp(1.0, 15.0)
+        } else {
+            d.feed_db
+        };
     }
 
     pub fn compile(&self, fs: f64) -> CrossfeedParams {
@@ -44,7 +56,15 @@ impl CrossfeedConfig {
         let (b1_lo, a0_lo) = (x, g_lo * (1.0 - x));
         let x = (-2.0 * PI * fc_hi.min(fs * 0.45) / fs).exp();
         let (b1_hi, a0_hi, a1_hi) = (x, 1.0 - g_hi * (1.0 - x), -x);
-        CrossfeedParams { enabled: self.enabled, a0_lo, b1_lo, a0_hi, a1_hi, b1_hi, gain: 1.0 / (1.0 - g_hi + g_lo) }
+        CrossfeedParams {
+            enabled: self.enabled,
+            a0_lo,
+            b1_lo,
+            a0_hi,
+            a1_hi,
+            b1_hi,
+            gain: 1.0 / (1.0 - g_hi + g_lo),
+        }
     }
 }
 
@@ -74,10 +94,10 @@ impl Crossfeed {
     pub fn process(&mut self, p: &CrossfeedParams, buf: &mut [f32], frames: usize) {
         for i in 0..frames {
             let x = [buf[2 * i] as f64, buf[2 * i + 1] as f64];
-            for ch in 0..2 {
-                self.lo[ch] = p.a0_lo * x[ch] + p.b1_lo * self.lo[ch];
-                self.hi[ch] = p.a0_hi * x[ch] + p.a1_hi * self.hi_in[ch] + p.b1_hi * self.hi[ch];
-                self.hi_in[ch] = x[ch];
+            for (ch, &xc) in x.iter().enumerate() {
+                self.lo[ch] = p.a0_lo * xc + p.b1_lo * self.lo[ch];
+                self.hi[ch] = p.a0_hi * xc + p.a1_hi * self.hi_in[ch] + p.b1_hi * self.hi[ch];
+                self.hi_in[ch] = xc;
             }
             buf[2 * i] = ((self.hi[0] + self.lo[1]) * p.gain) as f32;
             buf[2 * i + 1] = ((self.hi[1] + self.lo[0]) * p.gain) as f32;
@@ -117,14 +137,26 @@ mod tests {
 
     #[test]
     fn mono_bass_passes_at_unity() {
-        let cfg = CrossfeedConfig { enabled: true, ..Default::default() };
+        let cfg = CrossfeedConfig {
+            enabled: true,
+            ..Default::default()
+        };
         let (l, r) = run(&cfg, 40.0, 1.0, 1.0);
-        assert!((l - 1.0).abs() < 0.02 && (r - 1.0).abs() < 0.02, "{} {}", l, r);
+        assert!(
+            (l - 1.0).abs() < 0.02 && (r - 1.0).abs() < 0.02,
+            "{} {}",
+            l,
+            r
+        );
     }
 
     #[test]
     fn hard_panned_bass_reaches_the_other_ear() {
-        let cfg = CrossfeedConfig { enabled: true, cutoff_hz: 700.0, feed_db: 4.5 };
+        let cfg = CrossfeedConfig {
+            enabled: true,
+            cutoff_hz: 700.0,
+            feed_db: 4.5,
+        };
         let (l, r) = run(&cfg, 60.0, 1.0, 0.0);
         let ratio_db = 20.0 * (r / l).log10();
         // the far ear hears the near ear's bass a few dB down (bs2b "4.5 dB" setting)
@@ -135,8 +167,14 @@ mod tests {
         let (l, r) = run(&cfg, 8000.0, 1.0, 0.0);
         assert!(20.0 * (r / l).log10() < -20.0);
         // more feed means more blend
-        let strong = CrossfeedConfig { feed_db: 12.0, ..cfg.clone() };
-        let weak = CrossfeedConfig { feed_db: 2.0, ..cfg };
+        let strong = CrossfeedConfig {
+            feed_db: 12.0,
+            ..cfg.clone()
+        };
+        let weak = CrossfeedConfig {
+            feed_db: 2.0,
+            ..cfg
+        };
         let (sl, sr) = run(&strong, 60.0, 1.0, 0.0);
         let (wl, wr) = run(&weak, 60.0, 1.0, 0.0);
         assert!(sr / sl < wr / wl);

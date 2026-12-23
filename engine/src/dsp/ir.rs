@@ -65,7 +65,13 @@ pub fn parse_wav(bytes: &[u8]) -> Result<(u32, Vec<Vec<f32>>), String> {
                 }
                 format = u16_at(body, 24); // first two bytes of the sub-format GUID
             }
-            fmt = Some((format, u16_at(body, 2), u32_at(body, 4), u16_at(body, 12), u16_at(body, 14)));
+            fmt = Some((
+                format,
+                u16_at(body, 2),
+                u32_at(body, 4),
+                u16_at(body, 12),
+                u16_at(body, 14),
+            ));
         } else if id == b"data" {
             data = Some(body);
         }
@@ -75,7 +81,10 @@ pub fn parse_wav(bytes: &[u8]) -> Result<(u32, Vec<Vec<f32>>), String> {
     let (format, channels, rate, align, bits) = fmt.ok_or("WAV file has no format chunk")?;
     let data = data.ok_or("WAV file has no audio data")?;
     if channels != 1 && channels != 2 {
-        return Err(format!("{} channels; only mono or stereo impulse responses are supported", channels));
+        return Err(format!(
+            "{} channels; only mono or stereo impulse responses are supported",
+            channels
+        ));
     }
     if rate < RATE_RANGE.0 || rate > RATE_RANGE.1 {
         return Err(format!("unsupported sample rate {} Hz", rate));
@@ -108,7 +117,9 @@ pub fn parse_wav(bytes: &[u8]) -> Result<(u32, Vec<Vec<f32>>), String> {
             let v = match (format, bits) {
                 (1, 16) => i16::from_le_bytes([s[0], s[1]]) as f32 / 32768.0,
                 (1, 24) => ((i32::from_le_bytes([0, s[0], s[1], s[2]]) >> 8) as f32) / 8_388_608.0,
-                (1, 32) => (i32::from_le_bytes([s[0], s[1], s[2], s[3]]) as f64 / 2_147_483_648.0) as f32,
+                (1, 32) => {
+                    (i32::from_le_bytes([s[0], s[1], s[2], s[3]]) as f64 / 2_147_483_648.0) as f32
+                }
                 (3, 32) => f32::from_le_bytes([s[0], s[1], s[2], s[3]]),
                 _ => f64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]) as f32,
             };
@@ -129,8 +140,15 @@ pub fn load_wav_file(path: &str) -> Result<IrSource, String> {
     let p = crate::dsp::fx::check_user_path(path, "wav", true, MAX_FILE_BYTES)?;
     let bytes = std::fs::read(&p).map_err(|e| format!("could not read the file ({})", e))?;
     let (rate, channels) = parse_wav(&bytes)?;
-    let name = Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(IrSource { name, rate, channels })
+    let name = Path::new(&p)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(IrSource {
+        name,
+        rate,
+        channels,
+    })
 }
 
 /// Windowed-sinc resampler (Blackman window, 24 zero crossings each side, cutoff at 95%
@@ -155,7 +173,11 @@ pub fn resample(x: &[f32], from: u32, to: u32) -> Vec<f32> {
             let u = d / half;
             let w = 0.42 + 0.5 * (PI * u).cos() + 0.08 * (2.0 * PI * u).cos();
             let a = fc * d;
-            let s = if a.abs() < 1e-12 { 1.0 } else { (PI * a).sin() / (PI * a) };
+            let s = if a.abs() < 1e-12 {
+                1.0
+            } else {
+                (PI * a).sin() / (PI * a)
+            };
             acc += x[k as usize] as f64 * fc * s * w;
             k += 1;
         }
@@ -168,14 +190,31 @@ pub fn resample(x: &[f32], from: u32, to: u32) -> Vec<f32> {
 /// the louder channel has unit energy: the wet path then has about the same level as the
 /// dry one for broadband sound, whatever the file's own level.
 pub fn prepare(src: &IrSource, rate: u32) -> Vec<Vec<f32>> {
-    let mut chans: Vec<Vec<f32>> = src.channels.iter().map(|c| resample(c, src.rate, rate)).collect();
+    let mut chans: Vec<Vec<f32>> = src
+        .channels
+        .iter()
+        .map(|c| resample(c, src.rate, rate))
+        .collect();
     let peak = chans.iter().flatten().fold(0f32, |a, v| a.max(v.abs()));
     let floor = peak * 1e-4;
-    let last = chans.iter().map(|c| c.iter().rposition(|v| v.abs() > floor).map(|i| i + 1).unwrap_or(0)).max().unwrap_or(0).max(1);
+    let last = chans
+        .iter()
+        .map(|c| {
+            c.iter()
+                .rposition(|v| v.abs() > floor)
+                .map(|i| i + 1)
+                .unwrap_or(0)
+        })
+        .max()
+        .unwrap_or(0)
+        .max(1);
     for c in &mut chans {
         c.truncate(last);
     }
-    let energy = chans.iter().map(|c| c.iter().map(|v| (*v as f64).powi(2)).sum::<f64>()).fold(0.0, f64::max);
+    let energy = chans
+        .iter()
+        .map(|c| c.iter().map(|v| (*v as f64).powi(2)).sum::<f64>())
+        .fold(0.0, f64::max);
     if energy > 0.0 {
         let g = (1.0 / energy.sqrt()) as f32;
         for v in chans.iter_mut().flatten() {
@@ -238,7 +277,11 @@ impl IrEngine {
             for p in 0..parts {
                 for (i, w) in work.iter_mut().enumerate() {
                     let idx = p * block + i;
-                    let v = if i < block { chans[c].get(idx).copied().unwrap_or(0.0) } else { 0.0 };
+                    let v = if i < block {
+                        chans[c].get(idx).copied().unwrap_or(0.0)
+                    } else {
+                        0.0
+                    };
                     *w = Complex::new(v as f64, 0.0);
                 }
                 fft(&mut work, false);
@@ -250,14 +293,20 @@ impl IrEngine {
             parts,
             stereo_ir,
             h,
-            fdl: [vec![Complex::default(); parts * bins], vec![Complex::default(); parts * bins]],
+            fdl: [
+                vec![Complex::default(); parts * bins],
+                vec![Complex::default(); parts * bins],
+            ],
             head: 0,
             xin: [vec![0.0; n], vec![0.0; n]],
             pos: 0,
             out: [vec![0.0; block], vec![0.0; block]],
             dry: [vec![0.0; block], vec![0.0; block]],
             work,
-            acc: [vec![Complex::default(); bins], vec![Complex::default(); bins]],
+            acc: [
+                vec![Complex::default(); bins],
+                vec![Complex::default(); bins],
+            ],
         }
     }
 
@@ -270,7 +319,12 @@ impl IrEngine {
         for v in self.fdl.iter_mut() {
             v.fill(Complex::default());
         }
-        for v in self.xin.iter_mut().chain(self.out.iter_mut()).chain(self.dry.iter_mut()) {
+        for v in self
+            .xin
+            .iter_mut()
+            .chain(self.out.iter_mut())
+            .chain(self.dry.iter_mut())
+        {
             v.fill(0.0);
         }
         self.pos = 0;
@@ -281,7 +335,12 @@ impl IrEngine {
     #[inline]
     pub fn process_frame(&mut self, l: f32, r: f32) -> (f32, f32, f32, f32) {
         let p = self.pos;
-        let res = (self.dry[0][p], self.dry[1][p], self.out[0][p], self.out[1][p]);
+        let res = (
+            self.dry[0][p],
+            self.dry[1][p],
+            self.out[0][p],
+            self.out[1][p],
+        );
         self.xin[0][self.block + p] = l;
         self.xin[1][self.block + p] = r;
         self.pos += 1;
@@ -312,15 +371,19 @@ impl IrEngine {
             // (z - conj) / 2j
             self.fdl[1][slot + k] = Complex::new(0.5 * d.im, -0.5 * d.re);
         }
-        for c in 0..2 {
-            self.acc[c].fill(Complex::default());
+        for acc in &mut self.acc {
+            acc.fill(Complex::default());
         }
         for p in 0..parts {
             let age = (self.head + parts - p) % parts;
             let xs = age * bins;
             let hs = p * bins;
             for c in 0..2 {
-                let h = if self.stereo_ir { &self.h[c] } else { &self.h[0] };
+                let h = if self.stereo_ir {
+                    &self.h[c]
+                } else {
+                    &self.h[0]
+                };
                 let (x, a) = (&self.fdl[c][xs..xs + bins], &mut self.acc[c]);
                 let hh = &h[hs..hs + bins];
                 for k in 0..bins {
@@ -342,8 +405,8 @@ impl IrEngine {
             self.out[0][i] = self.work[b + i].re as f32;
             self.out[1][i] = self.work[b + i].im as f32;
         }
-        for c in 0..2 {
-            self.xin[c].copy_within(b..n, 0);
+        for xin in &mut self.xin {
+            xin.copy_within(b..n, 0);
         }
         self.head = (self.head + 1) % parts;
     }
@@ -364,12 +427,15 @@ pub mod tests {
             for c in chans {
                 let v = c[f];
                 match (format, bits) {
-                    (1, 16) => data.extend_from_slice(&((v * 32767.0).round() as i16).to_le_bytes()),
+                    (1, 16) => {
+                        data.extend_from_slice(&((v * 32767.0).round() as i16).to_le_bytes())
+                    }
                     (1, 24) => {
                         let i = (v * 8_388_607.0).round() as i32;
                         data.extend_from_slice(&i.to_le_bytes()[..3]);
                     }
-                    (1, 32) => data.extend_from_slice(&((v * 2_147_483_647.0).round() as i32).to_le_bytes()),
+                    (1, 32) => data
+                        .extend_from_slice(&((v * 2_147_483_647.0).round() as i32).to_le_bytes()),
                     (3, 32) => data.extend_from_slice(&(v as f32).to_le_bytes()),
                     (3, 64) => data.extend_from_slice(&v.to_le_bytes()),
                     _ => panic!(),
@@ -400,23 +466,39 @@ pub mod tests {
 
     fn decaying(n: usize, seed: u64) -> Vec<f64> {
         let mut rng = Rng::new(seed);
-        (0..n).map(|i| rng.signed() * 0.8 * (-(i as f64) / (n as f64 / 5.0)).exp()).collect()
+        (0..n)
+            .map(|i| rng.signed() * 0.8 * (-(i as f64) / (n as f64 / 5.0)).exp())
+            .collect()
     }
 
     #[test]
     fn parses_every_supported_encoding() {
         let a = decaying(500, 1);
         let b = decaying(500, 2);
-        for &(fmt, bits, tol) in &[(1u16, 16u16, 1.0 / 16000.0), (1, 24, 1e-6), (1, 32, 1e-7), (3, 32, 1e-7), (3, 64, 1e-7)] {
+        for &(fmt, bits, tol) in &[
+            (1u16, 16u16, 1.0 / 16000.0),
+            (1, 24, 1e-6),
+            (1, 32, 1e-7),
+            (3, 32, 1e-7),
+            (3, 64, 1e-7),
+        ] {
             for chans in [vec![a.clone()], vec![a.clone(), b.clone()]] {
                 let bytes = wav(fmt, bits, 44100, &chans);
-                let (rate, got) = parse_wav(&bytes).unwrap_or_else(|e| panic!("{} {}: {}", fmt, bits, e));
+                let (rate, got) =
+                    parse_wav(&bytes).unwrap_or_else(|e| panic!("{} {}: {}", fmt, bits, e));
                 assert_eq!(rate, 44100);
                 assert_eq!(got.len(), chans.len());
                 for (g, w) in got.iter().zip(chans.iter()) {
                     assert_eq!(g.len(), w.len());
                     for (x, y) in g.iter().zip(w.iter()) {
-                        assert!((*x as f64 - y).abs() <= tol, "{} {}: {} vs {}", fmt, bits, x, y);
+                        assert!(
+                            (*x as f64 - y).abs() <= tol,
+                            "{} {}: {} vs {}",
+                            fmt,
+                            bits,
+                            x,
+                            y
+                        );
                     }
                 }
             }
@@ -450,7 +532,7 @@ pub mod tests {
         assert!(parse_wav(b"").is_err());
         assert!(parse_wav(b"RIFF\0\0\0\0WAVX").is_err());
         assert!(parse_wav(&good[..30]).is_err()); // cut inside the format chunk
-        // 8-bit and 5 channels are refused
+                                                  // 8-bit and 5 channels are refused
         assert!(parse_wav(&wav(1, 16, 48000, &vec![decaying(10, 5); 5])).is_err());
         let mut b = good.clone();
         b[34] = 8; // bits per sample
@@ -473,7 +555,9 @@ pub mod tests {
     fn resampler_preserves_a_sine() {
         let (from, to) = (44100u32, 48000u32);
         let f = 1000.0;
-        let x: Vec<f32> = (0..44100).map(|i| (2.0 * PI * f * i as f64 / from as f64).sin() as f32).collect();
+        let x: Vec<f32> = (0..44100)
+            .map(|i| (2.0 * PI * f * i as f64 / from as f64).sin() as f32)
+            .collect();
         let y = resample(&x, from, to);
         assert_eq!(y.len(), 48000);
         for (n, v) in y.iter().enumerate().skip(2000).take(40000) {
@@ -481,9 +565,16 @@ pub mod tests {
             assert!((*v as f64 - want).abs() < 2e-3, "{}: {} vs {}", n, v, want);
         }
         // downsampling removes content above the new Nyquist
-        let hi: Vec<f32> = (0..96000).map(|i| (2.0 * PI * 30000.0 * i as f64 / 96000.0).sin() as f32).collect();
+        let hi: Vec<f32> = (0..96000)
+            .map(|i| (2.0 * PI * 30000.0 * i as f64 / 96000.0).sin() as f32)
+            .collect();
         let y = resample(&hi, 96000, 48000);
-        let rms = (y[2000..46000].iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / 44000.0).sqrt();
+        let rms = (y[2000..46000]
+            .iter()
+            .map(|v| (*v as f64).powi(2))
+            .sum::<f64>()
+            / 44000.0)
+            .sqrt();
         assert!(rms < 0.01, "{}", rms);
     }
 
@@ -511,7 +602,11 @@ pub mod tests {
         let hl: Vec<f32> = decaying(700, 11).iter().map(|v| *v as f32).collect();
         let hr: Vec<f32> = decaying(650, 12).iter().map(|v| *v as f32).collect();
         for stereo in [true, false] {
-            let taps = if stereo { vec![hl.clone(), hr.clone()] } else { vec![hl.clone()] };
+            let taps = if stereo {
+                vec![hl.clone(), hr.clone()]
+            } else {
+                vec![hl.clone()]
+            };
             let mut e = IrEngine::from_taps(&taps, 256);
             let lat = e.latency();
             let wl = direct(&xl, &hl);
@@ -519,8 +614,20 @@ pub mod tests {
             for i in 0..n {
                 let (dl, dr, yl, yr) = e.process_frame(xl[i], xr[i]);
                 if i >= lat {
-                    assert!((yl as f64 - wl[i - lat]).abs() < 1e-4, "stereo {} L {}: {} vs {}", stereo, i, yl, wl[i - lat]);
-                    assert!((yr as f64 - wr[i - lat]).abs() < 1e-4, "stereo {} R {}", stereo, i);
+                    assert!(
+                        (yl as f64 - wl[i - lat]).abs() < 1e-4,
+                        "stereo {} L {}: {} vs {}",
+                        stereo,
+                        i,
+                        yl,
+                        wl[i - lat]
+                    );
+                    assert!(
+                        (yr as f64 - wr[i - lat]).abs() < 1e-4,
+                        "stereo {} R {}",
+                        stereo,
+                        i
+                    );
                     assert_eq!(dl, xl[i - lat]);
                     assert_eq!(dr, xr[i - lat]);
                 } else {
@@ -534,7 +641,11 @@ pub mod tests {
     fn prepare_normalises_and_trims() {
         let mut c = decaying(4800, 13);
         c.extend(std::iter::repeat(0.0).take(4800));
-        let src = IrSource { name: "x".into(), rate: 48000, channels: vec![c.iter().map(|v| (*v * 0.1) as f32).collect()] };
+        let src = IrSource {
+            name: "x".into(),
+            rate: 48000,
+            channels: vec![c.iter().map(|v| (*v * 0.1) as f32).collect()],
+        };
         let p = prepare(&src, 48000);
         assert!(p[0].len() <= 4800);
         let e: f64 = p[0].iter().map(|v| (*v as f64).powi(2)).sum();

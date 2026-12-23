@@ -24,12 +24,17 @@ impl AppService {
     /// The capture device Soundstage routed Windows to, while a notice may apply: spatial
     /// audio is on (not the test sound) and "Switch the Windows output for me" is on.
     fn output_routed_now(&self) -> Option<String> {
-        (self.is_on && !self.testing && self.settings.auto_switch_output).then(|| self.routed_output.clone()).flatten()
+        (self.is_on && !self.testing && self.settings.auto_switch_output)
+            .then(|| self.routed_output.clone())
+            .flatten()
     }
 
     /// A Windows device notification: a new default playback device is looked at soon.
     pub(super) fn output_device_event(&mut self, e: &DeviceEvent) {
-        if let DeviceEvent::DefaultChanged { flow: Flow::Render, .. } = e {
+        if let DeviceEvent::DefaultChanged {
+            flow: Flow::Render, ..
+        } = e
+        {
             self.output_check = true;
         }
     }
@@ -41,7 +46,11 @@ impl AppService {
         let routed = self.output_routed_now();
         if routed.is_none() {
             self.output_check = false;
-            if self.output_watch.observe(self.output_clock_ms(), None, None) == Seen::Hide {
+            if self
+                .output_watch
+                .observe(self.output_clock_ms(), None, None)
+                == Seen::Hide
+            {
                 self.emit_output_changed("cleared", None, "stopped");
                 self.emit_state();
             }
@@ -53,12 +62,20 @@ impl AppService {
         }
         self.output_check = false;
         let current = wasapi::default_render_id();
-        let seen = self.output_watch.observe(self.output_clock_ms(), current.as_deref(), routed.as_deref());
+        let seen = self.output_watch.observe(
+            self.output_clock_ms(),
+            current.as_deref(),
+            routed.as_deref(),
+        );
         match seen {
             Seen::Nothing => {}
             Seen::Show(id) => {
                 let kind = self.output_kind(&id);
-                log(&format!("output : Windows now plays to {} ({}), not to the capture device", self.device_label(&id), kind));
+                log(&format!(
+                    "output : Windows now plays to {} ({}), not to the capture device",
+                    self.device_label(&id),
+                    kind
+                ));
                 self.emit_output_changed(kind, Some(&id), "");
                 self.emit_state();
             }
@@ -82,20 +99,26 @@ impl AppService {
     /// showing notice asks about, so a restart (a setting changed, a device came back) must
     /// not move it back to the capture device: that is the user's decision.
     pub(super) fn output_left_to_user(&self, current: Option<&str>) -> bool {
-        current.is_some() && (self.output_watch.kept() == current || self.output_watch.shown() == current)
+        current.is_some()
+            && (self.output_watch.kept() == current || self.output_watch.shown() == current)
     }
 
     pub(super) fn output_command(&mut self, a: &Args) -> Result<Value, CmdError> {
         match a.cmd().as_str() {
             "output.switchBack" => self.output_switch_back(),
             "output.keep" => self.output_keep(),
-            other => Err(CmdError::new(Code::UnknownCommand, format!("unknown command: {}", other))),
+            other => Err(CmdError::new(
+                Code::UnknownCommand,
+                format!("unknown command: {}", other),
+            )),
         }
     }
 
     fn output_switch_back(&mut self) -> Result<Value, CmdError> {
         if !self.is_on || self.testing {
-            return Err(CmdError::invalid("Spatial audio is off, so there is nothing to switch back."));
+            return Err(CmdError::invalid(
+                "Spatial audio is off, so there is nothing to switch back.",
+            ));
         }
         if !self.settings.auto_switch_output {
             return Err(CmdError::invalid("\u{201c}Switch the Windows output for me\u{201d} is off; choose the output in Windows sound settings."));
@@ -118,14 +141,25 @@ impl AppService {
 
     fn output_keep(&mut self) -> Result<Value, CmdError> {
         let Some(chosen) = self.output_watch.keep() else {
-            return Err(CmdError::invalid("There is no change of the Windows output to keep."));
+            return Err(CmdError::invalid(
+                "There is no change of the Windows output to keep.",
+            ));
         };
-        let source = self.source.as_ref().map(|s| s.id.clone()).or_else(|| self.settings.source_id.clone());
-        if let Some(previous) = output_route::remember_kept(&chosen, self.routed_output.as_deref(), source.as_deref()) {
+        let source = self
+            .source
+            .as_ref()
+            .map(|s| s.id.clone())
+            .or_else(|| self.settings.source_id.clone());
+        if let Some(previous) =
+            output_route::remember_kept(&chosen, self.routed_output.as_deref(), source.as_deref())
+        {
             self.settings.previous_output_id = Some(previous);
             self.settings.save();
         }
-        log(&format!("output : keeping {} for this session", self.device_label(&chosen)));
+        log(&format!(
+            "output : keeping {} for this session",
+            self.device_label(&chosen)
+        ));
         self.emit_output_changed("cleared", Some(&chosen), "kept");
         self.emit_state();
         Ok(json!({ "kept": { "id": chosen, "name": self.device_label(&chosen) } }))
@@ -134,7 +168,11 @@ impl AppService {
     /// "headphones" when Windows plays straight to the headphones Soundstage plays to
     /// (spatial audio bypassed), else "other".
     fn output_kind(&self, id: &str) -> &'static str {
-        let headphones = self.output.as_ref().map(|o| o.id.as_str()).or(self.settings.output_id.as_deref());
+        let headphones = self
+            .output
+            .as_ref()
+            .map(|o| o.id.as_str())
+            .or(self.settings.output_id.as_deref());
         if headphones == Some(id) {
             "headphones"
         } else {
@@ -143,7 +181,12 @@ impl AppService {
     }
 
     fn device_label(&self, id: &str) -> String {
-        self.devices.iter().find(|d| d.id == id).map(|d| d.name.clone()).or_else(|| wasapi::device_name(id)).unwrap_or_else(|| "another device".into())
+        self.devices
+            .iter()
+            .find(|d| d.id == id)
+            .map(|d| d.name.clone())
+            .or_else(|| wasapi::device_name(id))
+            .unwrap_or_else(|| "another device".into())
     }
 
     fn device_json(&self, id: Option<&str>) -> Value {

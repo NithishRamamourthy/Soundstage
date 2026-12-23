@@ -33,10 +33,35 @@ mod output_cmds;
 mod spatial_cmds;
 
 /// The spatial.* and hrtf.* commands (see app/spatial_cmds.rs).
-const SPATIAL_COMMANDS: &[&str] = &["spatial.getLayout", "spatial.setLayout", "spatial.testSpeaker", "hrtf.list", "hrtf.validate", "hrtf.import", "hrtf.export", "hrtf.remove", "hrtf.preview"];
+const SPATIAL_COMMANDS: &[&str] = &[
+    "spatial.getLayout",
+    "spatial.setLayout",
+    "spatial.testSpeaker",
+    "hrtf.list",
+    "hrtf.validate",
+    "hrtf.import",
+    "hrtf.export",
+    "hrtf.remove",
+    "hrtf.preview",
+];
 
 /// The fx.* and room.* commands (see dsp/fx/control.rs).
-const FX_COMMANDS: &[&str] = &["fx.get", "fx.set", "fx.reset", "fx.presets", "fx.savePreset", "fx.deletePreset", "fx.import", "fx.export", "fx.spectrum", "room.get", "room.set", "room.compare", "room.importIr", "room.clearIr"];
+const FX_COMMANDS: &[&str] = &[
+    "fx.get",
+    "fx.set",
+    "fx.reset",
+    "fx.presets",
+    "fx.savePreset",
+    "fx.deletePreset",
+    "fx.import",
+    "fx.export",
+    "fx.spectrum",
+    "room.get",
+    "room.set",
+    "room.compare",
+    "room.importIr",
+    "room.clearIr",
+];
 
 pub type Job = Box<dyn FnOnce(&mut AppService) + Send>;
 
@@ -120,7 +145,9 @@ impl AppService {
             EngineEvent::StateChanged => p2.post(|a| a.on_engine_state_changed()),
             // Remember which session faulted: by the time the command thread handles it, a
             // new session may already be running.
-            EngineEvent::Faulted { session, fault } => p2.post(move |a| a.on_engine_faulted(session, fault)),
+            EngineEvent::Faulted { session, fault } => {
+                p2.post(move |a| a.on_engine_faulted(session, fault))
+            }
             EngineEvent::Log(m) => log(&m),
         });
         let engine = Arc::new(EngineHost::new(events));
@@ -175,7 +202,14 @@ impl AppService {
         app.engine.set_fx(app.fx.clone());
         // Processing overlay, room and match direct, from the settings in effect.
         app.apply_sound();
-        app.engine.render.spatial.publish_layout(app.settings.spatial.clone().validated().unwrap_or_default().resolve());
+        app.engine.render.spatial.publish_layout(
+            app.settings
+                .spatial
+                .clone()
+                .validated()
+                .unwrap_or_default()
+                .resolve(),
+        );
         app.apply_pose_settings();
         (app, rx)
     }
@@ -192,33 +226,44 @@ impl AppService {
             let Ok(job) = rx.recv() else { break };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut self)));
             if let Err(e) = result {
-                let msg = e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned()).unwrap_or_else(|| "unknown error".into());
+                let msg = e
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| e.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "unknown error".into());
                 log(&format!("command failed: {}", msg));
                 protocol::record_error("internal", &msg);
                 protocol::mark_failed(msg.clone());
-                emit("error", json!({ "message": format!("Something went wrong: {}", msg) }));
+                emit(
+                    "error",
+                    json!({ "message": format!("Something went wrong: {}", msg) }),
+                );
             }
         }
     }
 
     fn every(&self, period: Duration, mut tick: impl FnMut() + Send + 'static) {
         let stop = self.timers_stop.clone();
-        let _ = std::thread::Builder::new().name("timer".into()).spawn(move || {
-            while !stop.load(Ordering::Relaxed) {
-                std::thread::sleep(period);
-                if stop.load(Ordering::Relaxed) {
-                    break;
+        let _ = std::thread::Builder::new()
+            .name("timer".into())
+            .spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(period);
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    tick();
                 }
-                tick();
-            }
-        });
+            });
     }
 
     fn startup(&mut self) {
         self.refresh_devices_now(false);
         {
             let (engine, tracking) = (self.engine.clone(), self.tracking.clone());
-            self.every(Duration::from_millis(33), move || emit_status(&engine, &tracking));
+            self.every(Duration::from_millis(33), move || {
+                emit_status(&engine, &tracking)
+            });
         }
         {
             // Tracking diagnostics, ten times a second while head tracking runs.
@@ -230,17 +275,27 @@ impl AppService {
             });
         }
         let p = self.poster.clone();
-        self.every(Duration::from_millis(200), move || p.post(|a| a.update_running_status()));
+        self.every(Duration::from_millis(200), move || {
+            p.post(|a| a.update_running_status())
+        });
         // Restarts after a fault are timed here (and triggered at once by device
         // notifications); diagnostics roll up once a second.
         let p = self.poster.clone();
-        self.every(Duration::from_millis(250), move || p.post(|a| a.recovery_tick()));
+        self.every(Duration::from_millis(250), move || {
+            p.post(|a| a.recovery_tick())
+        });
         let p = self.poster.clone();
-        self.every(Duration::from_millis(1000), move || p.post(|a| a.diagnostics_tick()));
+        self.every(Duration::from_millis(1000), move || {
+            p.post(|a| a.diagnostics_tick())
+        });
         let p = self.poster.clone();
-        self.every(Duration::from_millis(200), move || p.post(|a| a.mixer_tick()));
+        self.every(Duration::from_millis(200), move || {
+            p.post(|a| a.mixer_tick())
+        });
         let p = self.poster.clone();
-        self.every(Duration::from_millis(500), move || p.post(|a| a.output_watch_tick()));
+        self.every(Duration::from_millis(500), move || {
+            p.post(|a| a.output_watch_tick())
+        });
         let p = self.poster.clone();
         match DeviceWatcher::start(Arc::new(move |e| p.post(move |a| a.on_device_event(e)))) {
             Ok(w) => self.watcher = Some(w),
@@ -252,7 +307,11 @@ impl AppService {
             self.set_spatial(true);
         } else if self.settings.spatial_on {
             // Left on last time, but a device is missing: wait for it.
-            let reason = if self.output.is_none() { FaultReason::OutputMissing } else { FaultReason::SourceMissing };
+            let reason = if self.output.is_none() {
+                FaultReason::OutputMissing
+            } else {
+                FaultReason::SourceMissing
+            };
             self.recovery.on_fault(Instant::now(), reason);
         }
         self.emit_state();
@@ -300,7 +359,10 @@ impl AppService {
             return;
         }
         if cmd.starts_with("tracking.") {
-            if !matches!(cmd.as_str(), "tracking.recenter" | "tracking.snapshot" | "tracking.setConfig") {
+            if !matches!(
+                cmd.as_str(),
+                "tracking.recenter" | "tracking.snapshot" | "tracking.setConfig"
+            ) {
                 protocol::mark_unknown_command();
                 log(&format!("unknown command: {}", cmd));
                 return;
@@ -377,7 +439,12 @@ impl AppService {
                 poster.post(move |s| s.set_buffering(queue, max_queue, output, adaptive));
             }
             "shutdown" => poster.post(|s| s.shutdown()),
-            c if c.starts_with("devices.") || c.starts_with("calib.") || c.starts_with("correction.") || c.starts_with("defaults.") || c.starts_with("output.") => {
+            c if c.starts_with("devices.")
+                || c.starts_with("calib.")
+                || c.starts_with("correction.")
+                || c.starts_with("defaults.")
+                || c.starts_with("output.") =>
+            {
                 if !Self::is_feature_command(c) {
                     log(&format!("unknown command: {}", c));
                     protocol::mark_unknown_command();
@@ -409,7 +476,13 @@ impl AppService {
     /// headphone commands) once it has been parsed and checked. Commands this function
     /// does not answer itself go through `handle` as before; a job queued right after
     /// theirs then answers the request id, so the reply reflects the finished command.
-    pub fn handle_request(poster: &Poster, headphones: &HeadphonesService, a: Args, r: Responder, guard: super::PendingGuard) {
+    pub fn handle_request(
+        poster: &Poster,
+        headphones: &HeadphonesService,
+        a: Args,
+        r: Responder,
+        guard: super::PendingGuard,
+    ) {
         let cmd = a.cmd();
         match cmd.as_str() {
             "hello" => {
@@ -433,11 +506,19 @@ impl AppService {
             }),
             // Device management, calibration, headphone correction, the defaults switch and
             // the Windows output notice answer with their own results.
-            c if c.starts_with("devices.") || c.starts_with("calib.") || c.starts_with("correction.") || c.starts_with("defaults.") || c.starts_with("output.") => {
+            c if c.starts_with("devices.")
+                || c.starts_with("calib.")
+                || c.starts_with("correction.")
+                || c.starts_with("defaults.")
+                || c.starts_with("output.") =>
+            {
                 if !Self::is_feature_command(c) {
                     log(&format!("unknown command: {}", c));
                     if r.has_id() {
-                        r.err(CmdError::new(Code::UnknownCommand, format!("unknown command: {}", c)));
+                        r.err(CmdError::new(
+                            Code::UnknownCommand,
+                            format!("unknown command: {}", c),
+                        ));
                     }
                     return;
                 }
@@ -456,7 +537,10 @@ impl AppService {
                 Self::handle(poster, headphones, a.clone());
                 if protocol::take_unknown_command() {
                     if r.has_id() {
-                        r.err(CmdError::new(Code::UnknownCommand, format!("unknown command: {}", cmd)));
+                        r.err(CmdError::new(
+                            Code::UnknownCommand,
+                            format!("unknown command: {}", cmd),
+                        ));
                     }
                     return;
                 }
@@ -472,7 +556,10 @@ impl AppService {
     /// The reply to a command `handle` has just carried out, read from the state it left.
     fn finish_request(&mut self, a: &Args) -> Result<Value, CmdError> {
         if let Some(reason) = protocol::take_failed() {
-            return Err(CmdError::new(Code::Internal, format!("The command failed: {}", reason)));
+            return Err(CmdError::new(
+                Code::Internal,
+                format!("The command failed: {}", reason),
+            ));
         }
         if let Some(reason) = protocol::take_rejected() {
             return Err(CmdError::invalid(reason));
@@ -481,29 +568,55 @@ impl AppService {
             "selectOutput" => {
                 let want = a.str("id");
                 if self.output.as_ref().map(|d| d.id.clone()) != want {
-                    return Err(CmdError::new(Code::DeviceNotFound, "That audio device is not available."));
+                    return Err(CmdError::new(
+                        Code::DeviceNotFound,
+                        "That audio device is not available.",
+                    ));
                 }
                 Ok(json!({ "outputId": want }))
             }
             "selectSource" => {
                 let want = a.str("id");
                 if self.source.as_ref().map(|d| d.id.clone()) != want {
-                    return Err(CmdError::new(Code::DeviceNotFound, "That audio device is not available."));
+                    return Err(CmdError::new(
+                        Code::DeviceNotFound,
+                        "That audio device is not available.",
+                    ));
                 }
                 Ok(json!({ "sourceId": want }))
             }
             "setSetting" => Ok(json!({ "key": a.str("key") })),
-            "setSpatial" | "toggleSpatial" | "testSound" => Ok(json!({ "isOn": self.is_on, "testing": self.testing, "error": self.error })),
+            "setSpatial" | "toggleSpatial" | "testSound" => {
+                Ok(json!({ "isOn": self.is_on, "testing": self.testing, "error": self.error }))
+            }
             "directCompare" => Ok(json!({ "on": self.direct_compare })),
             "audio.diagnostics" => Ok(self.diagnostics_snapshot()),
             "tracking.snapshot" => Ok(self.engine.pose.diagnostics().to_json()),
             // The layout event's data, a superset of `spatial_state()` (the app's window may not get the event).
-            "spatial.getLayout" | "spatial.setLayout" | "spatial.testSpeaker" => Ok(self.layout_json()),
-            "hrtf.list" | "hrtf.import" | "hrtf.remove" | "hrtf.validate" | "hrtf.export" => Ok(self.hrtf_reply(a.cmd().as_str())),
-            "hrtf.preview" => Ok(json!({ "playing": self.testing, "id": self.settings.ear_profile })),
-            c if c.starts_with("fx.") || c.starts_with("room.") => Ok(crate::dsp::fx::control::state_json(&self.fx, &self.settings.processing, &self.settings.room, None, None)),
-            "tracking.setConfig" => Ok(json!({ "trackingConfig": self.settings.tracking_config.sanitized().to_json() })),
-            c if c.starts_with("mixer.") => self.mixer_reply.take().unwrap_or_else(|| Ok(json!({}))),
+            "spatial.getLayout" | "spatial.setLayout" | "spatial.testSpeaker" => {
+                Ok(self.layout_json())
+            }
+            "hrtf.list" | "hrtf.import" | "hrtf.remove" | "hrtf.validate" | "hrtf.export" => {
+                Ok(self.hrtf_reply(a.cmd().as_str()))
+            }
+            "hrtf.preview" => {
+                Ok(json!({ "playing": self.testing, "id": self.settings.ear_profile }))
+            }
+            c if c.starts_with("fx.") || c.starts_with("room.") => {
+                Ok(crate::dsp::fx::control::state_json(
+                    &self.fx,
+                    &self.settings.processing,
+                    &self.settings.room,
+                    None,
+                    None,
+                ))
+            }
+            "tracking.setConfig" => {
+                Ok(json!({ "trackingConfig": self.settings.tracking_config.sanitized().to_json() }))
+            }
+            c if c.starts_with("mixer.") => {
+                self.mixer_reply.take().unwrap_or_else(|| Ok(json!({})))
+            }
             _ => Ok(json!({})),
         }
     }
@@ -544,7 +657,11 @@ impl AppService {
             "profile.list" => return self.profile_list(&store),
             "profile.autoGet" | "profile.autoSet" => return self.auto_command(a, &store),
             "profile.create" => {
-                let base = if a.str("from").as_deref() == Some("default") { AppSettings::default() } else { self.settings.clone() };
+                let base = if a.str("from").as_deref() == Some("default") {
+                    AppSettings::default()
+                } else {
+                    self.settings.clone()
+                };
                 json!({ "name": store.create(&name, &profiles::snapshot(&base))? })
             }
             "profile.saveCurrent" => {
@@ -564,7 +681,13 @@ impl AppService {
             }
             "profile.delete" => {
                 let stored = store.delete(&name)?;
-                if self.settings.active_profile.as_deref().map(|n| n.eq_ignore_ascii_case(&stored)).unwrap_or(false) {
+                if self
+                    .settings
+                    .active_profile
+                    .as_deref()
+                    .map(|n| n.eq_ignore_ascii_case(&stored))
+                    .unwrap_or(false)
+                {
                     self.settings.active_profile = None;
                     self.settings.save();
                 }
@@ -588,10 +711,16 @@ impl AppService {
             }
             "profile.export" => {
                 let path = a.str("path").unwrap_or_default();
-                let (stored, written) = store.export(&name, &path, a.bool_or("overwrite", false))?;
+                let (stored, written) =
+                    store.export(&name, &path, a.bool_or("overwrite", false))?;
                 json!({ "name": stored, "path": written.to_string_lossy() })
             }
-            other => return Err(CmdError::new(Code::UnknownCommand, format!("unknown command: {}", other))),
+            other => {
+                return Err(CmdError::new(
+                    Code::UnknownCommand,
+                    format!("unknown command: {}", other),
+                ))
+            }
         };
         if let Ok(list) = self.profile_list(&store) {
             emit("profiles", list);
@@ -602,7 +731,10 @@ impl AppService {
     fn profile_list(&self, store: &profiles::Store) -> Result<Value, CmdError> {
         let active = self.settings.active_profile.clone();
         let names = store.list()?;
-        let list: Vec<Value> = names.iter().map(|n| json!({ "name": n, "active": active.as_deref() == Some(n.as_str()) })).collect();
+        let list: Vec<Value> = names
+            .iter()
+            .map(|n| json!({ "name": n, "active": active.as_deref() == Some(n.as_str()) }))
+            .collect();
         Ok(json!({ "profiles": list, "active": active }))
     }
 
@@ -616,17 +748,34 @@ impl AppService {
         next.mixer.restore = self.settings.mixer.restore.clone();
         next.mixer.sanitize();
         let mut notes: Vec<String> = Vec::new();
-        let present = |id: &Option<String>| id.as_ref().map(|id| self.devices.iter().any(|d| &d.id == id)).unwrap_or(false);
+        let present = |id: &Option<String>| {
+            id.as_ref()
+                .map(|id| self.devices.iter().any(|d| &d.id == id))
+                .unwrap_or(false)
+        };
         if next.output_id != self.settings.output_id && !present(&next.output_id) {
-            notes.push("The profile's headphones are not connected, so the current ones were kept.".into());
+            notes.push(
+                "The profile's headphones are not connected, so the current ones were kept.".into(),
+            );
             next.output_id = self.settings.output_id.clone();
         }
-        if next.source_id != self.settings.source_id && (!present(&next.source_id) || next.source_id == next.output_id) {
-            notes.push("The profile's capture device is not available, so the current one was kept.".into());
+        if next.source_id != self.settings.source_id
+            && (!present(&next.source_id) || next.source_id == next.output_id)
+        {
+            notes.push(
+                "The profile's capture device is not available, so the current one was kept."
+                    .into(),
+            );
             next.source_id = self.settings.source_id.clone();
         }
-        if !crate::dsp::hrtf_set::profiles().iter().any(|p| p.id == next.ear_profile) {
-            notes.push(format!("The ear profile \"{}\" is not available, so the current one was kept.", next.ear_profile));
+        if !crate::dsp::hrtf_set::profiles()
+            .iter()
+            .any(|p| p.id == next.ear_profile)
+        {
+            notes.push(format!(
+                "The ear profile \"{}\" is not available, so the current one was kept.",
+                next.ear_profile
+            ));
             next.ear_profile = self.settings.ear_profile.clone();
         }
         // The same ranges the individual setting commands allow.
@@ -639,16 +788,27 @@ impl AppService {
         // While the defaults play, the profile's ear model is stored for later and changes
         // nothing that plays now.
         let ear_model_plays = !self.defaults_on();
-        let needs_restart = changed.iter().any(|k| !profiles::LIVE_KEYS.contains(&k.as_str()) && (ear_model_plays || !matches!(k.as_str(), "EarProfile" | "MeasuredModel")));
+        let needs_restart = changed.iter().any(|k| {
+            !profiles::LIVE_KEYS.contains(&k.as_str())
+                && (ear_model_plays || !matches!(k.as_str(), "EarProfile" | "MeasuredModel"))
+        });
         let route = next.auto_switch_output && !self.settings.auto_switch_output;
         let output_changed = next.output_id != self.settings.output_id;
         let source_changed = next.source_id != self.settings.source_id;
         self.settings = next;
         if output_changed {
-            self.output = self.devices.iter().find(|d| Some(&d.id) == self.settings.output_id.as_ref()).cloned();
+            self.output = self
+                .devices
+                .iter()
+                .find(|d| Some(&d.id) == self.settings.output_id.as_ref())
+                .cloned();
         }
         if source_changed {
-            self.source = self.devices.iter().find(|d| Some(&d.id) == self.settings.source_id.as_ref()).cloned();
+            self.source = self
+                .devices
+                .iter()
+                .find(|d| Some(&d.id) == self.settings.source_id.as_ref())
+                .cloned();
         }
         self.apply_pose_settings();
         // Processing chain, room stage and speaker layout apply live.
@@ -656,9 +816,13 @@ impl AppService {
         self.settings.room.sanitize();
         if let Err(e) = self.fx.sync_ir(self.settings.room.ir_path.as_deref()) {
             log(&format!("profile: {}", e));
-            notes.push(format!("The profile's impulse response could not be loaded: {}", e));
+            notes.push(format!(
+                "The profile's impulse response could not be loaded: {}",
+                e
+            ));
         }
-        self.fx.update(&self.settings.processing, &self.settings.room);
+        self.fx
+            .update(&self.settings.processing, &self.settings.room);
         self.apply_sound();
         self.publish_spatial();
         if route && self.is_on {
@@ -705,7 +869,9 @@ impl AppService {
             }
             "matchDirect" => {
                 self.settings.match_direct = flag;
-                self.engine.render.set_match_direct(self.sound().match_direct); // applies immediately
+                self.engine
+                    .render
+                    .set_match_direct(self.sound().match_direct); // applies immediately
             }
             "roomPercent" => {
                 self.settings.room_percent = number.unwrap_or(15.0).round().clamp(0.0, 100.0);
@@ -756,13 +922,22 @@ impl AppService {
     /// Follows the room settings in effect (the defaults while they play).
     fn apply_builtin_room(&self) {
         let sound = self.sound();
-        let amount = crate::dsp::room::builtin_room_amount(&sound.room, sound.room_percent, self.fx.ir_loaded());
+        let amount = crate::dsp::room::builtin_room_amount(
+            &sound.room,
+            sound.room_percent,
+            self.fx.ir_loaded(),
+        );
         self.engine.render.set_room(amount);
     }
 
     /// Runs an `fx.` or `room.` command (see dsp/fx/control.rs and docs/dsp-and-room.md).
     fn handle_fx(&mut self, a: &Args) {
-        let out = crate::dsp::fx::control::handle(&self.fx, &mut self.settings.processing, &mut self.settings.room, a);
+        let out = crate::dsp::fx::control::handle(
+            &self.fx,
+            &mut self.settings.processing,
+            &mut self.settings.room,
+            a,
+        );
         if out.room_changed {
             self.apply_builtin_room();
         }
@@ -783,7 +958,10 @@ impl AppService {
                 }
             }
             "tracking.snapshot" => emit("tracking", self.engine.pose.diagnostics().to_json()),
-            "tracking.setConfig" => match crate::tracker::config::apply_command(&mut self.settings.tracking_config, &a.0) {
+            "tracking.setConfig" => match crate::tracker::config::apply_command(
+                &mut self.settings.tracking_config,
+                &a.0,
+            ) {
                 Ok(changed) => {
                     if changed {
                         self.settings.save();
@@ -802,9 +980,14 @@ impl AppService {
     }
 
     fn apply_pose_settings(&self) {
-        self.engine.pose.configure(self.settings.tracking, self.settings.auto_center, self.settings.prediction_ms / 1000.0);
+        self.engine.pose.configure(
+            self.settings.tracking,
+            self.settings.auto_center,
+            self.settings.prediction_ms / 1000.0,
+        );
         self.engine.pose.set_tuning(&self.settings.tracking_config);
-        self.tracking.store(self.settings.tracking, Ordering::Relaxed);
+        self.tracking
+            .store(self.settings.tracking, Ordering::Relaxed);
     }
 
     // ----------------------------------------------------------------- devices
@@ -845,10 +1028,23 @@ impl AppService {
         let source_before = self.source.as_ref().map(|s| s.id.clone());
         // The user's saved choice wins, so the chosen devices are picked again when they
         // come back after a stand-in was used.
-        let out_id = self.settings.output_id.clone().or_else(|| self.output.as_ref().map(|d| d.id.clone()));
-        let src_id = self.settings.source_id.clone().or_else(|| self.source.as_ref().map(|d| d.id.clone()));
+        let out_id = self
+            .settings
+            .output_id
+            .clone()
+            .or_else(|| self.output.as_ref().map(|d| d.id.clone()));
+        let src_id = self
+            .settings
+            .source_id
+            .clone()
+            .or_else(|| self.source.as_ref().map(|d| d.id.clone()));
         self.devices = found;
-        let by_name = |needle: &str| self.devices.iter().find(|d| contains_ci(&d.name, needle)).cloned();
+        let by_name = |needle: &str| {
+            self.devices
+                .iter()
+                .find(|d| contains_ci(&d.name, needle))
+                .cloned()
+        };
         let output = self
             .devices
             .iter()
@@ -880,7 +1076,14 @@ impl AppService {
     }
 
     fn select_output(&mut self, id: Option<String>) {
-        let Some(device) = self.devices.iter().find(|d| Some(&d.id) == id.as_ref()).cloned() else { return };
+        let Some(device) = self
+            .devices
+            .iter()
+            .find(|d| Some(&d.id) == id.as_ref())
+            .cloned()
+        else {
+            return;
+        };
         if self.output.as_ref().map(|o| &o.id) == Some(&device.id) {
             return;
         }
@@ -895,7 +1098,14 @@ impl AppService {
     }
 
     fn select_source(&mut self, id: Option<String>) {
-        let Some(device) = self.devices.iter().find(|d| Some(&d.id) == id.as_ref()).cloned() else { return };
+        let Some(device) = self
+            .devices
+            .iter()
+            .find(|d| Some(&d.id) == id.as_ref())
+            .cloned()
+        else {
+            return;
+        };
         if self.source.as_ref().map(|o| &o.id) == Some(&device.id) {
             return;
         }
@@ -987,7 +1197,11 @@ impl AppService {
             _ => 0,
         };
         self.speaker_test = self.speaker_test_next.take();
-        let demo_mask = if self.testing { self.speaker_test.unwrap_or(demo_mask) } else { demo_mask };
+        let demo_mask = if self.testing {
+            self.speaker_test.unwrap_or(demo_mask)
+        } else {
+            demo_mask
+        };
         let options = EngineOptions {
             output_id: self.output.as_ref().map(|d| d.id.clone()),
             source_id: self.source.as_ref().map(|d| d.id.clone()),
@@ -1006,7 +1220,10 @@ impl AppService {
             return;
         }
         if !self.testing && options.source_id.is_none() {
-            self.fail_or_wait("Choose a device to capture first.", FaultReason::SourceMissing);
+            self.fail_or_wait(
+                "Choose a device to capture first.",
+                FaultReason::SourceMissing,
+            );
             return;
         }
         self.set_status("Starting…", "idle");
@@ -1015,7 +1232,9 @@ impl AppService {
         }
         self.since_start = Instant::now();
         self.faults_this_session = 0;
-        self.engine.bypass.store(self.direct_compare, Ordering::Relaxed);
+        self.engine
+            .bypass
+            .store(self.direct_compare, Ordering::Relaxed);
         self.engine.start(options);
     }
 
@@ -1046,11 +1265,18 @@ impl AppService {
             return;
         }
         // Changing a device's format in Windows invalidates its stream; name the real cause.
-        if fault.reason == FaultReason::DeviceInvalidated && self.format_changed_recently(fault.side) {
+        if fault.reason == FaultReason::DeviceInvalidated
+            && self.format_changed_recently(fault.side)
+        {
             fault.reason = FaultReason::FormatChanged;
             fault.message = default_message(fault.reason, fault.side);
         }
-        log(&format!("engine fault: {} ({}, {})", fault.message, fault.reason.code(), fault.side.code()));
+        log(&format!(
+            "engine fault: {} ({}, {})",
+            fault.message,
+            fault.reason.code(),
+            fault.side.code()
+        ));
         self.monitor.record_error(ErrorRecord {
             at_unix_ms: unix_ms(),
             session,
@@ -1101,11 +1327,21 @@ impl AppService {
 
     fn format_changed_recently(&self, side: Side) -> bool {
         let id = match side {
-            Side::Output => self.output.as_ref().map(|d| d.id.clone()).or_else(|| self.settings.output_id.clone()),
-            Side::Source => self.source.as_ref().map(|d| d.id.clone()).or_else(|| self.settings.source_id.clone()),
+            Side::Output => self
+                .output
+                .as_ref()
+                .map(|d| d.id.clone())
+                .or_else(|| self.settings.output_id.clone()),
+            Side::Source => self
+                .source
+                .as_ref()
+                .map(|d| d.id.clone())
+                .or_else(|| self.settings.source_id.clone()),
             Side::Engine => None,
         };
-        id.and_then(|id| self.format_changes.get(&id)).map(|t| t.elapsed() < Duration::from_secs(3)).unwrap_or(false)
+        id.and_then(|id| self.format_changes.get(&id))
+            .map(|t| t.elapsed() < Duration::from_secs(3))
+            .unwrap_or(false)
     }
 
     /// Four times a second: starts a restart when one is due. Never loops tightly: the
@@ -1136,7 +1372,14 @@ impl AppService {
             // time, devices not there yet) stays quiet: the idle status already says so,
             // and the device's return still resumes it after timed retries end.
             if self.error.is_some() {
-                let message = default_message(reason, if reason == FaultReason::OutputMissing { Side::Output } else { Side::Source });
+                let message = default_message(
+                    reason,
+                    if reason == FaultReason::OutputMissing {
+                        Side::Output
+                    } else {
+                        Side::Source
+                    },
+                );
                 self.apply_decision(decision, &message);
             }
             return;
@@ -1165,22 +1408,45 @@ impl AppService {
         // Keep the device list current (names, channel counts, devices coming and going).
         self.refresh_devices(false);
         let ids = [
-            self.output.as_ref().map(|d| d.id.clone()).or_else(|| self.settings.output_id.clone()),
-            self.source.as_ref().map(|d| d.id.clone()).or_else(|| self.settings.source_id.clone()),
+            self.output
+                .as_ref()
+                .map(|d| d.id.clone())
+                .or_else(|| self.settings.output_id.clone()),
+            self.source
+                .as_ref()
+                .map(|d| d.id.clone())
+                .or_else(|| self.settings.source_id.clone()),
         ];
         if ids.iter().flatten().any(|id| e.takes_away(id)) {
             log(&format!("device {}: {}", e.kind(), e.id().unwrap_or("")));
         }
         let back = ids.iter().flatten().any(|id| e.brings_back(id));
-        if back && self.settings.spatial_on && !self.is_on && !self.testing && self.recovery.on_device_back(Instant::now()) {
-            log(&format!("recovery: device {} ({}), trying now", e.kind(), e.id().unwrap_or("")));
+        if back
+            && self.settings.spatial_on
+            && !self.is_on
+            && !self.testing
+            && self.recovery.on_device_back(Instant::now())
+        {
+            log(&format!(
+                "recovery: device {} ({}), trying now",
+                e.kind(),
+                e.id().unwrap_or("")
+            ));
             self.recovery_tick();
         }
     }
 
-    fn set_buffering(&mut self, queue: Option<f64>, max_queue: Option<f64>, output: Option<f64>, adaptive: Option<bool>) {
+    fn set_buffering(
+        &mut self,
+        queue: Option<f64>,
+        max_queue: Option<f64>,
+        output: Option<f64>,
+        adaptive: Option<bool>,
+    ) {
         let before = self.settings.buffering.clone();
-        self.settings.buffering.apply(queue, max_queue, output, adaptive);
+        self.settings
+            .buffering
+            .apply(queue, max_queue, output, adaptive);
         if self.settings.buffering != before {
             self.settings.save();
             self.restart_if_running();
@@ -1214,7 +1480,10 @@ impl AppService {
             self.emit_diagnostics();
         }
         // The Devices page's head tracking row: whether the sensor streams right now.
-        let streaming = self.engine.is_running().then(|| self.engine.pose.diagnostics().state == Some(crate::tracker::stats::TrackerState::Streaming));
+        let streaming = self.engine.is_running().then(|| {
+            self.engine.pose.diagnostics().state
+                == Some(crate::tracker::stats::TrackerState::Streaming)
+        });
         self.headphones.note_head_tracking(streaming);
         // Headphone correction follows the headphones in use (and shows their sound mode).
         self.correction_refresh(false);
@@ -1242,7 +1511,12 @@ impl AppService {
             "notifications": self.watcher.is_some(),
         });
         let view = self.engine.view();
-        self.monitor.snapshot(self.engine_state(), view.as_ref(), self.recovery.to_json(Instant::now()), devices)
+        self.monitor.snapshot(
+            self.engine_state(),
+            view.as_ref(),
+            self.recovery.to_json(Instant::now()),
+            devices,
+        )
     }
 
     fn fail(&mut self, message: &str) {
@@ -1290,7 +1564,9 @@ impl AppService {
     /// this session, or one a showing notice asks about, is left alone, so a restart never
     /// decides for them.
     fn route_output(&mut self, why: output_route::Why) {
-        let Some(source) = self.source.as_ref().map(|s| s.id.clone()) else { return };
+        let Some(source) = self.source.as_ref().map(|s| s.id.clone()) else {
+            return;
+        };
         if !self.settings.auto_switch_output {
             return;
         }
@@ -1302,7 +1578,9 @@ impl AppService {
         if why == output_route::Why::Start && self.output_left_to_user(current.as_deref()) {
             return;
         }
-        if let Some(c) = output_route::remember_for(why, current.as_deref(), self.routed_output.as_deref()) {
+        if let Some(c) =
+            output_route::remember_for(why, current.as_deref(), self.routed_output.as_deref())
+        {
             self.settings.previous_output_id = Some(c);
             self.settings.save();
         }
@@ -1319,10 +1597,18 @@ impl AppService {
         let candidates = output_route::restore_candidates(&output_route::Restore {
             current: wasapi::default_render_id().as_deref(),
             routed: routed.as_deref(),
-            source: self.source.as_ref().map(|s| s.id.as_str()).or(self.settings.source_id.as_deref()),
+            source: self
+                .source
+                .as_ref()
+                .map(|s| s.id.as_str())
+                .or(self.settings.source_id.as_deref()),
             auto_switch: self.settings.auto_switch_output,
             previous: self.settings.previous_output_id.as_deref(),
-            headphones: self.output.as_ref().map(|o| o.id.as_str()).or(self.settings.output_id.as_deref()),
+            headphones: self
+                .output
+                .as_ref()
+                .map(|o| o.id.as_str())
+                .or(self.settings.output_id.as_deref()),
         });
         for id in &candidates {
             if wasapi::set_default_render(id) {
@@ -1375,7 +1661,9 @@ impl AppService {
             }
             return;
         }
-        let missing = self.settings.tracking && self.engine.tracker_rate() < 1.0 && self.since_start.elapsed().as_secs_f64() > 3.0;
+        let missing = self.settings.tracking
+            && self.engine.tracker_rate() < 1.0
+            && self.since_start.elapsed().as_secs_f64() > 3.0;
         let (text, kind) = if self.testing {
             ("Playing test sound", "ok")
         } else if missing {
@@ -1393,7 +1681,11 @@ impl AppService {
     }
 
     fn emit_state(&self) {
-        let layout = if self.engine.is_running() { self.engine.layout() } else { self.idle_layout() };
+        let layout = if self.engine.is_running() {
+            self.engine.layout()
+        } else {
+            self.idle_layout()
+        };
         let src = self.source.as_ref();
         emit(
             "state",
@@ -1454,7 +1746,10 @@ impl AppService {
     }
 
     fn idle_layout(&self) -> Option<SpeakerLayout> {
-        self.source.as_ref().filter(|s| s.channels > 0).map(|s| SpeakerLayout::from_mask(s.channels, s.channel_mask))
+        self.source
+            .as_ref()
+            .filter(|s| s.channels > 0)
+            .map(|s| SpeakerLayout::from_mask(s.channels, s.channel_mask))
     }
 
     fn source_hint(&self, s: Option<&DeviceInfo>) -> String {
@@ -1484,7 +1779,9 @@ fn engine_info(client: Option<String>, client_protocol: u32) -> Value {
 }
 
 fn source_layout_text(s: Option<&DeviceInfo>) -> String {
-    let Some(s) = s.filter(|s| s.channels > 0) else { return String::new() };
+    let Some(s) = s.filter(|s| s.channels > 0) else {
+        return String::new();
+    };
     let now = layout_name(s.channels);
     if s.max_channels > s.channels {
         format!(
@@ -1498,7 +1795,8 @@ fn source_layout_text(s: Option<&DeviceInfo>) -> String {
 }
 
 fn looks_virtual(s: Option<&DeviceInfo>) -> bool {
-    s.map(|s| wasapi::looks_virtual_name(&s.name)).unwrap_or(false)
+    s.map(|s| wasapi::looks_virtual_name(&s.name))
+        .unwrap_or(false)
 }
 
 fn emit_status(engine: &EngineHost, tracking: &AtomicBool) {

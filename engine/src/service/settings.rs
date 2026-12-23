@@ -148,7 +148,9 @@ impl Default for AppSettings {
 }
 
 pub fn file_path() -> Option<PathBuf> {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
     Some(base.join("Soundstage").join("settings.json"))
 }
 
@@ -185,11 +187,22 @@ pub fn utc_stamp(unix_secs: u64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-    format!("{:04}{:02}{:02}-{:02}{:02}{:02}", y, m, d, rem / 3600, (rem / 60) % 60, rem % 60)
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        y,
+        m,
+        d,
+        rem / 3600,
+        (rem / 60) % 60,
+        rem % 60
+    )
 }
 
 fn now_secs() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Copies an unreadable settings file aside, never overwriting an earlier copy.
@@ -197,7 +210,11 @@ fn keep_corrupt_copy(path: &Path) -> Option<PathBuf> {
     let dir = path.parent()?;
     let stamp = utc_stamp(now_secs());
     for n in 0..100 {
-        let name = if n == 0 { format!("settings.corrupt-{}.json", stamp) } else { format!("settings.corrupt-{}-{}.json", stamp, n) };
+        let name = if n == 0 {
+            format!("settings.corrupt-{}.json", stamp)
+        } else {
+            format!("settings.corrupt-{}-{}.json", stamp, n)
+        };
         let target = dir.join(name);
         if target.exists() {
             continue;
@@ -205,7 +222,10 @@ fn keep_corrupt_copy(path: &Path) -> Option<PathBuf> {
         return match std::fs::copy(path, &target) {
             Ok(_) => Some(target),
             Err(e) => {
-                super::protocol::log(&format!("could not keep a copy of the unreadable settings: {}", e));
+                super::protocol::log(&format!(
+                    "could not keep a copy of the unreadable settings: {}",
+                    e
+                ));
                 None
             }
         };
@@ -244,12 +264,17 @@ impl AppSettings {
     /// Loads the settings, migrating and saving them in the current format if needed. A
     /// problem is logged, sent to the app as an `error` event and kept for `take_load_issue`.
     pub fn load() -> AppSettings {
-        let Some(path) = file_path() else { return AppSettings::default() };
+        let Some(path) = file_path() else {
+            return AppSettings::default();
+        };
         let (settings, outcome) = AppSettings::load_from(&path);
         if let Some(issue) = &outcome.issue {
             super::protocol::log(&format!("settings: {}", issue));
             super::protocol::record_error("settings_unreadable", issue);
-            super::protocol::emit("error", serde_json::json!({ "code": "settings_unreadable", "message": issue }));
+            super::protocol::emit(
+                "error",
+                serde_json::json!({ "code": "settings_unreadable", "message": issue }),
+            );
             *LOAD_ISSUE.lock().unwrap_or_else(|e| e.into_inner()) = Some(issue.clone());
         }
         if outcome.changed {
@@ -265,7 +290,9 @@ impl AppSettings {
         let mut outcome = LoadOutcome::default();
         let text = match std::fs::read(path) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (AppSettings::default(), outcome),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return (AppSettings::default(), outcome)
+            }
             Err(e) => {
                 outcome.issue = Some(format!("Your settings file could not be opened ({}), so Soundstage is using default settings.", e));
                 return (AppSettings::default(), outcome);
@@ -273,7 +300,10 @@ impl AppSettings {
         };
         let parsed = std::str::from_utf8(&text)
             .map_err(|e| e.to_string())
-            .and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).map_err(|e| e.to_string()));
+            .and_then(|t| {
+                serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}'))
+                    .map_err(|e| e.to_string())
+            });
         let mut obj = match parsed {
             Ok(Value::Object(obj)) => obj,
             other => {
@@ -290,13 +320,20 @@ impl AppSettings {
 
         let version = match obj.get("SchemaVersion") {
             None | Some(Value::Null) => 1,
-            Some(v) => v.as_u64().filter(|v| *v >= 1).map(|v| v.min(u32::MAX as u64) as u32).unwrap_or(1),
+            Some(v) => v
+                .as_u64()
+                .filter(|v| *v >= 1)
+                .map(|v| v.min(u32::MAX as u64) as u32)
+                .unwrap_or(1),
         };
         if version < 2 {
             let backup = path.with_file_name("settings.v1.bak.json");
             if !backup.exists() {
                 if let Err(e) = std::fs::copy(path, &backup) {
-                    super::protocol::log(&format!("could not back up the version 1 settings: {}", e));
+                    super::protocol::log(&format!(
+                        "could not back up the version 1 settings: {}",
+                        e
+                    ));
                 }
             }
             migrate_v1_to_v2(&mut obj);
@@ -304,7 +341,10 @@ impl AppSettings {
         } else if version > SCHEMA_VERSION {
             // A newer Soundstage wrote this. Read what this version knows, keep the rest,
             // and keep the newer version number so nothing is migrated twice.
-            super::protocol::log(&format!("settings are from a newer version (format {}); unknown keys are kept", version));
+            super::protocol::log(&format!(
+                "settings are from a newer version (format {}); unknown keys are kept",
+                version
+            ));
         }
 
         match serde_json::from_value::<AppSettings>(Value::Object(obj.clone())) {
@@ -316,8 +356,18 @@ impl AppSettings {
                 let (mut s, reset) = salvage(&obj);
                 s.schema_version = version.max(SCHEMA_VERSION);
                 outcome.corrupt_copy = keep_corrupt_copy(path);
-                let detail = if reset.is_empty() { e.to_string() } else { format!("these settings had invalid values and were reset: {}", reset.join(", ")) };
-                outcome.issue = Some(Self::corrupt_message(&detail, outcome.corrupt_copy.as_deref()));
+                let detail = if reset.is_empty() {
+                    e.to_string()
+                } else {
+                    format!(
+                        "these settings had invalid values and were reset: {}",
+                        reset.join(", ")
+                    )
+                };
+                outcome.issue = Some(Self::corrupt_message(
+                    &detail,
+                    outcome.corrupt_copy.as_deref(),
+                ));
                 outcome.changed = true;
                 (s, outcome)
             }
@@ -414,10 +464,16 @@ mod tests {
         assert_eq!(s.engine, 1);
         assert!(s.spatial_on && !s.close_to_tray && !s.check_for_updates);
         assert_eq!(s.output_id.as_deref(), Some("{0.0.0.00000000}.{hp}"));
-        assert_eq!(s.extra.get("ClassicOnlyThing"), Some(&json!({ "Nested": [1, 2, 3] })));
+        assert_eq!(
+            s.extra.get("ClassicOnlyThing"),
+            Some(&json!({ "Nested": [1, 2, 3] }))
+        );
 
         // The original is backed up byte for byte.
-        assert_eq!(std::fs::read_to_string(dir.join("settings.v1.bak.json")).unwrap(), V1);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("settings.v1.bak.json")).unwrap(),
+            V1
+        );
 
         // Saving writes the version and every key back, unknown ones included.
         s.save_to(&path).unwrap();
@@ -450,7 +506,10 @@ mod tests {
         AppSettings::load_from(&path);
         write(&path, "{\"RoomPercent\": 99}");
         AppSettings::load_from(&path);
-        assert_eq!(std::fs::read_to_string(dir.join("settings.v1.bak.json")).unwrap(), V1);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("settings.v1.bak.json")).unwrap(),
+            V1
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -463,8 +522,15 @@ mod tests {
         assert!(s.tracking);
         assert_eq!(s.schema_version, SCHEMA_VERSION);
         let copy = o.corrupt_copy.clone().expect("a copy of the bad file");
-        assert!(copy.file_name().unwrap().to_string_lossy().starts_with("settings.corrupt-"));
-        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "{\"Tracking\": tru");
+        assert!(copy
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("settings.corrupt-"));
+        assert_eq!(
+            std::fs::read_to_string(&copy).unwrap(),
+            "{\"Tracking\": tru"
+        );
         assert!(o.issue.unwrap().contains("settings.corrupt-"));
         assert!(o.changed);
 
@@ -489,7 +555,11 @@ mod tests {
         assert_eq!(s.latency, 0);
         assert_eq!(s.extra.get("Mystery"), Some(&json!(5)));
         let issue = o.issue.unwrap();
-        assert!(issue.contains("Tracking") && issue.contains("Latency"), "{}", issue);
+        assert!(
+            issue.contains("Tracking") && issue.contains("Latency"),
+            "{}",
+            issue
+        );
         assert!(o.corrupt_copy.is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -498,7 +568,10 @@ mod tests {
     fn a_newer_format_is_never_downgraded() {
         let dir = temp_dir("settings-newer");
         let path = dir.join("settings.json");
-        write(&path, "{\"SchemaVersion\": 7, \"RoomPercent\": 20, \"Future\": {\"X\": true}}");
+        write(
+            &path,
+            "{\"SchemaVersion\": 7, \"RoomPercent\": 20, \"Future\": {\"X\": true}}",
+        );
         let (s, o) = AppSettings::load_from(&path);
         assert!(!o.changed && o.issue.is_none());
         assert_eq!(s.schema_version, 7);
@@ -519,7 +592,10 @@ mod tests {
         let (s, _) = AppSettings::load_from(&path);
         assert!(!s.auto_profiles.enabled && s.auto_profiles.rules.is_empty());
         s.save_to(&path).unwrap();
-        assert_eq!(read_json(&path)["AutoProfiles"], json!({ "Version": 1, "Enabled": false, "Rules": [], "RevertTo": null }));
+        assert_eq!(
+            read_json(&path)["AutoProfiles"],
+            json!({ "Version": 1, "Enabled": false, "Rules": [], "RevertTo": null })
+        );
 
         let text = r#"{"SchemaVersion": 2, "AutoProfiles": {"Version": 1, "Enabled": true,
             "Rules": [{"App": "game.exe", "Profile": "Gaming"}, {"App": "discord.exe", "Profile": "Communication"}],
@@ -530,12 +606,18 @@ mod tests {
         let a = &s.auto_profiles;
         assert!(a.enabled);
         assert_eq!(a.rules.len(), 2);
-        assert_eq!(a.rules[1].profile, "Communication", "order is priority and is kept");
+        assert_eq!(
+            a.rules[1].profile, "Communication",
+            "order is priority and is kept"
+        );
         assert_eq!(a.revert_to.as_deref(), Some("General"));
         s.save_to(&path).unwrap();
         let saved = read_json(&path);
         let original: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(saved["AutoProfiles"], original["AutoProfiles"], "saved exactly as read, unknown fields included");
+        assert_eq!(
+            saved["AutoProfiles"], original["AutoProfiles"],
+            "saved exactly as read, unknown fields included"
+        );
 
         // A value of the wrong type resets only this key.
         write(&path, "{\"SchemaVersion\": 2, \"RoomPercent\": 33, \"AutoProfiles\": {\"Rules\": \"game.exe\"}}");
@@ -556,7 +638,10 @@ mod tests {
         assert_eq!(s.headphone_correction.model, "auto");
         assert!(s.headphone_correction.models.is_empty());
         s.save_to(&path).unwrap();
-        assert_eq!(read_json(&path)["HeadphoneCorrection"], json!({ "Version": 1, "Model": "auto", "Models": {} }));
+        assert_eq!(
+            read_json(&path)["HeadphoneCorrection"],
+            json!({ "Version": 1, "Model": "auto", "Models": {} })
+        );
 
         let text = r#"{"SchemaVersion": 2, "HeadphoneCorrection": {"Version": 1, "Model": "WH-1000XM5", "Later": true,
             "Models": {"WH-1000XM5": {"Enabled": true, "Name": "Sony WH-1000XM5 ParametricEQ", "Format": "ParametricEQ",
@@ -569,13 +654,19 @@ mod tests {
         let h = &s.headphone_correction;
         assert_eq!(h.model, "WH-1000XM5");
         let c = &h.models["WH-1000XM5"];
-        assert_eq!(c.measured_mode, crate::dsp::fx::correction::MeasuredMode::NoiseCancelling);
+        assert_eq!(
+            c.measured_mode,
+            crate::dsp::fx::correction::MeasuredMode::NoiseCancelling
+        );
         assert_eq!(c.filters.len(), 2);
         assert!(c.validate().is_ok());
         s.save_to(&path).unwrap();
         let saved = read_json(&path);
         let original: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(saved["HeadphoneCorrection"], original["HeadphoneCorrection"], "saved exactly as read, unknown fields included");
+        assert_eq!(
+            saved["HeadphoneCorrection"], original["HeadphoneCorrection"],
+            "saved exactly as read, unknown fields included"
+        );
 
         // A value of the wrong type resets only this key.
         write(&path, "{\"SchemaVersion\": 2, \"RoomPercent\": 31, \"HeadphoneCorrection\": {\"Models\": [1, 2]}}");
@@ -596,20 +687,33 @@ mod tests {
         assert!(!s.use_defaults.enabled);
         assert_eq!(s.use_defaults.previous_ear_profile, None);
         s.save_to(&path).unwrap();
-        assert_eq!(read_json(&path)["UseDefaults"], json!({ "Version": 1, "Enabled": false, "PreviousEarProfile": null }));
+        assert_eq!(
+            read_json(&path)["UseDefaults"],
+            json!({ "Version": 1, "Enabled": false, "PreviousEarProfile": null })
+        );
 
         let text = r#"{"SchemaVersion": 2, "EarProfile": "sadie-h5", "UseDefaults": {"Version": 1, "Enabled": true, "PreviousEarProfile": "sadie-d2", "Later": {"x": 1}}}"#;
         write(&path, text);
         let (s, o) = AppSettings::load_from(&path);
         assert!(o.issue.is_none() && !o.changed);
         assert!(s.use_defaults.enabled);
-        assert_eq!(s.ear_profile, "sadie-h5", "the user's ear profile stays stored");
+        assert_eq!(
+            s.ear_profile, "sadie-h5",
+            "the user's ear profile stays stored"
+        );
         s.save_to(&path).unwrap();
         let original: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(read_json(&path)["UseDefaults"], original["UseDefaults"], "saved exactly as read, unknown fields included");
+        assert_eq!(
+            read_json(&path)["UseDefaults"],
+            original["UseDefaults"],
+            "saved exactly as read, unknown fields included"
+        );
 
         // A value of the wrong type resets only this key.
-        write(&path, "{\"SchemaVersion\": 2, \"RoomPercent\": 27, \"UseDefaults\": {\"Enabled\": \"yes\"}}");
+        write(
+            &path,
+            "{\"SchemaVersion\": 2, \"RoomPercent\": 27, \"UseDefaults\": {\"Enabled\": \"yes\"}}",
+        );
         let (s, o) = AppSettings::load_from(&path);
         assert_eq!(s.room_percent, 27.0);
         assert!(!s.use_defaults.enabled);

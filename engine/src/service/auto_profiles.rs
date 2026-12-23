@@ -69,7 +69,13 @@ pub struct AutoProfilesConfig {
 
 impl Default for AutoProfilesConfig {
     fn default() -> Self {
-        AutoProfilesConfig { version: CONFIG_VERSION, enabled: false, rules: Vec::new(), revert_to: None, extra: Map::new() }
+        AutoProfilesConfig {
+            version: CONFIG_VERSION,
+            enabled: false,
+            rules: Vec::new(),
+            revert_to: None,
+            extra: Map::new(),
+        }
     }
 }
 
@@ -93,14 +99,21 @@ impl AutoProfilesConfig {
         }
         let mut rules: Vec<AutoRule> = Vec::new();
         for r in self.rules.drain(..) {
-            let Ok(rule) = check_rule(&r.app, &r.profile) else { continue };
-            if rules.len() >= MAX_RULES || rules.iter().any(|x| exe_key(&x.app) == exe_key(&rule.app)) {
+            let Ok(rule) = check_rule(&r.app, &r.profile) else {
+                continue;
+            };
+            if rules.len() >= MAX_RULES
+                || rules.iter().any(|x| exe_key(&x.app) == exe_key(&rule.app))
+            {
                 continue;
             }
             rules.push(rule);
         }
         self.rules = rules;
-        self.revert_to = self.revert_to.as_deref().and_then(|n| validate::profile_name(n).ok());
+        self.revert_to = self
+            .revert_to
+            .as_deref()
+            .and_then(|n| validate::profile_name(n).ok());
         *self != before
     }
 
@@ -126,7 +139,12 @@ impl AutoProfilesConfig {
                 changed = true;
             }
         }
-        if self.revert_to.as_deref().map(|n| n.eq_ignore_ascii_case(old)).unwrap_or(false) {
+        if self
+            .revert_to
+            .as_deref()
+            .map(|n| n.eq_ignore_ascii_case(old))
+            .unwrap_or(false)
+        {
             self.revert_to = Some(new.to_string());
             changed = true;
         }
@@ -141,7 +159,10 @@ pub enum RevertTarget {
     Profile(String),
     /// Restore these settings (a profile snapshot taken before the first automatic switch)
     /// and set the active profile back to `previous`.
-    Snapshot { settings: Map<String, Value>, previous: Option<String> },
+    Snapshot {
+        settings: Map<String, Value>,
+        previous: Option<String>,
+    },
 }
 
 /// What the app should do now.
@@ -149,7 +170,11 @@ pub enum RevertTarget {
 pub enum Decision {
     /// Apply `profile` because `app` is playing. `first` is true when no automatic switch
     /// was in effect: the caller then stores the current settings with `remember`.
-    Switch { profile: String, app: String, first: bool },
+    Switch {
+        profile: String,
+        app: String,
+        first: bool,
+    },
     /// The app that caused the switch stopped: put this back.
     Revert { target: RevertTarget, app: String },
 }
@@ -195,7 +220,12 @@ pub struct Status {
 
 impl Status {
     fn off() -> Status {
-        Status { state: "off", app: None, profile: None, message: "Automatic switching is off.".into() }
+        Status {
+            state: "off",
+            app: None,
+            profile: None,
+            message: "Automatic switching is off.".into(),
+        }
     }
 }
 
@@ -213,7 +243,14 @@ pub struct Switcher {
 
 impl Default for Switcher {
     fn default() -> Self {
-        Switcher { tracks: HashMap::new(), engaged: None, held: None, status: Status::off(), changed: false, since_ms: crate::diag::unix_ms() }
+        Switcher {
+            tracks: HashMap::new(),
+            engaged: None,
+            held: None,
+            status: Status::off(),
+            changed: false,
+            since_ms: crate::diag::unix_ms(),
+        }
     }
 }
 
@@ -227,7 +264,11 @@ impl Switcher {
     fn observe(&mut self, now: Instant, active: &[String], cfg: &AutoProfilesConfig) {
         let wanted: Vec<String> = cfg.rules.iter().map(|r| exe_key(&r.app)).collect();
         self.tracks.retain(|k, _| wanted.contains(k));
-        let playing: Vec<String> = active.iter().map(|a| exe_key(a)).filter(|k| wanted.contains(k)).collect();
+        let playing: Vec<String> = active
+            .iter()
+            .map(|a| exe_key(a))
+            .filter(|k| wanted.contains(k))
+            .collect();
         for key in &wanted {
             let t = self.tracks.entry(key.clone()).or_default();
             if playing.contains(key) {
@@ -250,11 +291,19 @@ impl Switcher {
 
     /// The first rule whose app is playing and allowed to trigger.
     fn desired<'a>(&self, cfg: &'a AutoProfilesConfig) -> Option<&'a AutoRule> {
-        cfg.rules.iter().find(|r| self.tracks.get(&exe_key(&r.app)).map(|t| t.on && !t.disarmed).unwrap_or(false))
+        cfg.rules.iter().find(|r| {
+            self.tracks
+                .get(&exe_key(&r.app))
+                .map(|t| t.on && !t.disarmed)
+                .unwrap_or(false)
+        })
     }
 
     fn is_on(&self, app: &str) -> bool {
-        self.tracks.get(&exe_key(app)).map(|t| t.on).unwrap_or(false)
+        self.tracks
+            .get(&exe_key(app))
+            .map(|t| t.on)
+            .unwrap_or(false)
     }
 
     fn set_status(&mut self, status: Status) {
@@ -267,11 +316,22 @@ impl Switcher {
 
     /// One evaluation: call regularly (the app does on its mixer timer) with the apps
     /// whose audio sessions are active now and the profile that is active now.
-    pub fn evaluate(&mut self, now: Instant, active: &[String], cfg: &AutoProfilesConfig, active_profile: Option<&str>) -> Option<Decision> {
+    pub fn evaluate(
+        &mut self,
+        now: Instant,
+        active: &[String],
+        cfg: &AutoProfilesConfig,
+        active_profile: Option<&str>,
+    ) -> Option<Decision> {
         if !cfg.watching() {
             self.reset();
             let status = if cfg.enabled {
-                Status { state: "watching", app: None, profile: None, message: "Add a rule to switch profiles automatically.".into() }
+                Status {
+                    state: "watching",
+                    app: None,
+                    profile: None,
+                    message: "Add a rule to switch profiles automatically.".into(),
+                }
             } else {
                 Status::off()
             };
@@ -287,11 +347,24 @@ impl Switcher {
         let want = self.desired(cfg).cloned();
         let decision = match (&mut self.engaged, want) {
             (None, Some(rule)) => {
-                self.engaged = Some(Engaged { app: rule.app.clone(), profile: rule.profile.clone(), previous: active_profile.map(str::to_string), snapshot: None, applied: false, failed: false });
-                Some(Decision::Switch { profile: rule.profile, app: rule.app, first: true })
+                self.engaged = Some(Engaged {
+                    app: rule.app.clone(),
+                    profile: rule.profile.clone(),
+                    previous: active_profile.map(str::to_string),
+                    snapshot: None,
+                    applied: false,
+                    failed: false,
+                });
+                Some(Decision::Switch {
+                    profile: rule.profile,
+                    app: rule.app,
+                    first: true,
+                })
             }
             (Some(e), Some(rule)) => {
-                if exe_key(&e.app) == exe_key(&rule.app) && e.profile.eq_ignore_ascii_case(&rule.profile) {
+                if exe_key(&e.app) == exe_key(&rule.app)
+                    && e.profile.eq_ignore_ascii_case(&rule.profile)
+                {
                     None
                 } else {
                     let same_profile = e.profile.eq_ignore_ascii_case(&rule.profile);
@@ -300,7 +373,11 @@ impl Switcher {
                     if same_profile {
                         None
                     } else {
-                        Some(Decision::Switch { profile: rule.profile, app: rule.app, first: false })
+                        Some(Decision::Switch {
+                            profile: rule.profile,
+                            app: rule.app,
+                            first: false,
+                        })
                     }
                 }
             }
@@ -311,7 +388,10 @@ impl Switcher {
                 } else {
                     let target = match &cfg.revert_to {
                         Some(name) => RevertTarget::Profile(name.clone()),
-                        None => RevertTarget::Snapshot { settings: e.snapshot.clone().unwrap_or_default(), previous: e.previous.clone() },
+                        None => RevertTarget::Snapshot {
+                            settings: e.snapshot.clone().unwrap_or_default(),
+                            previous: e.previous.clone(),
+                        },
                     };
                     Some(Decision::Revert { target, app: e.app })
                 }
@@ -323,7 +403,12 @@ impl Switcher {
             (_, _, Some(_)) => {}
             (Some(e), _, None) if e.applied && !e.failed => {
                 let (app, profile) = (display_app(&e.app), e.profile.clone());
-                self.set_status(Status { state: "switched", message: format!("Switched to {} because {} is playing.", profile, app), app: Some(app), profile: Some(profile) });
+                self.set_status(Status {
+                    state: "switched",
+                    message: format!("Switched to {} because {} is playing.", profile, app),
+                    app: Some(app),
+                    profile: Some(profile),
+                });
             }
             (Some(_), _, None) => {}
             (None, Some(app), None) => {
@@ -332,7 +417,12 @@ impl Switcher {
             }
             (None, None, None) => {
                 if self.status.state != "error" || self.tracks.values().all(|t| !t.on) {
-                    self.set_status(Status { state: "watching", app: None, profile: None, message: "Watching for the apps in your rules.".into() });
+                    self.set_status(Status {
+                        state: "watching",
+                        app: None,
+                        profile: None,
+                        message: "Watching for the apps in your rules.".into(),
+                    });
                 }
             }
         }
@@ -356,7 +446,12 @@ impl Switcher {
             e.profile = profile.to_string();
         }
         let app = display_app(app);
-        self.set_status(Status { state: "switched", message: format!("Switched to {} because {} is playing.", profile, app), app: Some(app), profile: Some(profile.to_string()) });
+        self.set_status(Status {
+            state: "switched",
+            message: format!("Switched to {} because {} is playing.", profile, app),
+            app: Some(app),
+            profile: Some(profile.to_string()),
+        });
     }
 
     /// The caller put back what a `Revert` asked for.
@@ -366,7 +461,12 @@ impl Switcher {
             Some(p) => format!("{} stopped, so {} is back.", app, p),
             None => format!("{} stopped, so your earlier settings are back.", app),
         };
-        self.set_status(Status { state: "watching", app: Some(app), profile: to.map(str::to_string), message });
+        self.set_status(Status {
+            state: "watching",
+            app: Some(app),
+            profile: to.map(str::to_string),
+            message,
+        });
     }
 
     /// A switch or revert could not be carried out (a profile was deleted, say). The rule
@@ -376,7 +476,12 @@ impl Switcher {
         if let Some(e) = self.engaged.as_mut() {
             e.failed = true;
         }
-        self.set_status(Status { state: "error", app: None, profile: None, message: format!("{}: {}", what, why) });
+        self.set_status(Status {
+            state: "error",
+            app: None,
+            profile: None,
+            message: format!("{}: {}", what, why),
+        });
     }
 
     /// The user applied a profile by hand: drop any automatic switch (it is not reverted
@@ -402,6 +507,7 @@ impl Switcher {
         self.held = None;
     }
 
+    #[cfg(test)]
     pub fn status(&self) -> &Status {
         &self.status
     }
@@ -432,11 +538,18 @@ mod tests {
     use super::*;
 
     fn rule(app: &str, profile: &str) -> AutoRule {
-        AutoRule { app: app.into(), profile: profile.into() }
+        AutoRule {
+            app: app.into(),
+            profile: profile.into(),
+        }
     }
 
     fn cfg(rules: Vec<AutoRule>) -> AutoProfilesConfig {
-        AutoProfilesConfig { enabled: true, rules, ..Default::default() }
+        AutoProfilesConfig {
+            enabled: true,
+            rules,
+            ..Default::default()
+        }
     }
 
     fn apps(list: &[&str]) -> Vec<String> {
@@ -453,15 +566,32 @@ mod tests {
 
     impl Sim {
         fn new() -> Sim {
-            Sim { sw: Switcher::default(), t0: Instant::now(), active_profile: Some("Music".into()) }
+            Sim {
+                sw: Switcher::default(),
+                t0: Instant::now(),
+                active_profile: Some("Music".into()),
+            }
         }
-        fn run(&mut self, c: &AutoProfilesConfig, from: u64, to: u64, active: &[&str]) -> Vec<(u64, Decision)> {
+        fn run(
+            &mut self,
+            c: &AutoProfilesConfig,
+            from: u64,
+            to: u64,
+            active: &[&str],
+        ) -> Vec<(u64, Decision)> {
             let mut out = Vec::new();
             for s in from..=to {
                 let now = self.t0 + Duration::from_secs(s);
-                if let Some(d) = self.sw.evaluate(now, &apps(active), c, self.active_profile.as_deref()) {
+                if let Some(d) =
+                    self.sw
+                        .evaluate(now, &apps(active), c, self.active_profile.as_deref())
+                {
                     match &d {
-                        Decision::Switch { profile, app, first } => {
+                        Decision::Switch {
+                            profile,
+                            app,
+                            first,
+                        } => {
                             if *first {
                                 self.sw.remember(Map::new());
                             }
@@ -488,11 +618,27 @@ mod tests {
     fn a_rule_fires_only_after_the_debounce() {
         let c = cfg(vec![rule("game.exe", "Gaming")]);
         let mut sim = Sim::new();
-        assert!(sim.run(&c, 0, 2, &["game"]).is_empty(), "two seconds is not enough");
+        assert!(
+            sim.run(&c, 0, 2, &["game"]).is_empty(),
+            "two seconds is not enough"
+        );
         let d = sim.run(&c, 3, 3, &["game"]);
-        assert_eq!(d, vec![(3, Decision::Switch { profile: "Gaming".into(), app: "game.exe".into(), first: true })]);
+        assert_eq!(
+            d,
+            vec![(
+                3,
+                Decision::Switch {
+                    profile: "Gaming".into(),
+                    app: "game.exe".into(),
+                    first: true
+                }
+            )]
+        );
         assert_eq!(sim.sw.status().state, "switched");
-        assert_eq!(sim.sw.status().message, "Switched to Gaming because game.exe is playing.");
+        assert_eq!(
+            sim.sw.status().message,
+            "Switched to Gaming because game.exe is playing."
+        );
         assert!(sim.sw.take_changed());
         assert!(!sim.sw.take_changed());
         // Staying active changes nothing.
@@ -504,7 +650,10 @@ mod tests {
         let c = cfg(vec![rule("game.exe", "Gaming")]);
         let mut sim = Sim::new();
         assert!(sim.run(&c, 0, 2, &["game"]).is_empty());
-        assert!(sim.run(&c, 3, 3, &[]).is_empty(), "a gap before the debounce ends restarts it");
+        assert!(
+            sim.run(&c, 3, 3, &[]).is_empty(),
+            "a gap before the debounce ends restarts it"
+        );
         assert!(sim.run(&c, 4, 6, &["game"]).is_empty());
         assert_eq!(sim.run(&c, 7, 7, &["game"]).len(), 1);
     }
@@ -514,20 +663,36 @@ mod tests {
         let c = cfg(vec![rule("game.exe", "Gaming")]);
         let mut sim = Sim::new();
         sim.run(&c, 0, 3, &["game"]);
-        assert!(sim.run(&c, 4, 12, &[]).is_empty(), "nine silent seconds are a pause, not a stop");
-        assert!(sim.run(&c, 13, 20, &["game"]).is_empty(), "and coming back changes nothing");
+        assert!(
+            sim.run(&c, 4, 12, &[]).is_empty(),
+            "nine silent seconds are a pause, not a stop"
+        );
+        assert!(
+            sim.run(&c, 13, 20, &["game"]).is_empty(),
+            "and coming back changes nothing"
+        );
         let d = sim.run(&c, 21, 31, &[]);
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].0, 31, "ten seconds without audio is a stop");
         match &d[0].1 {
-            Decision::Revert { target: RevertTarget::Snapshot { previous, .. }, app } => {
-                assert_eq!(previous.as_deref(), Some("Music"), "back to the profile active before");
+            Decision::Revert {
+                target: RevertTarget::Snapshot { previous, .. },
+                app,
+            } => {
+                assert_eq!(
+                    previous.as_deref(),
+                    Some("Music"),
+                    "back to the profile active before"
+                );
                 assert_eq!(app, "game.exe");
             }
             other => panic!("unexpected {:?}", other),
         }
         assert_eq!(sim.active_profile.as_deref(), Some("Music"));
-        assert_eq!(sim.sw.status().message, "game.exe stopped, so Music is back.");
+        assert_eq!(
+            sim.sw.status().message,
+            "game.exe stopped, so Music is back."
+        );
         // It fires again when the game starts again.
         assert_eq!(sim.run(&c, 32, 35, &["game"]).len(), 1);
     }
@@ -539,31 +704,78 @@ mod tests {
         let mut sim = Sim::new();
         sim.run(&c, 0, 3, &["game"]);
         let d = sim.run(&c, 4, 14, &[]);
-        assert_eq!(d, vec![(14, Decision::Revert { target: RevertTarget::Profile("General".into()), app: "game.exe".into() })]);
+        assert_eq!(
+            d,
+            vec![(
+                14,
+                Decision::Revert {
+                    target: RevertTarget::Profile("General".into()),
+                    app: "game.exe".into()
+                }
+            )]
+        );
         assert_eq!(sim.active_profile.as_deref(), Some("General"));
     }
 
     #[test]
     fn the_first_matching_rule_wins() {
-        let c = cfg(vec![rule("discord.exe", "Communication"), rule("game.exe", "Gaming")]);
+        let c = cfg(vec![
+            rule("discord.exe", "Communication"),
+            rule("game.exe", "Gaming"),
+        ]);
         let mut sim = Sim::new();
         let d = sim.run(&c, 0, 3, &["game", "Discord"]);
-        assert_eq!(d, vec![(3, Decision::Switch { profile: "Communication".into(), app: "discord.exe".into(), first: true })]);
+        assert_eq!(
+            d,
+            vec![(
+                3,
+                Decision::Switch {
+                    profile: "Communication".into(),
+                    app: "discord.exe".into(),
+                    first: true
+                }
+            )]
+        );
         // Discord stops: the game, still playing, takes over without going back first.
         let d = sim.run(&c, 4, 14, &["game"]);
-        assert_eq!(d, vec![(14, Decision::Switch { profile: "Gaming".into(), app: "game.exe".into(), first: false })]);
+        assert_eq!(
+            d,
+            vec![(
+                14,
+                Decision::Switch {
+                    profile: "Gaming".into(),
+                    app: "game.exe".into(),
+                    first: false
+                }
+            )]
+        );
         // Discord starts again: it has priority.
         let d = sim.run(&c, 15, 18, &["game", "discord"]);
-        assert_eq!(d, vec![(18, Decision::Switch { profile: "Communication".into(), app: "discord.exe".into(), first: false })]);
+        assert_eq!(
+            d,
+            vec![(
+                18,
+                Decision::Switch {
+                    profile: "Communication".into(),
+                    app: "discord.exe".into(),
+                    first: false
+                }
+            )]
+        );
         // Both stop: back to what was there before the first switch.
         let d = sim.run(&c, 19, 30, &[]);
         assert_eq!(d.len(), 1);
-        assert!(matches!(&d[0].1, Decision::Revert { target: RevertTarget::Snapshot { previous: Some(p), .. }, .. } if p == "Music"));
+        assert!(
+            matches!(&d[0].1, Decision::Revert { target: RevertTarget::Snapshot { previous: Some(p), .. }, .. } if p == "Music")
+        );
     }
 
     #[test]
     fn a_later_rule_starting_does_not_replace_an_earlier_one() {
-        let c = cfg(vec![rule("discord.exe", "Communication"), rule("game.exe", "Gaming")]);
+        let c = cfg(vec![
+            rule("discord.exe", "Communication"),
+            rule("game.exe", "Gaming"),
+        ]);
         let mut sim = Sim::new();
         sim.run(&c, 0, 3, &["discord"]);
         assert!(sim.run(&c, 4, 20, &["discord", "game"]).is_empty());
@@ -577,7 +789,10 @@ mod tests {
         // The user picks Movies while the game plays.
         sim.sw.manual();
         sim.active_profile = Some("Movies".into());
-        assert!(sim.run(&c, 4, 40, &["game"]).is_empty(), "no switch back to Gaming while the game plays");
+        assert!(
+            sim.run(&c, 4, 40, &["game"]).is_empty(),
+            "no switch back to Gaming while the game plays"
+        );
         assert_eq!(sim.sw.status().state, "held");
         // Short gaps are not a restart either.
         assert!(sim.run(&c, 41, 45, &[]).is_empty());
@@ -588,9 +803,21 @@ mod tests {
         assert_eq!(sim.sw.status().state, "watching");
         // ...and when it starts again the rule fires, going back to Movies afterwards.
         let d = sim.run(&c, 76, 79, &["game"]);
-        assert_eq!(d, vec![(79, Decision::Switch { profile: "Gaming".into(), app: "game.exe".into(), first: true })]);
+        assert_eq!(
+            d,
+            vec![(
+                79,
+                Decision::Switch {
+                    profile: "Gaming".into(),
+                    app: "game.exe".into(),
+                    first: true
+                }
+            )]
+        );
         let d = sim.run(&c, 80, 95, &[]);
-        assert!(matches!(&d[0].1, Decision::Revert { target: RevertTarget::Snapshot { previous: Some(p), .. }, .. } if p == "Movies"));
+        assert!(
+            matches!(&d[0].1, Decision::Revert { target: RevertTarget::Snapshot { previous: Some(p), .. }, .. } if p == "Movies")
+        );
     }
 
     #[test]
@@ -606,9 +833,14 @@ mod tests {
     fn unknown_and_unrelated_apps_do_nothing() {
         let c = cfg(vec![rule("game.exe", "Gaming")]);
         let mut sim = Sim::new();
-        assert!(sim.run(&c, 0, 30, &["spotify", "", "gamebar", "game.exe.bak"]).is_empty());
+        assert!(sim
+            .run(&c, 0, 30, &["spotify", "", "gamebar", "game.exe.bak"])
+            .is_empty());
         assert_eq!(sim.sw.status().state, "watching");
-        assert!(sim.sw.tracks.keys().all(|k| k == "game"), "only apps named by a rule are tracked");
+        assert!(
+            sim.sw.tracks.keys().all(|k| k == "game"),
+            "only apps named by a rule are tracked"
+        );
     }
 
     #[test]
@@ -625,9 +857,14 @@ mod tests {
         let t0 = Instant::now();
         let mut decisions = 0;
         for s in 0..=20 {
-            if let Some(Decision::Switch { .. }) = sw.evaluate(t0 + Duration::from_secs(s), &apps(&["game"]), &c, None) {
+            if let Some(Decision::Switch { .. }) =
+                sw.evaluate(t0 + Duration::from_secs(s), &apps(&["game"]), &c, None)
+            {
                 decisions += 1;
-                sw.failed("Could not switch to Deleted", "There is no profile called \"Deleted\".");
+                sw.failed(
+                    "Could not switch to Deleted",
+                    "There is no profile called \"Deleted\".",
+                );
             }
         }
         assert_eq!(decisions, 1);
@@ -636,28 +873,53 @@ mod tests {
         for s in 21..=40 {
             later = later.or(sw.evaluate(t0 + Duration::from_secs(s), &[], &c, None));
         }
-        assert!(later.is_none(), "nothing was applied, so nothing is reverted");
+        assert!(
+            later.is_none(),
+            "nothing was applied, so nothing is reverted"
+        );
         assert_eq!(sw.status().state, "watching");
     }
 
     #[test]
     fn a_failed_later_switch_keeps_its_message_and_still_reverts() {
-        let c = cfg(vec![rule("discord.exe", "Deleted"), rule("game.exe", "Gaming")]);
+        let c = cfg(vec![
+            rule("discord.exe", "Deleted"),
+            rule("game.exe", "Gaming"),
+        ]);
         let mut sim = Sim::new();
         sim.run(&c, 0, 3, &["game"]);
         let t = sim.t0 + Duration::from_secs(7);
         let mut seen = None;
         for s in 4..=7 {
-            seen = seen.or(sim.sw.evaluate(sim.t0 + Duration::from_secs(s), &apps(&["game", "discord"]), &c, Some("Gaming")));
+            seen = seen.or(sim.sw.evaluate(
+                sim.t0 + Duration::from_secs(s),
+                &apps(&["game", "discord"]),
+                &c,
+                Some("Gaming"),
+            ));
         }
         assert!(matches!(&seen, Some(Decision::Switch { first: false, .. })));
         sim.sw.failed("Could not switch to Deleted", "gone");
-        assert!(sim.sw.evaluate(t + Duration::from_secs(1), &apps(&["game", "discord"]), &c, Some("Gaming")).is_none());
-        assert_eq!(sim.sw.status().state, "error", "the problem stays on screen");
+        assert!(sim
+            .sw
+            .evaluate(
+                t + Duration::from_secs(1),
+                &apps(&["game", "discord"]),
+                &c,
+                Some("Gaming")
+            )
+            .is_none());
+        assert_eq!(
+            sim.sw.status().state,
+            "error",
+            "the problem stays on screen"
+        );
         // Gaming was applied earlier, so stopping both still goes back.
         let mut d = None;
         for s in 9..=25 {
-            d = d.or(sim.sw.evaluate(sim.t0 + Duration::from_secs(s), &[], &c, Some("Gaming")));
+            d = d.or(sim
+                .sw
+                .evaluate(sim.t0 + Duration::from_secs(s), &[], &c, Some("Gaming")));
         }
         assert!(matches!(d, Some(Decision::Revert { .. })));
     }
@@ -670,9 +932,17 @@ mod tests {
         c.enabled = false;
         assert!(sim.run(&c, 4, 20, &[]).is_empty());
         assert_eq!(sim.sw.status().state, "off");
-        assert_eq!(sim.active_profile.as_deref(), Some("Gaming"), "the settings stay as they are");
+        assert_eq!(
+            sim.active_profile.as_deref(),
+            Some("Gaming"),
+            "the settings stay as they are"
+        );
         c.enabled = true;
-        assert_eq!(sim.run(&c, 21, 24, &["game"]).len(), 1, "a fresh start once on again");
+        assert_eq!(
+            sim.run(&c, 21, 24, &["game"]).len(),
+            1,
+            "a fresh start once on again"
+        );
     }
 
     #[test]
@@ -698,12 +968,25 @@ mod tests {
         let mut c: AutoProfilesConfig = serde_json::from_str(text).unwrap();
         assert!(c.sanitize());
         assert_eq!(c.version, CONFIG_VERSION);
-        assert_eq!(c.rules, vec![rule("game.exe", "Gaming"), rule("discord.exe", "Communication")]);
+        assert_eq!(
+            c.rules,
+            vec![
+                rule("game.exe", "Gaming"),
+                rule("discord.exe", "Communication")
+            ]
+        );
         assert_eq!(c.revert_to, None);
-        assert_eq!(c.extra.get("Future"), Some(&json!({"A": 1})), "fields from a newer version are kept");
+        assert_eq!(
+            c.extra.get("Future"),
+            Some(&json!({"A": 1})),
+            "fields from a newer version are kept"
+        );
         assert!(!c.sanitize(), "sanitizing twice changes nothing");
         let saved = serde_json::to_value(&c).unwrap();
-        assert_eq!(saved["Rules"][0], json!({"App": "game.exe", "Profile": "Gaming"}));
+        assert_eq!(
+            saved["Rules"][0],
+            json!({"App": "game.exe", "Profile": "Gaming"})
+        );
         assert_eq!(saved["Future"], json!({"A": 1}));
         let back: AutoProfilesConfig = serde_json::from_value(saved).unwrap();
         assert_eq!(back, c);
@@ -712,7 +995,9 @@ mod tests {
         newer.sanitize();
         assert_eq!(newer.version, 4);
         // At most MAX_RULES.
-        let mut many = cfg((0..MAX_RULES + 5).map(|i| rule(&format!("app{}.exe", i), "Gaming")).collect());
+        let mut many = cfg((0..MAX_RULES + 5)
+            .map(|i| rule(&format!("app{}.exe", i), "Gaming"))
+            .collect());
         many.sanitize();
         assert_eq!(many.rules.len(), MAX_RULES);
     }

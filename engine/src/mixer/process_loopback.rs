@@ -53,40 +53,63 @@ impl ProcessCapture {
     /// once; the activation runs on the capture thread.
     pub fn start(pid: u32, sources: Arc<AppSources>, slot: usize, rate: u32) -> ProcessCapture {
         let stop = Arc::new(AtomicBool::new(false));
-        let shared = Arc::new(Shared { state: AtomicU8::new(STARTING), error: Mutex::new(None) });
-        let (st, sh) = (stop.clone(), shared.clone());
-        let thread = std::thread::Builder::new().name("app-capture".into()).spawn(move || {
-            let result = run(pid, &sources, slot, rate, &st, &sh);
-            sources.slots[slot].attach(0);
-            match result {
-                Ok(()) => sh.state.store(STOPPED, Ordering::Release),
-                Err(e) => {
-                    *sh.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(e);
-                    sh.state.store(FAILED, Ordering::Release);
-                }
-            }
+        let shared = Arc::new(Shared {
+            state: AtomicU8::new(STARTING),
+            error: Mutex::new(None),
         });
+        let (st, sh) = (stop.clone(), shared.clone());
+        let thread = std::thread::Builder::new()
+            .name("app-capture".into())
+            .spawn(move || {
+                let result = run(pid, &sources, slot, rate, &st, &sh);
+                sources.slots[slot].attach(0);
+                match result {
+                    Ok(()) => sh.state.store(STOPPED, Ordering::Release),
+                    Err(e) => {
+                        *sh.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(e);
+                        sh.state.store(FAILED, Ordering::Release);
+                    }
+                }
+            });
         let thread = match thread {
             Ok(t) => Some(t),
             Err(e) => {
-                *shared.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(format!("could not start a thread ({})", e));
+                *shared.error.lock().unwrap_or_else(|p| p.into_inner()) =
+                    Some(format!("could not start a thread ({})", e));
                 shared.state.store(FAILED, Ordering::Release);
                 None
             }
         };
-        ProcessCapture { pid, slot, rate, stop, shared, thread }
+        ProcessCapture {
+            pid,
+            slot,
+            rate,
+            stop,
+            shared,
+            thread,
+        }
     }
 
     /// True once the capture thread has ended (or never started).
     pub fn finished(&self) -> bool {
-        self.thread.as_ref().map(|t| t.is_finished()).unwrap_or(true)
+        self.thread
+            .as_ref()
+            .map(|t| t.is_finished())
+            .unwrap_or(true)
     }
 
     pub fn state(&self) -> CaptureState {
         match self.shared.state.load(Ordering::Acquire) {
             STARTING => CaptureState::Starting,
             RUNNING => CaptureState::Running,
-            FAILED => CaptureState::Failed(self.shared.error.lock().unwrap_or_else(|p| p.into_inner()).clone().unwrap_or_else(|| "unknown error".into())),
+            FAILED => CaptureState::Failed(
+                self.shared
+                    .error
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone()
+                    .unwrap_or_else(|| "unknown error".into()),
+            ),
             _ => CaptureState::Stopped,
         }
     }
@@ -114,13 +137,29 @@ impl Drop for ProcessCapture {
 }
 
 #[cfg(not(windows))]
-fn run(_pid: u32, _sources: &AppSources, _slot: usize, _rate: u32, _stop: &AtomicBool, _shared: &Shared) -> Result<(), String> {
+fn run(
+    _pid: u32,
+    _sources: &AppSources,
+    _slot: usize,
+    _rate: u32,
+    _stop: &AtomicBool,
+    _shared: &Shared,
+) -> Result<(), String> {
     Err("capturing one app on its own works only on Windows".into())
 }
 
 #[cfg(windows)]
-fn run(pid: u32, sources: &AppSources, slot: usize, rate: u32, stop: &AtomicBool, shared: &Shared) -> Result<(), String> {
-    imp::capture(pid, sources, slot, rate, stop, &|| shared.state.store(RUNNING, Ordering::Release))
+fn run(
+    pid: u32,
+    sources: &AppSources,
+    slot: usize,
+    rate: u32,
+    stop: &AtomicBool,
+    shared: &Shared,
+) -> Result<(), String> {
+    imp::capture(pid, sources, slot, rate, stop, &|| {
+        shared.state.store(RUNNING, Ordering::Release)
+    })
 }
 
 #[cfg(windows)]
@@ -132,7 +171,7 @@ mod imp {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
-    use windows::core::{implement, Interface, Ref, HRESULT, IUnknown, PCWSTR};
+    use windows::core::{implement, IUnknown, Interface, Ref, HRESULT, PCWSTR};
     use windows::Win32::Foundation::WAIT_OBJECT_0;
     use windows::Win32::Media::Audio::*;
     use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -154,7 +193,10 @@ mod imp {
     }
 
     impl IActivateAudioInterfaceCompletionHandler_Impl for Done_Impl {
-        fn ActivateCompleted(&self, _operation: Ref<IActivateAudioInterfaceAsyncOperation>) -> windows::core::Result<()> {
+        fn ActivateCompleted(
+            &self,
+            _operation: Ref<IActivateAudioInterfaceAsyncOperation>,
+        ) -> windows::core::Result<()> {
             unsafe {
                 let _ = SetEvent(self.event.0);
             }
@@ -171,7 +213,10 @@ mod imp {
         let params = AUDIOCLIENT_ACTIVATION_PARAMS {
             ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
             Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
-                ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS { TargetProcessId: pid, ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE },
+                ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                    TargetProcessId: pid,
+                    ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+                },
             },
         };
         // A PROPVARIANT holding the parameters as a blob. It points at `params` on this
@@ -180,13 +225,27 @@ mod imp {
         unsafe {
             let inner = &mut *pv.Anonymous.Anonymous;
             inner.vt = VT_BLOB;
-            inner.Anonymous.blob = BLOB { cbSize: std::mem::size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32, pBlobData: &params as *const _ as *mut u8 };
+            inner.Anonymous.blob = BLOB {
+                cbSize: std::mem::size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
+                pBlobData: &params as *const _ as *mut u8,
+            };
         }
-        let event = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }.map_err(|e| werr("could not create an event", e))?;
+        let event = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }
+            .map_err(|e| werr("could not create an event", e))?;
         let event = Arc::new(OwnedHandle(event));
-        let handler: IActivateAudioInterfaceCompletionHandler = Done { event: event.clone() }.into();
-        let operation = unsafe { ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&pv), &handler) }
-            .map_err(|e| werr("Windows refused to start the app capture", e))?;
+        let handler: IActivateAudioInterfaceCompletionHandler = Done {
+            event: event.clone(),
+        }
+        .into();
+        let operation = unsafe {
+            ActivateAudioInterfaceAsync(
+                VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+                &IAudioClient::IID,
+                Some(&pv),
+                &handler,
+            )
+        }
+        .map_err(|e| werr("Windows refused to start the app capture", e))?;
         let deadline = Instant::now() + ACTIVATION_TIMEOUT;
         loop {
             if unsafe { WaitForSingleObject(event.0, 100) } == WAIT_OBJECT_0 {
@@ -196,31 +255,66 @@ mod imp {
                 return Err("stopped".into());
             }
             if Instant::now() >= deadline {
-                return Err("Windows did not finish starting the app capture within 5 seconds".into());
+                return Err(
+                    "Windows did not finish starting the app capture within 5 seconds".into(),
+                );
             }
         }
         let mut hr = HRESULT(0);
         let mut unknown: Option<IUnknown> = None;
-        unsafe { operation.GetActivateResult(&mut hr, &mut unknown) }.map_err(|e| werr("the app capture could not be started", e))?;
-        hr.ok().map_err(|e| werr("the app capture could not be started", e))?;
+        unsafe { operation.GetActivateResult(&mut hr, &mut unknown) }
+            .map_err(|e| werr("the app capture could not be started", e))?;
+        hr.ok()
+            .map_err(|e| werr("the app capture could not be started", e))?;
         // Keep `pv` (and `params`) alive until Windows has answered.
         let _ = &pv;
-        unknown.ok_or("Windows returned no audio client")?.cast::<IAudioClient>().map_err(|e| werr("the app capture is not an audio client", e))
+        unknown
+            .ok_or("Windows returned no audio client")?
+            .cast::<IAudioClient>()
+            .map_err(|e| werr("the app capture is not an audio client", e))
     }
 
     /// Opens the stream: first exactly as Microsoft's sample does, then, if Windows
     /// refuses the format, once more on a fresh client asking it to convert.
-    fn open(pid: u32, rate: u32, event: &OwnedHandle, stop: &AtomicBool) -> Result<IAudioClient, String> {
-        let fmt = WAVEFORMATEX { wFormatTag: WAVE_FORMAT_IEEE_FLOAT, nChannels: 2, nSamplesPerSec: rate, nAvgBytesPerSec: rate * 8, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 0 };
+    fn open(
+        pid: u32,
+        rate: u32,
+        event: &OwnedHandle,
+        stop: &AtomicBool,
+    ) -> Result<IAudioClient, String> {
+        let fmt = WAVEFORMATEX {
+            wFormatTag: WAVE_FORMAT_IEEE_FLOAT,
+            nChannels: 2,
+            nSamplesPerSec: rate,
+            nAvgBytesPerSec: rate * 8,
+            nBlockAlign: 8,
+            wBitsPerSample: 32,
+            cbSize: 0,
+        };
         let base = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
         let client = activate(pid, stop)?;
-        let client = match unsafe { client.Initialize(AUDCLNT_SHAREMODE_SHARED, base, BUFFER_HNS, 0, &fmt, None) } {
+        let client = match unsafe {
+            client.Initialize(AUDCLNT_SHAREMODE_SHARED, base, BUFFER_HNS, 0, &fmt, None)
+        } {
             Ok(()) => client,
             Err(first) => {
                 let again = activate(pid, stop)?;
-                let flags = base | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-                unsafe { again.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, BUFFER_HNS, 0, &fmt, None) }
-                    .map_err(|e| format!("{}; {}", werr(&format!("Windows refused 32-bit float stereo at {} Hz", rate), first), werr("also with conversion", e)))?;
+                let flags = base
+                    | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+                    | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+                unsafe {
+                    again.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, BUFFER_HNS, 0, &fmt, None)
+                }
+                .map_err(|e| {
+                    format!(
+                        "{}; {}",
+                        werr(
+                            &format!("Windows refused 32-bit float stereo at {} Hz", rate),
+                            first
+                        ),
+                        werr("also with conversion", e)
+                    )
+                })?;
                 again
             }
         };
@@ -228,14 +322,27 @@ mod imp {
         Ok(client)
     }
 
-    pub fn capture(pid: u32, sources: &AppSources, slot: usize, rate: u32, stop: &AtomicBool, running: &dyn Fn()) -> Result<(), String> {
+    pub fn capture(
+        pid: u32,
+        sources: &AppSources,
+        slot: usize,
+        rate: u32,
+        stop: &AtomicBool,
+        running: &dyn Fn(),
+    ) -> Result<(), String> {
         wasapi::com_init();
-        let event = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }.map_err(|e| werr("could not create an event", e))?;
+        let event = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }
+            .map_err(|e| werr("could not create an event", e))?;
         let event = OwnedHandle(event);
         let client = open(pid, rate, &event, stop)?;
-        let cap = unsafe { client.GetService::<IAudioCaptureClient>() }.map_err(|e| werr("GetService(capture) failed", e))?;
+        let cap = unsafe { client.GetService::<IAudioCaptureClient>() }
+            .map_err(|e| werr("GetService(capture) failed", e))?;
         // Sized once: packets larger than this are copied in pieces, never allocated for.
-        let frames_max = unsafe { client.GetBufferSize() }.ok().filter(|&n| n > 0).map(|n| n as usize).unwrap_or((rate / 10).max(480) as usize);
+        let frames_max = unsafe { client.GetBufferSize() }
+            .ok()
+            .filter(|&n| n > 0)
+            .map(|n| n as usize)
+            .unwrap_or((rate / 10).max(480) as usize);
         let mut scratch = vec![0f32; frames_max * 2];
         let s = &sources.slots[slot];
         unsafe { client.Start() }.map_err(|e| werr("the app capture would not start", e))?;
@@ -258,9 +365,13 @@ mod imp {
                             let mut done = 0;
                             while done < total {
                                 let n = (total - done).min(frames_max);
-                                let bytes = std::slice::from_raw_parts(data.add(done * 8) as *const u8, n * 8);
+                                let bytes = std::slice::from_raw_parts(
+                                    data.add(done * 8) as *const u8,
+                                    n * 8,
+                                );
                                 pcm::decode(SampleFormat::F32, bytes, &mut scratch[..n * 2]);
-                                let peak = scratch[..n * 2].iter().fold(0f32, |m, v| m.max(v.abs()));
+                                let peak =
+                                    scratch[..n * 2].iter().fold(0f32, |m, v| m.max(v.abs()));
                                 s.note_captured(peak);
                                 s.fifo.push(Some(&scratch[..n * 2]), n);
                                 done += n;
@@ -282,11 +393,11 @@ mod imp {
     }
 }
 
-#[cfg(test)]
+// The one test needs a platform without process loopback capture.
+#[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
 
-    #[cfg(not(windows))]
     #[test]
     fn capture_reports_why_it_cannot_run_here() {
         let sources = Arc::new(AppSources::default());
@@ -299,7 +410,10 @@ mod tests {
             CaptureState::Failed(why) => assert!(why.contains("only on Windows")),
             other => panic!("unexpected state {:?}", other),
         }
-        assert!(!sources.slots[2].is_enabled(), "a failed capture leaves its slot free");
+        assert!(
+            !sources.slots[2].is_enabled(),
+            "a failed capture leaves its slot free"
+        );
         c.stop();
     }
 }

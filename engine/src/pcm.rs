@@ -27,7 +27,11 @@ impl SampleFormat {
     pub fn from_wave(bits: u16, valid_bits: u16, is_float: bool) -> Option<SampleFormat> {
         let valid = if valid_bits == 0 { bits } else { valid_bits };
         if is_float {
-            return if bits == 32 && valid == 32 { Some(SampleFormat::F32) } else { None };
+            return if bits == 32 && valid == 32 {
+                Some(SampleFormat::F32)
+            } else {
+                None
+            };
         }
         match (bits, valid) {
             (16, 16) => Some(SampleFormat::I16),
@@ -133,20 +137,26 @@ pub fn encode(fmt: SampleFormat, src: &[f32], dst: &mut [u8]) -> (usize, usize) 
         }
         SampleFormat::I24 => {
             for (b, &v) in dst.chunks_exact_mut(3).zip(&src[..n]) {
-                let s = (next(v) * I24_SCALE).round().clamp(-8_388_608.0, 8_388_607.0) as i32;
+                let s = (next(v) * I24_SCALE)
+                    .round()
+                    .clamp(-8_388_608.0, 8_388_607.0) as i32;
                 let x = s.to_le_bytes();
                 b.copy_from_slice(&x[..3]);
             }
         }
         SampleFormat::I24In32 => {
             for (b, &v) in dst.chunks_exact_mut(4).zip(&src[..n]) {
-                let s = (next(v) * I24_SCALE).round().clamp(-8_388_608.0, 8_388_607.0) as i32;
+                let s = (next(v) * I24_SCALE)
+                    .round()
+                    .clamp(-8_388_608.0, 8_388_607.0) as i32;
                 b.copy_from_slice(&(s << 8).to_le_bytes());
             }
         }
         SampleFormat::I32 => {
             for (b, &v) in dst.chunks_exact_mut(4).zip(&src[..n]) {
-                let s = (next(v) as f64 * I32_SCALE).round().clamp(-2_147_483_648.0, 2_147_483_647.0) as i32;
+                let s = (next(v) as f64 * I32_SCALE)
+                    .round()
+                    .clamp(-2_147_483_648.0, 2_147_483_647.0) as i32;
                 b.copy_from_slice(&s.to_le_bytes());
             }
         }
@@ -158,16 +168,40 @@ pub fn encode(fmt: SampleFormat, src: &[f32], dst: &mut [u8]) -> (usize, usize) 
 mod tests {
     use super::*;
 
-    const ALL: [SampleFormat; 5] = [SampleFormat::F32, SampleFormat::I16, SampleFormat::I24, SampleFormat::I24In32, SampleFormat::I32];
+    const ALL: [SampleFormat; 5] = [
+        SampleFormat::F32,
+        SampleFormat::I16,
+        SampleFormat::I24,
+        SampleFormat::I24In32,
+        SampleFormat::I32,
+    ];
 
     #[test]
     fn recognises_formats() {
-        assert_eq!(SampleFormat::from_wave(32, 32, true), Some(SampleFormat::F32));
-        assert_eq!(SampleFormat::from_wave(32, 0, true), Some(SampleFormat::F32));
-        assert_eq!(SampleFormat::from_wave(16, 16, false), Some(SampleFormat::I16));
-        assert_eq!(SampleFormat::from_wave(24, 24, false), Some(SampleFormat::I24));
-        assert_eq!(SampleFormat::from_wave(32, 24, false), Some(SampleFormat::I24In32));
-        assert_eq!(SampleFormat::from_wave(32, 32, false), Some(SampleFormat::I32));
+        assert_eq!(
+            SampleFormat::from_wave(32, 32, true),
+            Some(SampleFormat::F32)
+        );
+        assert_eq!(
+            SampleFormat::from_wave(32, 0, true),
+            Some(SampleFormat::F32)
+        );
+        assert_eq!(
+            SampleFormat::from_wave(16, 16, false),
+            Some(SampleFormat::I16)
+        );
+        assert_eq!(
+            SampleFormat::from_wave(24, 24, false),
+            Some(SampleFormat::I24)
+        );
+        assert_eq!(
+            SampleFormat::from_wave(32, 24, false),
+            Some(SampleFormat::I24In32)
+        );
+        assert_eq!(
+            SampleFormat::from_wave(32, 32, false),
+            Some(SampleFormat::I32)
+        );
         assert_eq!(SampleFormat::from_wave(8, 8, false), None);
         assert_eq!(SampleFormat::from_wave(64, 64, true), None);
         assert_eq!(SampleFormat::from_wave(24, 20, false), None);
@@ -176,14 +210,34 @@ mod tests {
     #[test]
     fn known_integer_values_decode_exactly() {
         let mut out = [0f32; 3];
-        decode(SampleFormat::I16, &[0x00, 0x80, 0xFF, 0x7F, 0x00, 0x40], &mut out);
+        decode(
+            SampleFormat::I16,
+            &[0x00, 0x80, 0xFF, 0x7F, 0x00, 0x40],
+            &mut out,
+        );
         assert_eq!(out, [-1.0, 32767.0 / 32768.0, 0.5]);
-        decode(SampleFormat::I24, &[0x00, 0x00, 0x80, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x40], &mut out);
+        decode(
+            SampleFormat::I24,
+            &[0x00, 0x00, 0x80, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x40],
+            &mut out,
+        );
         assert_eq!(out, [-1.0, -1.0 / 8_388_608.0, 0.5]);
         // 24-in-32: valid bits at the top, low byte zero.
-        decode(SampleFormat::I24In32, &[0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00], &mut out);
+        decode(
+            SampleFormat::I24In32,
+            &[
+                0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00,
+            ],
+            &mut out,
+        );
         assert_eq!(out, [-0.5, 0.5, 0.0]);
-        decode(SampleFormat::I32, &[0x00, 0x00, 0x00, 0x80, 0xFF, 0xFF, 0xFF, 0x7F, 0x00, 0x00, 0x00, 0x20], &mut out);
+        decode(
+            SampleFormat::I32,
+            &[
+                0x00, 0x00, 0x00, 0x80, 0xFF, 0xFF, 0xFF, 0x7F, 0x00, 0x00, 0x00, 0x20,
+            ],
+            &mut out,
+        );
         assert_eq!(out[0], -1.0);
         assert!((out[1] - 1.0).abs() < 1e-6);
         assert_eq!(out[2], 0.25);

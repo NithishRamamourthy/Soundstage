@@ -83,7 +83,14 @@ impl Default for SonyState {
     }
 }
 
-pub const EQ_PRESETS: [(i32, &str); 6] = [(0x00, "Off"), (0x30, "Heavy"), (0x31, "Clear"), (0x32, "Hard"), (0x33, "Soft"), (0xA0, "Custom")];
+pub const EQ_PRESETS: [(i32, &str); 6] = [
+    (0x00, "Off"),
+    (0x30, "Heavy"),
+    (0x31, "Clear"),
+    (0x32, "Hard"),
+    (0x33, "Soft"),
+    (0xA0, "Custom"),
+];
 pub const EQ_CUSTOM: u8 = 0xA0;
 
 struct Waiter {
@@ -134,16 +141,25 @@ impl SonyHeadphones {
             trace,
         });
         let s2 = shared.clone();
-        let link = link::open(address, link::SERVICE_V2, Box::new(move |m| on_message(&s2, m)), disconnected)?;
+        let link = link::open(
+            address,
+            link::SERVICE_V2,
+            Box::new(move |m| on_message(&s2, m)),
+            disconnected,
+        )?;
         let hp = SonyHeadphones { link, shared };
-        let info = hp.query(0x00, 0x00, 0x01, 1500, true).or_else(|| hp.query(0x00, 0x00, 0x01, 1500, true));
+        let info = hp
+            .query(0x00, 0x00, 0x01, 1500, true)
+            .or_else(|| hp.query(0x00, 0x00, 0x01, 1500, true));
         let Some(info) = info else {
             hp.link.close();
             return Err("The headphones did not answer on the control channel.".into());
         };
         if info.len() < 8 {
             hp.link.close();
-            return Err("This model uses an older control protocol that is not supported yet.".into());
+            return Err(
+                "This model uses an older control protocol that is not supported yet.".into(),
+            );
         }
         hp.query(0x04, 0x01, 0x05, 1200, false); // model
         hp.query(0x04, 0x02, 0x05, 1200, false); // firmware
@@ -152,7 +168,11 @@ impl SonyHeadphones {
     }
 
     pub fn state(&self) -> SonyState {
-        self.shared.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.shared
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     fn kinds(&self) -> std::sync::MutexGuard<'_, Kinds> {
@@ -202,7 +222,13 @@ impl SonyHeadphones {
             apo
         };
         // Models differ in which choices they accept (the XM6 has only two), so ask.
-        let need_options = self.shared.state.lock().unwrap_or_else(|e| e.into_inner()).auto_power_off_options.is_empty();
+        let need_options = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .auto_power_off_options
+            .is_empty();
         if apo != 0 && need_options {
             self.query(0x20, apo, 0x21, 500, false);
         }
@@ -239,7 +265,14 @@ impl SonyHeadphones {
 
         // The device's own named switches (touch panel etc.).
         for slot in 0xD1u8..=0xD4 {
-            let known = self.shared.state.lock().unwrap_or_else(|e| e.into_inner()).switches.iter().any(|s| s.slot == slot);
+            let known = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .switches
+                .iter()
+                .any(|s| s.slot == slot);
             if !known && self.query(0xD0, slot, 0xD1, 500, false).is_none() {
                 continue;
             }
@@ -251,18 +284,39 @@ impl SonyHeadphones {
         self.q(0x22, 0x00, 0x23);
     }
 
-    pub fn set_noise(&self, mode: NoiseMode, ambient_level: i32, focus_on_voice: bool, auto_ambient: bool) -> bool {
+    pub fn set_noise(
+        &self,
+        mode: NoiseMode,
+        ambient_level: i32,
+        focus_on_voice: bool,
+        auto_ambient: bool,
+    ) -> bool {
         let kind = self.kinds().noise;
         if kind == 0 {
             return false;
         }
-        let sensitivity = self.shared.state.lock().unwrap_or_else(|e| e.into_inner()).ambient_sensitivity as u8;
+        let sensitivity = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .ambient_sensitivity as u8;
         let level = ambient_level.clamp(1, 20) as u8;
         let on = u8::from(mode != NoiseMode::Off);
         let asm = u8::from(mode == NoiseMode::Ambient);
         let voice = u8::from(focus_on_voice);
         if kind == 0x19 {
-            self.send(&[0x68, kind, 0x01, on, asm, voice, level, u8::from(auto_ambient), sensitivity])
+            self.send(&[
+                0x68,
+                kind,
+                0x01,
+                on,
+                asm,
+                voice,
+                level,
+                u8::from(auto_ambient),
+                sensitivity,
+            ])
         } else {
             self.send(&[0x68, kind, 0x01, on, asm, voice, level])
         }
@@ -337,22 +391,42 @@ impl SonyHeadphones {
         self.query(command, sub, reply, 1200, false);
     }
 
-    fn query(&self, command: u8, sub: u8, reply_command: u8, timeout_ms: u64, any_sub: bool) -> Option<Vec<u8>> {
+    fn query(
+        &self,
+        command: u8,
+        sub: u8,
+        reply_command: u8,
+        timeout_ms: u64,
+        any_sub: bool,
+    ) -> Option<Vec<u8>> {
         if !self.link.is_open() {
             return None;
         }
-        let w = Arc::new(Waiter { command: reply_command, sub, any_sub, reply: Mutex::new(None), cv: Condvar::new() });
-        self.shared.waiters.lock().unwrap_or_else(|e| e.into_inner()).push(w.clone());
+        let w = Arc::new(Waiter {
+            command: reply_command,
+            sub,
+            any_sub,
+            reply: Mutex::new(None),
+            cv: Condvar::new(),
+        });
+        self.shared
+            .waiters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(w.clone());
         (self.shared.trace)(format!("-> {}", hex(&[command, sub])));
         self.link.send(TYPE_COMMAND1, &[command, sub]);
         let guard = w.reply.lock().unwrap_or_else(|e| e.into_inner());
-        let (guard, _) = w
-            .cv
-            .wait_timeout_while(guard, Duration::from_millis(timeout_ms), |r| r.is_none())
-            .unwrap_or_else(|e| e.into_inner());
+        let (guard, _) =
+            w.cv.wait_timeout_while(guard, Duration::from_millis(timeout_ms), |r| r.is_none())
+                .unwrap_or_else(|e| e.into_inner());
         let reply = guard.clone();
         drop(guard);
-        self.shared.waiters.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| !Arc::ptr_eq(x, &w));
+        self.shared
+            .waiters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|x| !Arc::ptr_eq(x, &w));
         reply
     }
 
@@ -523,7 +597,11 @@ fn apply(st: &mut SonyState, k: &mut Kinds, p: &[u8]) -> bool {
             let name = String::from_utf8_lossy(&p[5..5 + n]).to_string();
             match find_switch(st, sub) {
                 Some(s) => s.name = Some(name),
-                None => st.switches.push(SonySwitch { slot: sub, name: Some(name), on: None }),
+                None => st.switches.push(SonySwitch {
+                    slot: sub,
+                    name: Some(name),
+                    on: None,
+                }),
             }
             true
         }

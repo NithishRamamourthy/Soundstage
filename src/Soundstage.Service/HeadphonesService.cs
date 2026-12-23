@@ -156,13 +156,13 @@ sealed class HeadphonesService
         {
             case "hp.connect": TryConnect(); break;
             case "hp.noise":
-            {
-                NoiseMode mode = a.Str("mode") switch { "ambient" => NoiseMode.Ambient, "off" => NoiseMode.Off, _ => NoiseMode.NoiseCancelling };
-                int level = a.Int("ambientLevel", 10);
-                bool voice = a.Bool("focusOnVoice"), auto = a.Bool("autoAmbient");
-                Do(feature, d => d.SetNoise(mode, level, voice, auto));
-                break;
-            }
+                {
+                    NoiseMode mode = a.Str("mode") switch { "ambient" => NoiseMode.Ambient, "off" => NoiseMode.Off, _ => NoiseMode.NoiseCancelling };
+                    int level = a.Int("ambientLevel", 10);
+                    bool voice = a.Bool("focusOnVoice"), auto = a.Bool("autoAmbient");
+                    Do(feature, d => d.SetNoise(mode, level, voice, auto));
+                    break;
+                }
             case "hp.toggleNoise":
                 Do(feature, d =>
                 {
@@ -173,15 +173,15 @@ sealed class HeadphonesService
                 });
                 break;
             case "hp.setNoiseMode":
-            {
-                NoiseMode mode = a.Str("mode") switch { "ambient" => NoiseMode.Ambient, "off" => NoiseMode.Off, _ => NoiseMode.NoiseCancelling };
-                Do(feature, d =>
                 {
-                    var s = d.State;
-                    return !s.NoiseControlSupported || d.SetNoise(mode, s.AmbientLevel, s.FocusOnVoice, s.AutoAmbient);
-                });
-                break;
-            }
+                    NoiseMode mode = a.Str("mode") switch { "ambient" => NoiseMode.Ambient, "off" => NoiseMode.Off, _ => NoiseMode.NoiseCancelling };
+                    Do(feature, d =>
+                    {
+                        var s = d.State;
+                        return !s.NoiseControlSupported || d.SetNoise(mode, s.AmbientLevel, s.FocusOnVoice, s.AutoAmbient);
+                    });
+                    break;
+                }
             case "hp.eqPreset": { int preset = a.Int("value"); Do(feature, d => d.SetEqPreset(preset)); break; }
             case "hp.eqBands": { int[] steps = a.Ints("steps"); if (steps.Length > 0) Do(feature, d => d.SetEqBands(steps)); break; }
             case "hp.speakToChat": { bool on = a.Bool("on"); Do(feature, d => d.SetSpeakToChat(on)); break; }
@@ -191,12 +191,12 @@ sealed class HeadphonesService
             case "hp.autoPowerOff": { int v = a.Int("value"); Do(feature, d => d.SetAutoPowerOff(v)); break; }
             case "hp.volume": { int v = a.Int("value"); Do(feature, d => d.SetVolume(v)); break; }
             case "hp.switch":
-            {
-                int slot = a.Int("slot");
-                bool on = a.Bool("on");
-                if (slot >= 0xD1 && slot <= 0xD4) Do(feature, d => d.SetSwitch((byte)slot, on));
-                break;
-            }
+                {
+                    int slot = a.Int("slot");
+                    bool on = a.Bool("on");
+                    if (slot >= 0xD1 && slot <= 0xD4) Do(feature, d => d.SetSwitch((byte)slot, on));
+                    break;
+                }
             // The app asks the user to confirm before it sends this.
             case "hp.powerOff": Do(feature, d => d.PowerOff()); break;
             default: Protocol.Log("unknown command: " + a.Cmd); break;

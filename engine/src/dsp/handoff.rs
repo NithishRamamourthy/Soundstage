@@ -18,7 +18,10 @@ pub struct Mailbox<T: Send> {
 
 impl<T: Send> Default for Mailbox<T> {
     fn default() -> Self {
-        Mailbox { pending: AtomicPtr::new(ptr::null_mut()), retired: AtomicPtr::new(ptr::null_mut()) }
+        Mailbox {
+            pending: AtomicPtr::new(ptr::null_mut()),
+            retired: AtomicPtr::new(ptr::null_mut()),
+        }
     }
 }
 
@@ -74,7 +77,12 @@ impl<T: Send> Mailbox<T> {
     /// yet; that cannot happen when each retire follows a successful `take`.
     pub fn retire(&self, value: Box<T>) -> Result<(), Box<T>> {
         let raw = Box::into_raw(value);
-        match self.retired.compare_exchange(ptr::null_mut(), raw, Ordering::AcqRel, Ordering::Acquire) {
+        match self.retired.compare_exchange(
+            ptr::null_mut(),
+            raw,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
             Ok(_) => Ok(()),
             // SAFETY: the exchange failed, so `raw` was not published and is still ours.
             Err(_) => Err(unsafe { Box::from_raw(raw) }),
@@ -120,14 +128,14 @@ mod tests {
         assert_eq!(freed.load(Ordering::SeqCst), 1); // not freed by the consumer
         m.send(Box::new(Counted(freed.clone(), 3)));
         assert_eq!(freed.load(Ordering::SeqCst), 2); // the retired one, freed by send
-        // While something retired is uncollected, take waits.
+                                                     // While something retired is uncollected, take waits.
         let v = m.take().unwrap();
         m.retire(v).ok().unwrap();
         m.send(Box::new(Counted(freed.clone(), 4)));
         let v = m.take().unwrap();
         assert!(m.retire(Box::new(Counted(freed.clone(), 5))).is_ok());
         assert!(m.take().is_none());
-        let back = m.retire(v).err().expect("slot is full");
+        let back = m.retire(v).expect_err("slot is full");
         assert_eq!(back.1, 4);
         drop(back);
         drop(m);

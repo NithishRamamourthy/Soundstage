@@ -22,7 +22,10 @@ pub struct SpectrumTap {
 
 impl Default for SpectrumTap {
     fn default() -> Self {
-        SpectrumTap { buf: (0..TAP_LEN).map(|_| AtomicU32::new(0)).collect(), write: AtomicUsize::new(0) }
+        SpectrumTap {
+            buf: (0..TAP_LEN).map(|_| AtomicU32::new(0)).collect(),
+            write: AtomicUsize::new(0),
+        }
     }
 }
 
@@ -68,9 +71,17 @@ pub struct SpectrumAnalyzer {
 
 impl SpectrumAnalyzer {
     pub fn new(rate: u32) -> Self {
-        let window = (0..FFT_LEN).map(|i| 0.5 - 0.5 * (2.0 * PI * i as f64 / FFT_LEN as f64).cos()).collect();
+        let window = (0..FFT_LEN)
+            .map(|i| 0.5 - 0.5 * (2.0 * PI * i as f64 / FFT_LEN as f64).cos())
+            .collect();
         let (ranges, _) = band_layout(rate as f64);
-        SpectrumAnalyzer { rate, window, work: vec![Complex::default(); FFT_LEN], samples: vec![0.0; FFT_LEN], ranges }
+        SpectrumAnalyzer {
+            rate,
+            window,
+            work: vec![Complex::default(); FFT_LEN],
+            samples: vec![0.0; FFT_LEN],
+            ranges,
+        }
     }
 
     pub fn rate(&self) -> u32 {
@@ -99,7 +110,11 @@ impl SpectrumAnalyzer {
         self.ranges
             .iter()
             .map(|&(a, b)| {
-                let peak = self.work[a..=b].iter().map(|c| c.norm_sqr()).fold(0.0, f64::max).sqrt();
+                let peak = self.work[a..=b]
+                    .iter()
+                    .map(|c| c.norm_sqr())
+                    .fold(0.0, f64::max)
+                    .sqrt();
                 (20.0 * (peak / full).max(1e-12).log10()).max(FLOOR_DB as f64) as f32
             })
             .collect()
@@ -119,7 +134,9 @@ pub fn band_layout(rate: f64) -> (Vec<(usize, usize)>, Vec<f64>) {
         let c = (lo * hi).sqrt();
         let a = (lo / bin_hz).ceil() as usize;
         let b = ((hi / bin_hz).floor() as usize).min(max_bin);
-        let range = if a <= b { (a.max(1), b.max(1)) } else {
+        let range = if a <= b {
+            (a.max(1), b.max(1))
+        } else {
             let m = ((c / bin_hz).round() as usize).clamp(1, max_bin);
             (m, m)
         };
@@ -138,14 +155,25 @@ mod tests {
         let rate = 48000;
         let mut a = SpectrumAnalyzer::new(rate);
         let f = 1000.0;
-        let s: Vec<f32> = (0..FFT_LEN).map(|i| (2.0 * PI * f * i as f64 / rate as f64).sin() as f32).collect();
+        let s: Vec<f32> = (0..FFT_LEN)
+            .map(|i| (2.0 * PI * f * i as f64 / rate as f64).sin() as f32)
+            .collect();
         let bands = a.analyze(&s);
         assert_eq!(bands.len(), BANDS);
-        let (k, top) = bands.iter().enumerate().fold((0, f32::MIN), |acc, (i, v)| if *v > acc.1 { (i, *v) } else { acc });
+        let (k, top) =
+            bands.iter().enumerate().fold(
+                (0, f32::MIN),
+                |acc, (i, v)| if *v > acc.1 { (i, *v) } else { acc },
+            );
         assert!(top > -1.5 && top <= 0.1, "{}", top); // Hann scalloping is at most 1.42 dB
         let c = band_layout(rate as f64).1;
         let edge = |k: usize| 20.0 * (20000f64 / 20.0).powf(k as f64 / BANDS as f64);
-        assert!(edge(k) <= f && f <= edge(k + 1), "band {} centre {}", k, c[k]);
+        assert!(
+            edge(k) <= f && f <= edge(k + 1),
+            "band {} centre {}",
+            k,
+            c[k]
+        );
         // far bands are deep down (window leakage only)
         assert!(bands[0] < -80.0 && bands[BANDS - 1] < -80.0);
     }
@@ -153,7 +181,10 @@ mod tests {
     #[test]
     fn silence_reads_floor() {
         let mut a = SpectrumAnalyzer::new(44100);
-        assert!(a.analyze(&vec![0.0; FFT_LEN]).iter().all(|v| *v == FLOOR_DB));
+        assert!(a
+            .analyze(&vec![0.0; FFT_LEN])
+            .iter()
+            .all(|v| *v == FLOOR_DB));
     }
 
     #[test]

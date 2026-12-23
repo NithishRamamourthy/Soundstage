@@ -68,10 +68,14 @@ impl FaultReason {
     /// The reason for a Windows audio error code, given which device it came from.
     pub fn from_hresult(code: i32, side: Side) -> FaultReason {
         match code {
-            AUDCLNT_E_DEVICE_INVALIDATED | AUDCLNT_E_RESOURCES_INVALIDATED | AUDCLNT_E_ENDPOINT_CREATE_FAILED => FaultReason::DeviceInvalidated,
+            AUDCLNT_E_DEVICE_INVALIDATED
+            | AUDCLNT_E_RESOURCES_INVALIDATED
+            | AUDCLNT_E_ENDPOINT_CREATE_FAILED => FaultReason::DeviceInvalidated,
             AUDCLNT_E_SERVICE_NOT_RUNNING => FaultReason::ServiceNotRunning,
             AUDCLNT_E_UNSUPPORTED_FORMAT => FaultReason::UnsupportedFormat,
-            AUDCLNT_E_DEVICE_IN_USE | AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED => FaultReason::DeviceInUse,
+            AUDCLNT_E_DEVICE_IN_USE | AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED => {
+                FaultReason::DeviceInUse
+            }
             HRESULT_NOT_FOUND => match side {
                 Side::Source => FaultReason::SourceMissing,
                 Side::Output => FaultReason::OutputMissing,
@@ -101,7 +105,12 @@ impl FaultReason {
 
     /// Whether trying again later can fix it without the user changing anything.
     pub fn recoverable(self) -> bool {
-        !matches!(self, FaultReason::SameDevice | FaultReason::UnsupportedFormat | FaultReason::PlatformUnsupported)
+        !matches!(
+            self,
+            FaultReason::SameDevice
+                | FaultReason::UnsupportedFormat
+                | FaultReason::PlatformUnsupported
+        )
     }
 }
 
@@ -117,7 +126,12 @@ pub struct Fault {
 
 impl Fault {
     pub fn new(reason: FaultReason, side: Side, message: impl Into<String>) -> Fault {
-        Fault { reason, side, message: message.into(), hresult: None }
+        Fault {
+            reason,
+            side,
+            message: message.into(),
+            hresult: None,
+        }
     }
 
     /// A fault with the standard wording for its reason and side.
@@ -181,14 +195,38 @@ mod tests {
 
     #[test]
     fn classifies_windows_audio_errors() {
-        assert_eq!(FaultReason::from_hresult(0x88890004u32 as i32, Side::Output), FaultReason::DeviceInvalidated);
-        assert_eq!(FaultReason::from_hresult(0x88890026u32 as i32, Side::Source), FaultReason::DeviceInvalidated);
-        assert_eq!(FaultReason::from_hresult(0x88890010u32 as i32, Side::Source), FaultReason::ServiceNotRunning);
-        assert_eq!(FaultReason::from_hresult(0x88890008u32 as i32, Side::Output), FaultReason::UnsupportedFormat);
-        assert_eq!(FaultReason::from_hresult(0x8889000Au32 as i32, Side::Output), FaultReason::DeviceInUse);
-        assert_eq!(FaultReason::from_hresult(HRESULT_NOT_FOUND, Side::Output), FaultReason::OutputMissing);
-        assert_eq!(FaultReason::from_hresult(HRESULT_NOT_FOUND, Side::Source), FaultReason::SourceMissing);
-        assert_eq!(FaultReason::from_hresult(0x80004005u32 as i32, Side::Source), FaultReason::Other);
+        assert_eq!(
+            FaultReason::from_hresult(0x88890004u32 as i32, Side::Output),
+            FaultReason::DeviceInvalidated
+        );
+        assert_eq!(
+            FaultReason::from_hresult(0x88890026u32 as i32, Side::Source),
+            FaultReason::DeviceInvalidated
+        );
+        assert_eq!(
+            FaultReason::from_hresult(0x88890010u32 as i32, Side::Source),
+            FaultReason::ServiceNotRunning
+        );
+        assert_eq!(
+            FaultReason::from_hresult(0x88890008u32 as i32, Side::Output),
+            FaultReason::UnsupportedFormat
+        );
+        assert_eq!(
+            FaultReason::from_hresult(0x8889000Au32 as i32, Side::Output),
+            FaultReason::DeviceInUse
+        );
+        assert_eq!(
+            FaultReason::from_hresult(HRESULT_NOT_FOUND, Side::Output),
+            FaultReason::OutputMissing
+        );
+        assert_eq!(
+            FaultReason::from_hresult(HRESULT_NOT_FOUND, Side::Source),
+            FaultReason::SourceMissing
+        );
+        assert_eq!(
+            FaultReason::from_hresult(0x80004005u32 as i32, Side::Source),
+            FaultReason::Other
+        );
     }
 
     #[test]
@@ -204,12 +242,26 @@ mod tests {
 
     #[test]
     fn keeps_the_existing_wording() {
-        assert_eq!(Fault::of(FaultReason::DeviceInvalidated, Side::Output).message, "The headphones were disconnected.");
-        assert_eq!(Fault::of(FaultReason::DeviceInvalidated, Side::Source).message, "The source device stopped responding.");
-        assert_eq!(Fault::of(FaultReason::OutputMissing, Side::Output).message, "Headphones not found. Check that they are connected.");
+        assert_eq!(
+            Fault::of(FaultReason::DeviceInvalidated, Side::Output).message,
+            "The headphones were disconnected."
+        );
+        assert_eq!(
+            Fault::of(FaultReason::DeviceInvalidated, Side::Source).message,
+            "The source device stopped responding."
+        );
+        assert_eq!(
+            Fault::of(FaultReason::OutputMissing, Side::Output).message,
+            "Headphones not found. Check that they are connected."
+        );
         let f = Fault::from_hresult(0x80004005u32 as i32, Side::Output, "Unspecified error");
-        assert_eq!(f.message, "The headphones reported an error. (Unspecified error)");
+        assert_eq!(
+            f.message,
+            "The headphones reported an error. (Unspecified error)"
+        );
         assert_eq!(f.hresult, Some(0x80004005u32 as i32));
-        assert!(Fault::of(FaultReason::UnsupportedFormat, Side::Source).message.starts_with("The source device's"));
+        assert!(Fault::of(FaultReason::UnsupportedFormat, Side::Source)
+            .message
+            .starts_with("The source device's"));
     }
 }

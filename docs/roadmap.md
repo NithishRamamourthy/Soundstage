@@ -42,19 +42,64 @@ first reached users in the 0.7.0 download.
 - README screenshots of the 0.7 interface; the Calibration and Devices pages no longer show
   their title twice.
 
+### 0.8.0
+
+| Work | What it brought | Status |
+|---|---|---|
+| Separated apps through the effects | Apps placed at their own position go through the same Soundstage EQ, dynamics and room stage as the main mix ([app-mixer.md](app-mixer.md)) | Experimental, hardware testing pending |
+| One-click updates | The installed app can download and install a signed release itself; without the project's updater key (not added yet) it offers the release page, as before ([releasing.md](releasing.md)) | Implemented, hardware testing pending |
+
+Also: bug report and feature request forms on GitHub (`.github/ISSUE_TEMPLATE`), and every
+document brought up to date with 0.7.1.
+
+### 0.8.1
+
+- Changing the capture device, or turning off automatic output switching, while spatial
+  audio is on no longer leaves Windows on the silent capture device (both engines).
+- Applying a profile keeps the saved EQ presets and loads (or clears) the profile's impulse
+  response.
+- Interface fixes: focus and clicks in the EQ band fields, the calibration controls drag
+  all the way, low-battery alerts on every page, pasted paths with quotes, the profile name
+  editor keeps what was typed.
+
+### 0.8.2
+
+| Work | What it brought | Status |
+|---|---|---|
+| Automatic profile switching | A profile applies while a chosen app's Windows audio session is active, with debounce, rule priority, manual choices respected and a way back; Rust engine only ([configuration.md](configuration.md#automatic-switching)) | Implemented, hardware testing pending |
+| Unverified controls greyed out | The Headphones page greys out WH-1000XM5 and WH-1000XM4 controls with the reason and a link to the Devices page; the classic engine refuses them with the same error code ([hardware-abstraction.md](hardware-abstraction.md#capability-evidence)) | Implemented, hardware testing pending |
+| Full delay figure | `latencyMs` includes the processing chain and the renderer as well as the capture, queue and output buffer, with the parts in the tooltip and on the Diagnostics page ([protocol.md](protocol.md)) | Implemented, hardware testing pending |
+
+### 0.9.0
+
+| Work | What it brought | Status |
+|---|---|---|
+| More ear profiles | 40 in all: HUTUBS and Viking v2 sets added to MIT KEMAR and SADIE II, grouped in the app with a short recommended list ([hrtf-library.md](hrtf-library.md)) | Implemented, hardware testing pending (every pack is checked automatically; none has been listened to by the project) |
+| Headphone correction per model | A correction stage for the WH-1000XM4, XM5 and XM6, picked from the headphones in use or by hand; no measurement data is built in (none found is licensed for redistribution), so files are imported ([calibration.md](calibration.md)) | Implemented, hardware testing pending |
+| Use Soundstage defaults | One switch that plays the default sound while keeping every stored choice ([configuration.md](configuration.md#use-soundstage-defaults)) | Implemented, hardware testing pending |
+
+### After 0.9.0 (not released yet)
+
+| Work | What it brought | Status |
+|---|---|---|
+| Placement steps for separated apps | A guide under the app's row: which device to send it to, a button for Windows' volume mixer, and a live line that confirms when the app has left the main mix ([app-mixer.md](app-mixer.md)) | Experimental, hardware testing pending |
+| Switch back notice | When another program moves the Windows output away from the capture device, both engines report it and the window offers **Switch back** or **Keep**; nothing switches by itself ([troubleshooting.md](troubleshooting.md#device-switching)) | Implemented, hardware testing pending |
+| SOFA import | AES69 SOFA files (SimpleFreeFieldHRIR) import directly on the HRTF library page, converted like the bundled packs; Rust engine only ([hrtf-library.md](hrtf-library.md#importing-sofa-files)) | Implemented and tested (fixtures and public test files) |
+| Blocking style checks | rustfmt for both crates, clippy with `-D warnings` for the engine (Linux and Windows target) and the Tauri shell, `dotnet format whitespace`; the code was formatted and every clippy finding fixed ([testing.md](testing.md#ci)) | Implemented and tested |
+| Third-party licence file | `THIRD-PARTY-NOTICES.txt` lists every Rust crate compiled for Windows in both programs and the .NET runtime, ships in the installer and the portable zip, and CI checks it is up to date | Implemented and tested |
+
 ## Left to do
 
 | Item | Status | Notes |
 |---|---|---|
 | Run the [hardware procedure](hardware-testing.md) on a WH-1000XM6 and publish the results | Not implemented | Needed before any feature can move to "Implemented and tested" for hardware behaviour. |
-| Switch profiles automatically when an app plays | Implemented, hardware testing pending | Done on main after 0.8.0. Triggered by the app's Windows audio session being active (the mixer's scans), with debounce, rule priority, manual choices respected and a way back; Rust engine only ([configuration.md](configuration.md#automatic-switching)). Needs a check on Windows with real games and players. |
+| WH-1000XM5 and WH-1000XM4 controls | Blocked by documented limitation | No evidence of their message layout; they stay behind *Allow unverified controls* ([hardware-abstraction.md](hardware-abstraction.md#capability-evidence)). |
 | Multipoint device switching, touch-control customisation, firmware updates | Not implemented | No verified protocol messages ([hardware-abstraction.md](hardware-abstraction.md)). |
-| Grey out unverified controls on the Headphones page | Done on main after 0.8.0, hardware testing pending | Greyed out with the reason and a link to the Devices page; marked "not verified" when allowed. The classic engine now refuses them too ([hardware-abstraction.md](hardware-abstraction.md#capability-evidence)). |
-| Separated apps through the Soundstage EQ and room stage | Experimental, hardware testing pending | Done on main after 0.7.1: they share the main mix's one effects chain ([app-mixer.md](app-mixer.md)). |
-| Include the processing chain's added delay in the delay figure | Not implemented | Shown separately as "Added latency" on the Soundstage EQ page. |
-| rustfmt and clippy blocking in CI | Not implemented | One formatting commit, fix the clippy findings, then remove `continue-on-error` ([testing.md](testing.md#ci)). |
+| Per-app default output device | Blocked by documented limitation | Windows offers no documented API; the placement steps guide the user through Windows' volume mixer instead ([app-mixer.md](app-mixer.md)). |
+| Separated apps' queues in the delay figure | Not implemented | `latencyMs` covers the main mix only ([known-limitations.md](known-limitations.md#audio)). |
+| One-click updates in practice | Blocked by documented limitation | Needs the owner's updater signing key as a repository secret; optional ([releasing.md](releasing.md)). |
 | Same half-value rounding in both engines' `setSetting` | Not implemented | Known divergence in the conformance suite. |
-| Third-party licence file for the Rust crates in the package | Not implemented | All crates permit redistribution ([audit](audit-2026-12.md#6-licensing)). |
+| Numeric parity between the engines blocking in CI | Not implemented | Only once the renderers are meant to match again, or the classic engine is retired ([testing.md](testing.md#ci)). |
 | Code signing (removes the SmartScreen warning) | Not implemented | Costs money (a certificate or signing service); a decision for the maintainer. |
 | Installer validation on clean Windows 11 machines; performance profiling on real Windows PCs | Not implemented | Part of the hardware procedure (section F) and [benchmarks.md](benchmarks.md). |
 | `InternalsVisibleTo` for the C# test project | Not implemented | The tests compile the engine's sources instead of referencing the project. |

@@ -31,9 +31,16 @@ impl TimbreMatch {
         let (conv_l, conv_r) = if taps.is_empty() {
             (None, None)
         } else {
-            (Some(PartitionedConvolver::zero_latency(&taps, BLOCK)), Some(PartitionedConvolver::zero_latency(&taps, BLOCK)))
+            (
+                Some(PartitionedConvolver::zero_latency(&taps, BLOCK)),
+                Some(PartitionedConvolver::zero_latency(&taps, BLOCK)),
+            )
         };
-        TimbreMatch { taps, conv_l, conv_r }
+        TimbreMatch {
+            taps,
+            conv_l,
+            conv_r,
+        }
     }
 
     /// Delay the correction adds, in samples: the centre of its symmetric FIR (0 when
@@ -61,14 +68,26 @@ impl TimbreMatch {
     /// so that switching to this one mid-stream is seamless apart from the change of
     /// response itself. Returns false if the shapes differ.
     pub fn take_state_from(&mut self, other: &TimbreMatch) -> bool {
-        match (self.conv_l.as_mut(), self.conv_r.as_mut(), other.conv_l.as_ref(), other.conv_r.as_ref()) {
-            (Some(l), Some(r), Some(ol), Some(or)) => l.copy_state_from(ol) && r.copy_state_from(or),
+        match (
+            self.conv_l.as_mut(),
+            self.conv_r.as_mut(),
+            other.conv_l.as_ref(),
+            other.conv_r.as_ref(),
+        ) {
+            (Some(l), Some(r), Some(ol), Some(or)) => {
+                l.copy_state_from(ol) && r.copy_state_from(or)
+            }
             _ => false,
         }
     }
 
     /// Builds the correction for a layout, using the front pair as the reference.
-    pub fn build(set: &HrtfSet, layout: &SpeakerLayout, speaker_gain: f64, sample_rate: u32) -> TimbreMatch {
+    pub fn build(
+        set: &HrtfSet,
+        layout: &SpeakerLayout,
+        speaker_gain: f64,
+        sample_rate: u32,
+    ) -> TimbreMatch {
         const ANALYSIS: usize = 2048;
         const FIR_LENGTH: usize = 512;
         let sr = sample_rate as f64;
@@ -101,7 +120,8 @@ impl TimbreMatch {
                 let w = -2.0 * PI * k as f64 / ANALYSIS as f64;
                 // A stereo signal carries different audio in each channel, so the two ears
                 // are summed coherently per speaker and incoherently across speakers.
-                let mono = fl[k] * Complex::polar(1.0, w * shift_l) + fr[k] * Complex::polar(1.0, w * shift_r);
+                let mono = fl[k] * Complex::polar(1.0, w * shift_l)
+                    + fr[k] * Complex::polar(1.0, w * shift_r);
                 sum[k] += mono.norm_sqr();
             }
         }
@@ -112,7 +132,9 @@ impl TimbreMatch {
         // What a flat signal looks like after the front pair and the speaker gain. A stereo
         // input carries two independent channels, so halve the mono sum.
         let half = ANALYSIS / 2;
-        let power: Vec<f64> = (0..=half).map(|k| sum[k] * 0.5 * speaker_gain * speaker_gain).collect();
+        let power: Vec<f64> = (0..=half)
+            .map(|k| sum[k] * 0.5 * speaker_gain * speaker_gain)
+            .collect();
         // Smooth before inverting: a dummy-head response has deep, narrow notches.
         let smoothed = smooth(&power, sr, ANALYSIS);
         let mean = (smoothed.iter().sum::<f64>() / (half + 1) as f64).max(1e-12);
@@ -129,7 +151,11 @@ impl TimbreMatch {
         // Frequency-sampled linear-phase FIR: a real, symmetric spectrum.
         let mut spec = vec![Complex::default(); FIR_LENGTH];
         for (k, s) in spec.iter_mut().enumerate() {
-            let mirror = if k <= FIR_LENGTH / 2 { k } else { FIR_LENGTH - k };
+            let mirror = if k <= FIR_LENGTH / 2 {
+                k
+            } else {
+                FIR_LENGTH - k
+            };
             let bin = mirror as f64 / FIR_LENGTH as f64 * ANALYSIS as f64;
             let b0 = bin.floor() as usize;
             let b1 = (b0 + 1).min(half);
@@ -174,7 +200,9 @@ fn smooth(p: &[f64], sample_rate: f64, analysis: usize) -> Vec<f64> {
         .map(|k| {
             let f = (k.max(1)) as f64 * sample_rate / analysis as f64;
             let lo = ((f / ratio * analysis as f64 / sample_rate) as usize).min(half);
-            let hi = ((f * ratio * analysis as f64 / sample_rate) as usize).min(half).max(lo);
+            let hi = ((f * ratio * analysis as f64 / sample_rate) as usize)
+                .min(half)
+                .max(lo);
             p[lo..=hi].iter().sum::<f64>() / (hi - lo + 1) as f64
         })
         .collect()

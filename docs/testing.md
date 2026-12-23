@@ -13,9 +13,12 @@ tracking or the headphone controls work on a real PC with real headphones; that 
 | Classic engine self-test | `soundstage-cli --selftest` | Linux, Windows | blocking (both) |
 | Cross-engine conformance | `python3 tests/conformance/conformance.py` | self-tests everywhere; protocol on Linux | contract blocking, parity reported |
 | Interface checks | `node --check app/ui/*.js app/ui/pages/*.js`, `python3 tools/check-ui.py`, `node tools/test-ui-pages.js` | anywhere | blocking |
-| Shell unit tests | `rustc --edition 2021 --test app/src-tauri/src/<m>.rs` for `forward`, `shortcuts`, `files` | anywhere | blocking |
+| Shell unit tests | `rustc --edition 2021 --test app/src-tauri/src/<m>.rs` for `forward`, `shortcuts`, `files`, `updates` | anywhere | blocking |
 | Package checks | the `Check the downloads` step | Windows CI | blocking |
-| Clippy, rustfmt | `cargo clippy ... -- -D warnings`, `cargo fmt --check` | anywhere | reported, not blocking yet |
+| rustfmt | `cargo fmt --check` in `engine/` and `app/src-tauri/` | anywhere | blocking |
+| Clippy | `cargo clippy --release --locked --all-targets -- -D warnings` (engine: Linux and `--target x86_64-pc-windows-msvc`); the same without `--all-targets` for the Tauri shell | engine anywhere; shell on Windows | blocking (engine in `checks`, shell in `build`) |
+| C# warnings and formatting | `dotnet build ... -warnaserror`, `dotnet format whitespace Soundstage.slnx --verify-no-changes` | anywhere | blocking |
+| Third-party notices | `python3 tools/third-party-notices.py --check` (needs cargo-about 0.9.3) | anywhere | blocking |
 | Dependency audit | `cargo audit`, `dotnet list package --vulnerable` | anywhere | own workflow, not a build dependency |
 
 ## Rust unit tests
@@ -23,8 +26,9 @@ tracking or the headphone controls work on a real PC with real headphones; that 
 `#[cfg(test)]` modules next to the code, covering the platform-independent parts (queue and
 resampler, formats, recovery, head pose and tracker, renderers, layouts, HRTF library,
 processing chain and room, protocol, settings and profiles, hardware layer, mixer logic,
-calibration scoring, SOFA import). There were none at v0.5.0; 0.7.1 has 330. They must pass on Linux
-with `cargo test --release`.
+calibration scoring, SOFA import). There were none at v0.5.0; on 23 December 2026 there are
+430, plus 2 ignored ones that need local files (below). They must pass on Linux with
+`cargo test --release`.
 
 The SOFA import tests (`dsp::sofa`) convert the synthetic fixtures in `tests/fixtures/sofa`
 and compare the packs with the ones `tools/ear-profiles/build.py` made from them (header and
@@ -94,28 +98,43 @@ classic engine shows "Stopped".
 
 `.github/workflows/build.yml`:
 
-1. `checks` (ubuntu-latest): Rust tests, Linux self-test, a Windows-target `cargo check`,
-   C# build with warnings as errors, C# tests, classic self-test, conformance, interface
-   checks (scripts parse, ids and references, page modules mount and unmount), shell unit
-   tests; clippy and rustfmt as reports in the job summary.
+1. `checks` (ubuntu-latest): Rust tests, Linux self-test, rustfmt on both crates, clippy
+   with `-D warnings` on the engine for Linux and for the Windows target (which is also the
+   compile check of the Windows-only code), C# build with warnings as errors, `dotnet format
+   whitespace`, C# tests, classic self-test, conformance, `THIRD-PARTY-NOTICES.txt` against a
+   fresh cargo-about run, interface checks (scripts parse, ids and references, page modules
+   mount and unmount), shell unit tests.
 2. `audit`: calls `audit.yml` (also scheduled weekly). Fails on a known vulnerability, but
    the build does not wait for it.
-3. `build` (windows-latest) needs `checks`: builds both engines, reruns both self-tests,
-   the C# tests and the self-test comparison on Windows, builds the app, installer and
-   portable zip, then checks the downloads (minimum size, installer is a Windows program,
-   every required file in the zip, every ear profile pack matches its `sha256` in
-   `index.json`, both packaged engines answer `--version` with the release version) and
-   writes `SHA256SUMS.txt`.
+3. `build` (windows-latest) needs `checks`: builds both engines (C# with warnings as
+   errors), reruns both self-tests, the C# tests and the self-test comparison on Windows,
+   appends the bundled .NET runtime's notices to `THIRD-PARTY-NOTICES.txt`, runs clippy with
+   `-D warnings` on the Tauri shell, builds the app, installer and portable zip, then checks
+   the downloads (minimum size, installer is a Windows program, every required file in the
+   zip, the notices file includes the .NET runtime's, every ear profile pack matches its
+   `sha256` in `index.json`, both packaged engines answer `--version` with the release
+   version) and writes `SHA256SUMS.txt`.
 4. `release` (main or `v*` tags, new version only): verifies the artifact against
    `SHA256SUMS.txt` and publishes it with generated notes.
 
 GitHub Actions cannot be run from a development checkout; the workflow YAML was validated
 with a YAML parser and its shell steps were run locally where they do not need Windows.
 
-**Making clippy and rustfmt blocking.** Not done yet. Run `cargo fmt` once on `engine/` and
-`app/src-tauri/` in its own commit, fix the clippy findings (10 on the Windows target at
-v0.5.0; the current count is in each CI run's job summary), then remove
-`continue-on-error: true` from the two report steps in `build.yml`.
+**Style checks.** They fail the build. To fix: `cargo fmt` in `engine/` and `app/src-tauri/`,
+`dotnet format whitespace Soundstage.slnx`, and fix clippy's findings in the code. Fix the
+cause rather than adding `#[allow]`; a narrowly scoped `#[allow(clippy::...)]` with a comment
+is acceptable only where the lint is wrong for the code (the existing ones are
+`too_many_arguments` on a few engine and renderer functions and `enum_variant_names` on one
+enum). The shell's clippy run needs Windows (building `ring`, a dependency of the updater,
+needs the MSVC tools for that target), so it is in the `build` job; on Linux, `cargo clippy --target x86_64-pc-windows-gnu` in `app/src-tauri`
+works with MinGW and empty placeholder files in `binaries/`.
+
+**Third-party notices.** `THIRD-PARTY-NOTICES.txt` is generated from both `Cargo.lock` files by
+`tools/third-party-notices.py`, which runs cargo-about 0.9.3 (`cargo install cargo-about
+--version 0.9.3 --locked --features cli`) with `about.toml`. After any dependency change, run
+`python3 tools/third-party-notices.py` and commit the result. A crate under a licence that
+`about.toml` does not accept makes the run fail: check the licence and, if it allows
+redistribution, add it there (and to the list in its comment).
 
 **Making parity blocking.** Once the Rust and C# renderers are meant to match again (or the
 classic engine is retired), change `--parity warn` to `--parity fail` in `build.yml`, or
@@ -131,7 +150,12 @@ dotnet test src/Soundstage.Tests/Soundstage.Tests.csproj -c Release --no-build
 dotnet src/Soundstage.Cli/bin/Release/net10.0-windows/soundstage-cli.dll --selftest
 python3 tests/conformance/conformance.py
 for f in app/ui/*.js app/ui/pages/*.js; do node --check "$f"; done; python3 tools/check-ui.py; node tools/test-ui-pages.js
-for m in forward shortcuts files; do rustc --edition 2021 --test "app/src-tauri/src/$m.rs" -o "/tmp/shell-$m" && "/tmp/shell-$m"; done
+for m in forward shortcuts files updates; do rustc --edition 2021 --test "app/src-tauri/src/$m.rs" -o "/tmp/shell-$m" && "/tmp/shell-$m"; done
+cargo fmt --manifest-path engine/Cargo.toml --check && cargo fmt --manifest-path app/src-tauri/Cargo.toml --check
+cargo clippy --release --locked --all-targets --manifest-path engine/Cargo.toml -- -D warnings
+cargo clippy --release --locked --all-targets --manifest-path engine/Cargo.toml --target x86_64-pc-windows-msvc -- -D warnings
+dotnet format whitespace Soundstage.slnx --verify-no-changes
+python3 tools/third-party-notices.py --check
 ```
 
 On Windows the same commands work (use `engine\target\release\soundstage-engine.exe` and

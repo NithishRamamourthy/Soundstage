@@ -336,7 +336,7 @@ Sent whenever something the window shows changes.
 
 ```json
 {
-  "version": "0.7.1", "engine": "rust",
+  "version": "0.9.0", "engine": "rust",
   "isOn": false, "isRunning": false, "testing": false, "directCompare": false, "isFixing": false, "trackerMissing": false,
   "statusText": "Off", "statusKind": "idle",
   "error": null,
@@ -344,7 +344,7 @@ Sent whenever something the window shows changes.
   "outputId": "…", "sourceId": "…",
   "sourceLayoutText": "Set to 7.1 surround.", "canSetUpSurround": false, "noVirtualDevice": false, "sourceHint": "…",
   "layout": {"names": ["FL", "FR"], "azimuth": [-30, 30], "isLfe": [false, false]},
-  "update": {"version": "0.8.0", "url": "https://github.com/NithishRamamourthy/Soundstage/releases/…"},
+  "update": {"version": "0.9.1", "url": "https://github.com/NithishRamamourthy/Soundstage/releases/…"},
   "earProfiles": [{"id": "mit-kemar", "name": "…", "source": "…", "dataset": "…", "kind": "dummy head",
                    "recommended": true, "itdUs": 709, "origin": "builtIn"}],
   "settings": {"tracking": true, "autoCenter": true, "predictionMs": 100, "measuredModel": true, "earProfile": "mit-kemar",
@@ -395,9 +395,9 @@ report them). Both engines send `latency`; an app must still cope with an engine
 Sent in answer to every `hello`, and the `result` of a `hello` with an id:
 
 ```json
-{"protocol": 2, "minProtocol": 1, "engine": "rust", "version": "0.7.1", "schemaVersion": 2,
+{"protocol": 2, "minProtocol": 1, "engine": "rust", "version": "0.9.0", "schemaVersion": 2,
  "capabilities": ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "profiles.auto", "headphones", "audio.diagnostics", "…"],
- "client": "soundstage-app 0.7.1", "clientProtocol": 2}
+ "client": "soundstage-app 0.9.0", "clientProtocol": 2}
 ```
 
 `capabilities` lists what this engine supports (the Rust engine's full list is `capabilities()` in

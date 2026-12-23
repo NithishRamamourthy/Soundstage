@@ -32,9 +32,13 @@ pub fn restore_candidates(r: &Restore) -> Vec<String> {
     if ours.is_none() || r.current != ours {
         return Vec::new();
     }
-    [r.previous, r.headphones].into_iter().flatten().filter(|d| Some(*d) != ours && Some(*d) != r.source).map(str::to_string).collect()
+    [r.previous, r.headphones]
+        .into_iter()
+        .flatten()
+        .filter(|d| Some(*d) != ours && Some(*d) != r.source)
+        .map(str::to_string)
+        .collect()
 }
-
 
 /// Why Soundstage points Windows at the capture device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,7 +65,8 @@ pub fn remember_for(why: Why, current: Option<&str>, routed: Option<&str>) -> Op
 /// remembered output: if Windows comes back to the capture device later, turning spatial
 /// audio off restores `chosen`, not an older device. Never a capture device.
 pub fn remember_kept(chosen: &str, routed: Option<&str>, source: Option<&str>) -> Option<String> {
-    (!chosen.is_empty() && Some(chosen) != routed && Some(chosen) != source).then(|| chosen.to_string())
+    (!chosen.is_empty() && Some(chosen) != routed && Some(chosen) != source)
+        .then(|| chosen.to_string())
 }
 
 /// How long a new Windows output must stay put before Soundstage says anything, so a brief
@@ -189,67 +194,150 @@ mod tests {
     use super::*;
 
     fn base() -> Restore<'static> {
-        Restore { current: Some("cableA"), routed: Some("cableA"), source: Some("cableA"), auto_switch: true, previous: Some("speakers"), headphones: Some("phones") }
+        Restore {
+            current: Some("cableA"),
+            routed: Some("cableA"),
+            source: Some("cableA"),
+            auto_switch: true,
+            previous: Some("speakers"),
+            headphones: Some("phones"),
+        }
     }
 
     #[test]
     fn remembers_the_users_output_but_never_our_own_switch() {
-        assert_eq!(to_remember(Some("speakers"), None).as_deref(), Some("speakers"));
+        assert_eq!(
+            to_remember(Some("speakers"), None).as_deref(),
+            Some("speakers")
+        );
         // The capture device changed from cableA while on: Windows plays to cableA because
         // Soundstage put it there.
         assert_eq!(to_remember(Some("cableA"), Some("cableA")), None);
         // The user picked another output in Windows meanwhile.
-        assert_eq!(to_remember(Some("monitor"), Some("cableA")).as_deref(), Some("monitor"));
+        assert_eq!(
+            to_remember(Some("monitor"), Some("cableA")).as_deref(),
+            Some("monitor")
+        );
         assert_eq!(to_remember(None, None), None);
     }
 
     #[test]
     fn restores_the_previous_output_then_the_headphones() {
         assert_eq!(restore_candidates(&base()), ["speakers", "phones"]);
-        assert_eq!(restore_candidates(&Restore { previous: None, ..base() }), ["phones"]);
-        assert_eq!(restore_candidates(&Restore { previous: Some("cableA"), ..base() }), ["phones"]);
+        assert_eq!(
+            restore_candidates(&Restore {
+                previous: None,
+                ..base()
+            }),
+            ["phones"]
+        );
+        assert_eq!(
+            restore_candidates(&Restore {
+                previous: Some("cableA"),
+                ..base()
+            }),
+            ["phones"]
+        );
     }
 
     #[test]
     fn a_switch_is_undone_after_the_setting_is_turned_off() {
-        assert_eq!(restore_candidates(&Restore { auto_switch: false, ..base() }), ["speakers", "phones"]);
+        assert_eq!(
+            restore_candidates(&Restore {
+                auto_switch: false,
+                ..base()
+            }),
+            ["speakers", "phones"]
+        );
         // Also when the capture device was changed after that.
-        assert_eq!(restore_candidates(&Restore { auto_switch: false, source: Some("cableB"), ..base() }), ["speakers", "phones"]);
+        assert_eq!(
+            restore_candidates(&Restore {
+                auto_switch: false,
+                source: Some("cableB"),
+                ..base()
+            }),
+            ["speakers", "phones"]
+        );
         // Never switched, setting off: Windows is the user's business.
-        assert!(restore_candidates(&Restore { auto_switch: false, routed: None, ..base() }).is_empty());
+        assert!(restore_candidates(&Restore {
+            auto_switch: false,
+            routed: None,
+            ..base()
+        })
+        .is_empty());
     }
 
     #[test]
     fn an_output_the_user_chose_is_left_alone() {
-        assert!(restore_candidates(&Restore { current: Some("monitor"), ..base() }).is_empty());
-        assert!(restore_candidates(&Restore { current: None, routed: None, source: None, ..base() }).is_empty());
+        assert!(restore_candidates(&Restore {
+            current: Some("monitor"),
+            ..base()
+        })
+        .is_empty());
+        assert!(restore_candidates(&Restore {
+            current: None,
+            routed: None,
+            source: None,
+            ..base()
+        })
+        .is_empty());
     }
 
     #[test]
     fn a_leftover_switch_from_an_earlier_run_is_undone() {
-        assert_eq!(restore_candidates(&Restore { routed: None, ..base() }), ["speakers", "phones"]);
+        assert_eq!(
+            restore_candidates(&Restore {
+                routed: None,
+                ..base()
+            }),
+            ["speakers", "phones"]
+        );
     }
 
     #[test]
     fn switch_back_keeps_the_output_from_before_spatial_audio() {
         // Spatial audio started from the speakers; a game moved Windows to a USB headset.
-        assert_eq!(remember_for(Why::Start, Some("speakers"), None).as_deref(), Some("speakers"));
-        assert_eq!(remember_for(Why::SwitchBack, Some("usb"), Some("cableA")), None);
+        assert_eq!(
+            remember_for(Why::Start, Some("speakers"), None).as_deref(),
+            Some("speakers")
+        );
+        assert_eq!(
+            remember_for(Why::SwitchBack, Some("usb"), Some("cableA")),
+            None
+        );
         // Same as before for a start: the owner's rule.
-        assert_eq!(remember_for(Why::Start, Some("monitor"), Some("cableA")).as_deref(), Some("monitor"));
-        assert_eq!(remember_for(Why::Start, Some("cableA"), Some("cableA")), None);
+        assert_eq!(
+            remember_for(Why::Start, Some("monitor"), Some("cableA")).as_deref(),
+            Some("monitor")
+        );
+        assert_eq!(
+            remember_for(Why::Start, Some("cableA"), Some("cableA")),
+            None
+        );
         // After switching back, turning spatial audio off goes to the speakers, not the headset.
         assert_eq!(restore_candidates(&base()), ["speakers", "phones"]);
     }
 
     #[test]
     fn keep_makes_the_chosen_output_the_one_to_restore() {
-        assert_eq!(remember_kept("monitor", Some("cableA"), Some("cableA")).as_deref(), Some("monitor"));
+        assert_eq!(
+            remember_kept("monitor", Some("cableA"), Some("cableA")).as_deref(),
+            Some("monitor")
+        );
         // Keeping the headphones themselves (spatial audio bypassed) is a real choice too.
-        assert_eq!(remember_kept("phones", Some("cableA"), Some("cableA")).as_deref(), Some("phones"));
+        assert_eq!(
+            remember_kept("phones", Some("cableA"), Some("cableA")).as_deref(),
+            Some("phones")
+        );
         // Never a capture device.
-        assert_eq!(remember_kept("cableA", Some("cableA"), Some("cableA")), None);
-        assert_eq!(remember_kept("cableB", Some("cableA"), Some("cableB")), None);
+        assert_eq!(
+            remember_kept("cableA", Some("cableA"), Some("cableA")),
+            None
+        );
+        assert_eq!(
+            remember_kept("cableB", Some("cableA"), Some("cableB")),
+            None
+        );
         assert_eq!(remember_kept("", Some("cableA"), None), None);
     }
 
@@ -257,11 +345,19 @@ mod tests {
     fn after_keep_turning_off_leaves_the_kept_output_alone() {
         // Kept the monitor: Windows plays to it, so there is nothing to undo.
         let kept = remember_kept("monitor", Some("cableA"), Some("cableA"));
-        let r = Restore { current: Some("monitor"), previous: kept.as_deref(), ..base() };
+        let r = Restore {
+            current: Some("monitor"),
+            previous: kept.as_deref(),
+            ..base()
+        };
         assert!(restore_candidates(&r).is_empty());
         // Windows went back to the capture device later (by hand, say): off restores the
         // kept output, not the one from before spatial audio.
-        let r = Restore { current: Some("cableA"), previous: kept.as_deref(), ..base() };
+        let r = Restore {
+            current: Some("cableA"),
+            previous: kept.as_deref(),
+            ..base()
+        };
         assert_eq!(restore_candidates(&r), ["monitor", "phones"]);
     }
 
@@ -269,27 +365,60 @@ mod tests {
     fn a_notice_waits_for_the_change_to_settle() {
         let mut w = Watch::default();
         assert_eq!(w.observe(0, Some("cableA"), Some("cableA")), Seen::Nothing);
-        assert_eq!(w.observe(100, Some("speakers"), Some("cableA")), Seen::Nothing);
+        assert_eq!(
+            w.observe(100, Some("speakers"), Some("cableA")),
+            Seen::Nothing
+        );
         assert!(w.settling());
-        assert_eq!(w.observe(100 + SETTLE_MS - 1, Some("speakers"), Some("cableA")), Seen::Nothing);
-        assert_eq!(w.observe(100 + SETTLE_MS, Some("speakers"), Some("cableA")), Seen::Show("speakers".into()));
+        assert_eq!(
+            w.observe(100 + SETTLE_MS - 1, Some("speakers"), Some("cableA")),
+            Seen::Nothing
+        );
+        assert_eq!(
+            w.observe(100 + SETTLE_MS, Some("speakers"), Some("cableA")),
+            Seen::Show("speakers".into())
+        );
         assert_eq!(w.shown(), Some("speakers"));
         assert!(!w.settling());
         // Shown once, not again on every look.
-        assert_eq!(w.observe(5000, Some("speakers"), Some("cableA")), Seen::Nothing);
+        assert_eq!(
+            w.observe(5000, Some("speakers"), Some("cableA")),
+            Seen::Nothing
+        );
     }
 
     #[test]
     fn a_brief_flip_raises_nothing() {
         let mut w = Watch::default();
-        assert_eq!(w.observe(0, Some("speakers"), Some("cableA")), Seen::Nothing);
-        assert_eq!(w.observe(400, Some("cableA"), Some("cableA")), Seen::Nothing);
-        assert_eq!(w.observe(3000, Some("cableA"), Some("cableA")), Seen::Nothing);
+        assert_eq!(
+            w.observe(0, Some("speakers"), Some("cableA")),
+            Seen::Nothing
+        );
+        assert_eq!(
+            w.observe(400, Some("cableA"), Some("cableA")),
+            Seen::Nothing
+        );
+        assert_eq!(
+            w.observe(3000, Some("cableA"), Some("cableA")),
+            Seen::Nothing
+        );
         // A flip to another device restarts the wait.
-        assert_eq!(w.observe(3100, Some("speakers"), Some("cableA")), Seen::Nothing);
-        assert_eq!(w.observe(3600, Some("monitor"), Some("cableA")), Seen::Nothing);
-        assert_eq!(w.observe(3600 + SETTLE_MS - 1, Some("monitor"), Some("cableA")), Seen::Nothing);
-        assert_eq!(w.observe(3600 + SETTLE_MS, Some("monitor"), Some("cableA")), Seen::Show("monitor".into()));
+        assert_eq!(
+            w.observe(3100, Some("speakers"), Some("cableA")),
+            Seen::Nothing
+        );
+        assert_eq!(
+            w.observe(3600, Some("monitor"), Some("cableA")),
+            Seen::Nothing
+        );
+        assert_eq!(
+            w.observe(3600 + SETTLE_MS - 1, Some("monitor"), Some("cableA")),
+            Seen::Nothing
+        );
+        assert_eq!(
+            w.observe(3600 + SETTLE_MS, Some("monitor"), Some("cableA")),
+            Seen::Show("monitor".into())
+        );
     }
 
     #[test]
@@ -297,7 +426,10 @@ mod tests {
         let mut w = Watch::default();
         w.observe(0, Some("speakers"), Some("cableA"));
         w.observe(SETTLE_MS, Some("speakers"), Some("cableA"));
-        assert_eq!(w.observe(SETTLE_MS + 10, Some("cableA"), Some("cableA")), Seen::Hide);
+        assert_eq!(
+            w.observe(SETTLE_MS + 10, Some("cableA"), Some("cableA")),
+            Seen::Hide
+        );
         assert_eq!(w.shown(), None);
         w.observe(10_000, Some("speakers"), Some("cableA"));
         w.observe(20_000, Some("speakers"), Some("cableA"));
@@ -314,13 +446,22 @@ mod tests {
         assert_eq!(w.keep().as_deref(), Some("speakers"));
         assert_eq!(w.shown(), None);
         assert_eq!(w.kept(), Some("speakers"));
-        assert_eq!(w.observe(60_000, Some("speakers"), Some("cableA")), Seen::Nothing);
-        assert_eq!(w.observe(90_000, Some("speakers"), Some("cableA")), Seen::Nothing);
+        assert_eq!(
+            w.observe(60_000, Some("speakers"), Some("cableA")),
+            Seen::Nothing
+        );
+        assert_eq!(
+            w.observe(90_000, Some("speakers"), Some("cableA")),
+            Seen::Nothing
+        );
         // Nothing showing: keep does nothing.
         assert_eq!(w.keep(), None);
         // The output changes again: asked about the new one.
         w.observe(100_000, Some("monitor"), Some("cableA"));
-        assert_eq!(w.observe(100_000 + SETTLE_MS, Some("monitor"), Some("cableA")), Seen::Show("monitor".into()));
+        assert_eq!(
+            w.observe(100_000 + SETTLE_MS, Some("monitor"), Some("cableA")),
+            Seen::Show("monitor".into())
+        );
         assert_eq!(w.kept(), None);
     }
 
@@ -334,7 +475,10 @@ mod tests {
         w.observe(5000, Some("cableA"), Some("cableA"));
         assert_eq!(w.kept(), None);
         w.observe(6000, Some("speakers"), Some("cableA"));
-        assert_eq!(w.observe(6000 + SETTLE_MS, Some("speakers"), Some("cableA")), Seen::Show("speakers".into()));
+        assert_eq!(
+            w.observe(6000 + SETTLE_MS, Some("speakers"), Some("cableA")),
+            Seen::Show("speakers".into())
+        );
         w.keep();
         assert!(!w.reset());
         assert_eq!(w.kept(), None);
@@ -351,6 +495,9 @@ mod tests {
         w.observe(SETTLE_MS, Some("speakers"), Some("cableA"));
         assert!(w.switched_back());
         assert!(!w.switched_back());
-        assert_eq!(w.observe(SETTLE_MS + 50, Some("cableA"), Some("cableA")), Seen::Nothing);
+        assert_eq!(
+            w.observe(SETTLE_MS + 50, Some("cableA"), Some("cableA")),
+            Seen::Nothing
+        );
     }
 }

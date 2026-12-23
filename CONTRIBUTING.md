@@ -28,15 +28,18 @@ either.
 - **Real-time code.** Inside audio callbacks and loops: no heap allocation, no blocking
   locks, no file I/O, no logging, no unbounded queues.
 - **Dependencies.** Prefer the standard library. The engine depends only on `serde`,
-  `serde_json` and `windows`; a new dependency needs a reason in the pull request.
+  `serde_json`, `windows` (with `windows-core`) and `miniz_oxide` (inflate for SOFA import);
+  a new dependency needs a reason in the pull request, a licence that `about.toml` accepts,
+  and a regenerated `THIRD-PARTY-NOTICES.txt` (`python3 tools/third-party-notices.py`).
 - **Hardware you cannot verify.** If something needs a driver, a device, an undocumented
   Windows API or a data licence you cannot check, document the limitation instead of
   guessing. Never invent API or headphone protocol capabilities.
 - **Third-party data and code.** Only with a licence that allows redistribution, recorded in
   [NOTICE.md](NOTICE.md).
-- **Style.** The Rust code is not rustfmt-formatted yet; match the surrounding style and do
-  not reformat whole files (one formatting commit is planned; see docs/testing.md). C# builds
-  with no warnings.
+- **Style.** Run `cargo fmt` (in `engine/` and `app/src-tauri/`) and `dotnet format
+  whitespace Soundstage.slnx`; CI fails on unformatted code. Clippy runs with `-D warnings`:
+  fix the finding instead of adding `#[allow]` (see docs/testing.md). C# builds with no
+  warnings.
 - **Versions.** Do not change the version in `app/package.json` or `Cargo.toml` in a feature
   pull request; releases raise it on purpose.
 
@@ -51,19 +54,25 @@ Add tests for the logic you add or change:
 - If you change behaviour both engines share (protocol, settings, layouts, DSP figures),
   run `python3 tests/conformance/conformance.py` and update
   [tests/conformance/README.md](tests/conformance/README.md) if a difference is intended.
-- Interface: `node --check app/ui/*.js` and `python3 tools/check-ui.py`.
+- Interface: `node --check app/ui/*.js app/ui/pages/*.js`, `python3 tools/check-ui.py` and
+  `node tools/test-ui-pages.js`.
 
 ## Pull request checklist
 
 - [ ] `cargo test --release --locked` passes (in `engine/`)
 - [ ] `soundstage-engine --selftest` prints `PASS`
-- [ ] `cargo check --release --target x86_64-pc-windows-msvc` has no errors and no new warnings
+- [ ] `cargo fmt --check` (in `engine/`, and in `app/src-tauri/` if the shell changed)
+- [ ] `cargo clippy --release --locked --all-targets -- -D warnings` in `engine/`, also with
+      `--target x86_64-pc-windows-msvc`
+- [ ] If a `Cargo.lock` changed: `python3 tools/third-party-notices.py` and commit
+      `THIRD-PARTY-NOTICES.txt`
 - [ ] If C# changed: `dotnet build Soundstage.slnx -c Release -warnaserror` (add
-      `-p:EnableWindowsTargeting=true` on Linux), `dotnet test src/Soundstage.Tests`, and
-      `soundstage-cli --selftest`
+      `-p:EnableWindowsTargeting=true` on Linux), `dotnet format whitespace Soundstage.slnx
+      --verify-no-changes`, `dotnet test src/Soundstage.Tests`, and `soundstage-cli --selftest`
 - [ ] `python3 tests/conformance/conformance.py` passes (or the difference is documented)
 - [ ] Interface checks pass if `app/ui` changed
-- [ ] Docs updated (feature status labels, limitations, settings keys, protocol commands)
+- [ ] Docs updated (feature status labels in `docs/`, never in the README; limitations,
+      settings keys, protocol commands)
 - [ ] No claims of hardware testing that was not done
 
 CI runs all of this on every pull request ([docs/testing.md](docs/testing.md)).

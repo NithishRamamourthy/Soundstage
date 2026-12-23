@@ -107,7 +107,7 @@ namespace Soundstage.Engine
                 }
                 set._rings[r] = ring;
             }
-            Array.Sort(set._rings, delegate(Ring a, Ring b) { return a.Elevation.CompareTo(b.Elevation); });
+            Array.Sort(set._rings, delegate (Ring a, Ring b) { return a.Elevation.CompareTo(b.Elevation); });
 
             // Normalize so a source straight ahead has unity broadband gain, and make
             // the smallest delay zero.

@@ -33,7 +33,9 @@ impl AppService {
             (d.processing, d.room)
         });
         self.fx.set_overlay(overlay);
-        self.engine.render.set_match_direct(self.sound().match_direct);
+        self.engine
+            .render
+            .set_match_direct(self.sound().match_direct);
         self.apply_builtin_room();
     }
 
@@ -42,7 +44,8 @@ impl AppService {
     pub(super) fn apply_ear_model(&mut self, before: &Sound, after: &Sound) {
         // A change of model always restarts; a change of profile alone switches live if it can.
         let model_changed = before.measured_model != after.measured_model;
-        if model_changed || (before.ear_profile != after.ear_profile && !self.switch_profile_live()) {
+        if model_changed || (before.ear_profile != after.ear_profile && !self.switch_profile_live())
+        {
             self.restart_if_running();
         }
     }
@@ -55,8 +58,24 @@ impl AppService {
             let after = self.sound();
             self.apply_sound();
             self.apply_ear_model(&before, &after);
-            log(&format!("Sound  : {}", if on { "playing Soundstage defaults; your settings are kept" } else { "playing your own settings again" }));
-            emit("fx", crate::dsp::fx::control::state_json(&self.fx, &self.settings.processing, &self.settings.room, None, None));
+            log(&format!(
+                "Sound  : {}",
+                if on {
+                    "playing Soundstage defaults; your settings are kept"
+                } else {
+                    "playing your own settings again"
+                }
+            ));
+            emit(
+                "fx",
+                crate::dsp::fx::control::state_json(
+                    &self.fx,
+                    &self.settings.processing,
+                    &self.settings.room,
+                    None,
+                    None,
+                ),
+            );
             self.correction_refresh(true);
             if !self.engine.is_running() {
                 self.update_idle_status();
@@ -69,11 +88,17 @@ impl AppService {
         match a.cmd().as_str() {
             "defaults.get" => Ok(use_defaults::state_json(&self.settings)),
             "defaults.set" => {
-                let on = a.0.get("enabled").and_then(Value::as_bool).ok_or_else(|| CmdError::invalid("\"enabled\" must be true or false."))?;
+                let on =
+                    a.0.get("enabled")
+                        .and_then(Value::as_bool)
+                        .ok_or_else(|| CmdError::invalid("\"enabled\" must be true or false."))?;
                 self.set_use_defaults(on);
                 Ok(use_defaults::state_json(&self.settings))
             }
-            other => Err(CmdError::new(Code::UnknownCommand, format!("unknown command: {}", other))),
+            other => Err(CmdError::new(
+                Code::UnknownCommand,
+                format!("unknown command: {}", other),
+            )),
         }
     }
 }

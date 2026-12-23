@@ -7,7 +7,8 @@
 use super::*;
 
 const DENSE: &[u8] = include_bytes!("../../../../tests/fixtures/sofa/synthetic-44k-dense.sofa");
-const DENSE_PACK: &[u8] = include_bytes!("../../../../tests/fixtures/sofa/synthetic-44k-dense.hrir");
+const DENSE_PACK: &[u8] =
+    include_bytes!("../../../../tests/fixtures/sofa/synthetic-44k-dense.hrir");
 const V0: &[u8] = include_bytes!("../../../../tests/fixtures/sofa/synthetic-48k-v0.sofa");
 const V0_PACK: &[u8] = include_bytes!("../../../../tests/fixtures/sofa/synthetic-48k-v0.hrir");
 
@@ -23,7 +24,12 @@ fn compare_packs(ours: &[u8], theirs: &[u8]) -> usize {
     let mut p = 14;
     let mut differ = 0;
     for _ in 0..info.rings {
-        assert_eq!(&ours[p..p + 4], &theirs[p..p + 4], "ring header at byte {}", p);
+        assert_eq!(
+            &ours[p..p + 4],
+            &theirs[p..p + 4],
+            "ring header at byte {}",
+            p
+        );
         let count = u16::from_le_bytes([theirs[p + 2], theirs[p + 3]]) as usize;
         p += 4;
         for _ in 0..count {
@@ -32,7 +38,12 @@ fn compare_packs(ours: &[u8], theirs: &[u8]) -> usize {
             for _ in 0..taps * 2 {
                 let a = i16::from_le_bytes([ours[p], ours[p + 1]]) as i32;
                 let b = i16::from_le_bytes([theirs[p], theirs[p + 1]]) as i32;
-                assert!((a - b).abs() <= 1, "sample at byte {} differs by {}", p, a - b);
+                assert!(
+                    (a - b).abs() <= 1,
+                    "sample at byte {} differs by {}",
+                    p,
+                    a - b
+                );
                 differ += (a != b) as usize;
                 p += 2;
             }
@@ -46,19 +57,45 @@ fn compare_packs(ours: &[u8], theirs: &[u8]) -> usize {
 fn dense_fixture_matches_the_python_pipeline() {
     let i = import_bytes(DENSE).expect("the dense fixture imports");
     let differ = compare_packs(&i.pack, DENSE_PACK);
-    assert!(differ * 1000 <= i.pack.len() / 2, "{} samples differ by one step", differ);
-    assert_eq!((i.taps, i.directions, crate::dsp::hrtf_set::inspect(&i.pack).unwrap().rings), (80, 53, 5));
-    assert_eq!(i.facts, convert::Facts { measured_rate: 44100, measured_directions: 97, distance_m: 1.5 });
+    assert!(
+        differ * 1000 <= i.pack.len() / 2,
+        "{} samples differ by one step",
+        differ
+    );
+    assert_eq!(
+        (
+            i.taps,
+            i.directions,
+            crate::dsp::hrtf_set::inspect(&i.pack).unwrap().rings
+        ),
+        (80, 53, 5)
+    );
+    assert_eq!(
+        i.facts,
+        convert::Facts {
+            measured_rate: 44100,
+            measured_directions: 97,
+            distance_m: 1.5
+        }
+    );
     assert_eq!(i.position_type, "spherical");
-    crate::dsp::hrtf_library::validate_bytes(&i.pack).expect("the converted pack passes the import checks");
+    crate::dsp::hrtf_library::validate_bytes(&i.pack)
+        .expect("the converted pack passes the import checks");
 }
 
 #[test]
 fn v0_fixture_matches_the_python_pipeline() {
     let i = import_bytes(V0).expect("the version 0 fixture imports");
     let differ = compare_packs(&i.pack, V0_PACK);
-    assert!(differ * 1000 <= i.pack.len() / 2, "{} samples differ by one step", differ);
-    assert_eq!((i.facts.measured_directions, i.taps, i.facts.measured_rate), (49, 64, 48000));
+    assert!(
+        differ * 1000 <= i.pack.len() / 2,
+        "{} samples differ by one step",
+        differ
+    );
+    assert_eq!(
+        (i.facts.measured_directions, i.taps, i.facts.measured_rate),
+        (49, 64, 48000)
+    );
     assert_eq!(i.position_type, "cartesian");
 }
 
@@ -76,31 +113,61 @@ fn metadata_comes_from_the_file_only() {
         assert_eq!(g.name, "Synthetic spherical head");
         assert_eq!(g.licence, "CC0-1.0");
         assert_eq!(g.subject, "S1");
-        assert_eq!(g.attribution, "Soundstage tests/fixtures/sofa/make_fixtures.py. Soundstage project");
+        assert_eq!(
+            g.attribution,
+            "Soundstage tests/fixtures/sofa/make_fixtures.py. Soundstage project"
+        );
     }
     // Nothing stated: nothing claimed.
     let g = suggest(&SofaMeta::default(), "my-ears");
-    assert_eq!(g, Suggested { name: "my-ears".into(), ..Default::default() });
+    assert_eq!(
+        g,
+        Suggested {
+            name: "my-ears".into(),
+            ..Default::default()
+        }
+    );
     // A long title gives way to database and subject.
-    let m = SofaMeta { title: "x".repeat(80), database: "DB".into(), listener: "L7".into(), ..Default::default() };
+    let m = SofaMeta {
+        title: "x".repeat(80),
+        database: "DB".into(),
+        listener: "L7".into(),
+        ..Default::default()
+    };
     assert_eq!(suggest(&m, "f").name, "DB L7");
 }
 
 #[test]
 fn unsuitable_files_are_refused_with_a_reason() {
     let cases: [(&[u8], &str); 4] = [
-        (include_bytes!("../../../../tests/fixtures/sofa/bad-convention.sofa"), "SimpleFreeFieldHRTF convention"),
-        (include_bytes!("../../../../tests/fixtures/sofa/bad-units.sofa"), "radian"),
-        (include_bytes!("../../../../tests/fixtures/sofa/nonzero-delay.sofa"), "Data.Delay"),
-        (include_bytes!("../../../../tests/fixtures/sofa/nan.sofa"), "NaN"),
+        (
+            include_bytes!("../../../../tests/fixtures/sofa/bad-convention.sofa"),
+            "SimpleFreeFieldHRTF convention",
+        ),
+        (
+            include_bytes!("../../../../tests/fixtures/sofa/bad-units.sofa"),
+            "radian",
+        ),
+        (
+            include_bytes!("../../../../tests/fixtures/sofa/nonzero-delay.sofa"),
+            "Data.Delay",
+        ),
+        (
+            include_bytes!("../../../../tests/fixtures/sofa/nan.sofa"),
+            "NaN",
+        ),
     ];
     for (bytes, want) in cases {
         let e = import_bytes(bytes).expect_err(want);
         assert!(e.contains(want), "expected \"{}\" in: {}", want, e);
     }
     assert!(import_bytes(b"\x89HDF\r\n\x1a\n").is_err());
-    assert!(import_bytes(DENSE_PACK).unwrap_err().contains("not a SOFA file"));
-    assert!(convert::resample_factors(44_101).unwrap_err().contains("44101 Hz"));
+    assert!(import_bytes(DENSE_PACK)
+        .unwrap_err()
+        .contains("not a SOFA file"));
+    assert!(convert::resample_factors(44_101)
+        .unwrap_err()
+        .contains("44101 Hz"));
     assert_eq!(convert::resample_factors(44_100), Ok((160, 147)));
 }
 
@@ -140,7 +207,11 @@ fn truncated_files_never_panic() {
         while len < file.len() {
             // Unused bytes at the end can be cut; then the result must be the same.
             if let Ok(s) = read(&file[..len]) {
-                assert_eq!(s.ir, full.ir, "a file cut to {} bytes read differently", len);
+                assert_eq!(
+                    s.ir, full.ir,
+                    "a file cut to {} bytes read differently",
+                    len
+                );
                 assert_eq!(s.positions, full.positions);
             }
             survive(&file[..len]);
@@ -189,8 +260,13 @@ fn corrupted_files_never_panic() {
 #[test]
 #[ignore]
 fn fuzz_folder() {
-    let Ok(dir) = std::env::var("SOUNDSTAGE_SOFA_FUZZ") else { return };
-    let rounds: usize = std::env::var("SOUNDSTAGE_SOFA_FUZZ_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
+    let Ok(dir) = std::env::var("SOUNDSTAGE_SOFA_FUZZ") else {
+        return;
+    };
+    let rounds: usize = std::env::var("SOUNDSTAGE_SOFA_FUZZ_ROUNDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2000);
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
     for e in std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()) {
         let file = std::fs::read(e.path()).unwrap();
@@ -201,7 +277,11 @@ fn fuzz_folder() {
         for _ in 0..rounds {
             let mut b = file.clone();
             // Corrupt the metadata-heavy start more often than the data.
-            let span = if rng.below(3) == 0 { b.len() } else { b.len().min(16384) };
+            let span = if rng.below(3) == 0 {
+                b.len()
+            } else {
+                b.len().min(16384)
+            };
             for _ in 0..1 + rng.below(3) {
                 let at = rng.below(span.max(1));
                 match rng.below(3) {
@@ -212,7 +292,12 @@ fn fuzz_folder() {
             }
             read_ok += read(&b).is_ok() as usize;
         }
-        println!("{:50} {} of {} damaged copies still read", e.file_name().to_string_lossy(), read_ok, rounds);
+        println!(
+            "{:50} {} of {} damaged copies still read",
+            e.file_name().to_string_lossy(),
+            read_ok,
+            rounds
+        );
     }
 }
 
@@ -223,8 +308,15 @@ fn fuzz_folder() {
 #[test]
 #[ignore]
 fn corpus() {
-    let Ok(dir) = std::env::var("SOUNDSTAGE_SOFA_CORPUS") else { return };
-    let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "sofa")).collect();
+    let Ok(dir) = std::env::var("SOUNDSTAGE_SOFA_CORPUS") else {
+        return;
+    };
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "sofa"))
+        .collect();
     names.sort();
     for p in names {
         let bytes = std::fs::read(&p).unwrap();
@@ -233,10 +325,22 @@ fn corpus() {
         match import_bytes(&bytes) {
             Ok(i) => {
                 if let Ok(out) = std::env::var("SOUNDSTAGE_SOFA_OUT") {
-                    std::fs::write(std::path::Path::new(&out).join(name.replace(".sofa", ".hrir")), &i.pack).unwrap();
+                    std::fs::write(
+                        std::path::Path::new(&out).join(name.replace(".sofa", ".hrir")),
+                        &i.pack,
+                    )
+                    .unwrap();
                 }
                 let v = crate::dsp::hrtf_library::validate_bytes(&i.pack).map(|_| ());
-                println!("OK   {:45} taps={} directions={} {:?} checks={:?} {:.2}s", name, i.taps, i.directions, i.facts, v, t.elapsed().as_secs_f64());
+                println!(
+                    "OK   {:45} taps={} directions={} {:?} checks={:?} {:.2}s",
+                    name,
+                    i.taps,
+                    i.directions,
+                    i.facts,
+                    v,
+                    t.elapsed().as_secs_f64()
+                );
             }
             Err(e) => println!("ERR  {:45} {} ({:.2}s)", name, e, t.elapsed().as_secs_f64()),
         }

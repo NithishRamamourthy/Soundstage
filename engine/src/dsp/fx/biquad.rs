@@ -34,7 +34,13 @@ impl Default for Coefs {
 }
 
 impl Coefs {
-    pub const IDENTITY: Coefs = Coefs { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
+    pub const IDENTITY: Coefs = Coefs {
+        b0: 1.0,
+        b1: 0.0,
+        b2: 0.0,
+        a1: 0.0,
+        a2: 0.0,
+    };
 
     /// Designs one filter. `f0` is clamped below Nyquist and `q` to a sane minimum, so any
     /// input gives a stable filter.
@@ -46,7 +52,14 @@ impl Coefs {
         let alpha = sn / (2.0 * q);
         let a = 10f64.powf(gain_db / 40.0);
         let (b0, b1, b2, a0, a1, a2) = match kind {
-            FilterKind::Peaking => (1.0 + alpha * a, -2.0 * cs, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * cs, 1.0 - alpha / a),
+            FilterKind::Peaking => (
+                1.0 + alpha * a,
+                -2.0 * cs,
+                1.0 - alpha * a,
+                1.0 + alpha / a,
+                -2.0 * cs,
+                1.0 - alpha / a,
+            ),
             FilterKind::LowShelf => {
                 let k = 2.0 * a.sqrt() * alpha;
                 (
@@ -69,12 +82,32 @@ impl Coefs {
                     (a + 1.0) - (a - 1.0) * cs - k,
                 )
             }
-            FilterKind::LowPass => ((1.0 - cs) / 2.0, 1.0 - cs, (1.0 - cs) / 2.0, 1.0 + alpha, -2.0 * cs, 1.0 - alpha),
-            FilterKind::HighPass => ((1.0 + cs) / 2.0, -(1.0 + cs), (1.0 + cs) / 2.0, 1.0 + alpha, -2.0 * cs, 1.0 - alpha),
+            FilterKind::LowPass => (
+                (1.0 - cs) / 2.0,
+                1.0 - cs,
+                (1.0 - cs) / 2.0,
+                1.0 + alpha,
+                -2.0 * cs,
+                1.0 - alpha,
+            ),
+            FilterKind::HighPass => (
+                (1.0 + cs) / 2.0,
+                -(1.0 + cs),
+                (1.0 + cs) / 2.0,
+                1.0 + alpha,
+                -2.0 * cs,
+                1.0 - alpha,
+            ),
             FilterKind::Notch => (1.0, -2.0 * cs, 1.0, 1.0 + alpha, -2.0 * cs, 1.0 - alpha),
             FilterKind::BandPass => (alpha, 0.0, -alpha, 1.0 + alpha, -2.0 * cs, 1.0 - alpha),
         };
-        Coefs { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }
+        Coefs {
+            b0: b0 / a0,
+            b1: b1 / a0,
+            b2: b2 / a0,
+            a1: a1 / a0,
+            a2: a2 / a0,
+        }
     }
 
     /// Linear magnitude of the designed filter at `f` Hz.
@@ -145,7 +178,10 @@ mod tests {
             FilterKind::HighPass => (s2, den_std),
             FilterKind::BandPass => (sc(1.0 / q, s), den_std),
             FilterKind::Notch => (add(s2, one), den_std),
-            FilterKind::Peaking => (add(add(s2, sc(a / q, s)), one), add(add(s2, sc(1.0 / (a * q), s)), one)),
+            FilterKind::Peaking => (
+                add(add(s2, sc(a / q, s)), one),
+                add(add(s2, sc(1.0 / (a * q), s)), one),
+            ),
             FilterKind::LowShelf => (
                 sc(a, add(add(s2, sc(a.sqrt() / q, s)), (a, 0.0))),
                 add(add(sc(a, s2), sc(a.sqrt() / q, s)), one),
@@ -194,7 +230,15 @@ mod tests {
                 for &f in &[30.0, 200.0, 1000.0, 3000.0, 12000.0, 20000.0] {
                     let want = analytic(kind, fs, f0, q, g, f);
                     let got = c.magnitude(f, fs);
-                    assert!((want - got).abs() <= 1e-9 * want.max(1.0) + 1e-9, "{:?} f0={} f={}: {} vs {}", kind, f0, f, got, want);
+                    assert!(
+                        (want - got).abs() <= 1e-9 * want.max(1.0) + 1e-9,
+                        "{:?} f0={} f={}: {} vs {}",
+                        kind,
+                        f0,
+                        f,
+                        got,
+                        want
+                    );
                 }
             }
         }
@@ -230,7 +274,13 @@ mod tests {
                 }
                 let got = measured(&c, fs, f);
                 let err_db = 20.0 * (got / want).log10();
-                assert!(err_db.abs() < 0.05, "{:?} at {} Hz: {:.3} dB off", kind, f, err_db);
+                assert!(
+                    err_db.abs() < 0.05,
+                    "{:?} at {} Hz: {:.3} dB off",
+                    kind,
+                    f,
+                    err_db
+                );
             }
         }
     }

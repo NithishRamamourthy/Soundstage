@@ -94,33 +94,60 @@ fn to_shortcut(b: &shortcuts::Binding) -> Option<Shortcut> {
 
 /// Where the shell keeps the user's shortcuts: shortcuts.json in the app's config folder.
 fn shortcuts_path(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_config_dir().ok().map(|d| d.join("shortcuts.json"))
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|d| d.join("shortcuts.json"))
 }
 
 /// Reads shortcuts.json. A missing file means the defaults; an unreadable or invalid one
 /// also gives the defaults, with the reason (shown in Settings).
 fn load_shortcuts(app: &AppHandle) -> (shortcuts::Set, Option<String>) {
     let defaults = shortcuts::defaults();
-    let Some(path) = shortcuts_path(app) else { return (defaults, None) };
+    let Some(path) = shortcuts_path(app) else {
+        return (defaults, None);
+    };
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (defaults, None),
-        Err(e) => return (defaults, Some(format!("Your shortcuts could not be read ({}), so the default ones are in use.", e))),
+        Err(e) => {
+            return (
+                defaults,
+                Some(format!(
+                    "Your shortcuts could not be read ({}), so the default ones are in use.",
+                    e
+                )),
+            )
+        }
     };
-    let entries: Vec<(String, String)> = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}'))
-        .ok()
-        .and_then(|v| v.get("Bindings").and_then(Value::as_object).cloned())
-        .map(|m| m.into_iter().filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string()))).collect())
-        .unwrap_or_default();
+    let entries: Vec<(String, String)> =
+        serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}'))
+            .ok()
+            .and_then(|v| v.get("Bindings").and_then(Value::as_object).cloned())
+            .map(|m| {
+                m.into_iter()
+                    .filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default();
     if entries.is_empty() {
         return (defaults, Some("Your saved shortcuts were not in a form Soundstage understands, so the default ones are in use.".into()));
     }
-    let refs: Vec<(&str, &str)> = entries.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let refs: Vec<(&str, &str)> = entries
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
     match shortcuts::validate_set(&refs, &defaults) {
         Ok(set) => (set, None),
         Err(problems) => {
             let first = problems.first().map(|(_, m)| m.clone()).unwrap_or_default();
-            (defaults, Some(format!("A saved shortcut was not valid ({}), so the default ones are in use.", first)))
+            (
+                defaults,
+                Some(format!(
+                    "A saved shortcut was not valid ({}), so the default ones are in use.",
+                    first
+                )),
+            )
         }
     }
 }
@@ -128,13 +155,20 @@ fn load_shortcuts(app: &AppHandle) -> (shortcuts::Set, Option<String>) {
 fn save_shortcuts(app: &AppHandle, set: &shortcuts::Set) -> Result<(), String> {
     let path = shortcuts_path(app).ok_or("Soundstage could not find its settings folder.")?;
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
     }
-    let bindings: serde_json::Map<String, Value> = set.iter().map(|(a, b)| (a.to_string(), json!(b.label()))).collect();
-    let text = serde_json::to_string_pretty(&json!({ "Version": 1, "Bindings": bindings })).map_err(|e| e.to_string())?;
+    let bindings: serde_json::Map<String, Value> = set
+        .iter()
+        .map(|(a, b)| (a.to_string(), json!(b.label())))
+        .collect();
+    let text = serde_json::to_string_pretty(&json!({ "Version": 1, "Bindings": bindings }))
+        .map_err(|e| e.to_string())?;
     // Write a temporary file and move it into place, so a crash never leaves half a file.
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("Could not save your shortcuts: {}", e))
+    std::fs::write(&tmp, text)
+        .and_then(|_| std::fs::rename(&tmp, &path))
+        .map_err(|e| format!("Could not save your shortcuts: {}", e))
 }
 
 /// Keeps the window inside the screen's usable area. On a small laptop screen at 125% or
@@ -193,9 +227,10 @@ fn on_engine_message(app: &AppHandle, kind: &str, _data: &Value) {
         if let Some(state) = engine.state() {
             let settings = &state["settings"];
             let shell = app.state::<Shell>();
-            shell
-                .close_to_tray
-                .store(settings["closeToTray"].as_bool().unwrap_or(true), Ordering::SeqCst);
+            shell.close_to_tray.store(
+                settings["closeToTray"].as_bool().unwrap_or(true),
+                Ordering::SeqCst,
+            );
             let want = settings["hotkeys"].as_bool().unwrap_or(true);
             let changed = {
                 let mut hk = shell.hotkeys();
@@ -218,7 +253,11 @@ fn apply_hotkeys(app: &AppHandle) {
     let _serial = shell.hotkey_apply.lock().unwrap_or_else(|e| e.into_inner());
     let (old, set, on) = {
         let mut hk = shell.hotkeys();
-        (std::mem::take(&mut hk.registered), hk.set.clone(), hk.enabled.unwrap_or(false))
+        (
+            std::mem::take(&mut hk.registered),
+            hk.set.clone(),
+            hk.enabled.unwrap_or(false),
+        )
     };
     let (registered, conflicts) = register_set(app, &old, &set, on);
     let out = {
@@ -249,7 +288,9 @@ fn register_set(
     if on {
         for (action, binding) in set {
             match to_shortcut(binding) {
-                Some(shortcut) if gs.register(shortcut).is_ok() => registered.push((shortcut, *action)),
+                Some(shortcut) if gs.register(shortcut).is_ok() => {
+                    registered.push((shortcut, *action))
+                }
                 _ => conflicts.push(*action),
             }
         }
@@ -259,7 +300,11 @@ fn register_set(
 
 /// What the window shows about the shortcuts (get_shortcuts and the app://hotkeys event).
 fn hotkeys_json(hk: &Hotkeys) -> Value {
-    let labels = |set: &shortcuts::Set| -> serde_json::Map<String, Value> { set.iter().map(|(a, b)| (a.to_string(), json!(b.label()))).collect() };
+    let labels = |set: &shortcuts::Set| -> serde_json::Map<String, Value> {
+        set.iter()
+            .map(|(a, b)| (a.to_string(), json!(b.label())))
+            .collect()
+    };
     json!({
         "enabled": hk.enabled.unwrap_or(false),
         "bindings": labels(&hk.set),
@@ -271,15 +316,26 @@ fn hotkeys_json(hk: &Hotkeys) -> Value {
 }
 
 fn sync_tray(app: &AppHandle) {
-    let Some(items) = app.try_state::<TrayItems>() else { return };
+    let Some(items) = app.try_state::<TrayItems>() else {
+        return;
+    };
     let engine = app.state::<Engine>();
     let state = engine.state().unwrap_or(Value::Null);
     let hp = engine.headphones().unwrap_or(Value::Null);
-    let _ = items.spatial.set_checked(state["isOn"].as_bool().unwrap_or(false));
-    let _ = items.recentre.set_enabled(state["isRunning"].as_bool().unwrap_or(false));
-    let noise = hp["connected"].as_bool().unwrap_or(false) && hp["noise"]["supported"].as_bool().unwrap_or(false);
+    let _ = items
+        .spatial
+        .set_checked(state["isOn"].as_bool().unwrap_or(false));
+    let _ = items
+        .recentre
+        .set_enabled(state["isRunning"].as_bool().unwrap_or(false));
+    let noise = hp["connected"].as_bool().unwrap_or(false)
+        && hp["noise"]["supported"].as_bool().unwrap_or(false);
     let mode = hp["noise"]["mode"].as_str().unwrap_or("");
-    for (item, m) in [(&items.nc, "nc"), (&items.ambient, "ambient"), (&items.off, "off")] {
+    for (item, m) in [
+        (&items.nc, "nc"),
+        (&items.ambient, "ambient"),
+        (&items.off, "off"),
+    ] {
         let _ = item.set_enabled(noise);
         let _ = item.set_checked(noise && mode == m);
     }
@@ -287,10 +343,12 @@ fn sync_tray(app: &AppHandle) {
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open Soundstage", true, None::<&str>)?;
-    let spatial = CheckMenuItem::with_id(app, "spatial", "Spatial audio", true, false, None::<&str>)?;
+    let spatial =
+        CheckMenuItem::with_id(app, "spatial", "Spatial audio", true, false, None::<&str>)?;
     let recentre = MenuItem::with_id(app, "recentre", "Recentre", false, None::<&str>)?;
     let nc = CheckMenuItem::with_id(app, "nc", "Noise cancelling", false, false, None::<&str>)?;
-    let ambient = CheckMenuItem::with_id(app, "ambient", "Ambient sound", false, false, None::<&str>)?;
+    let ambient =
+        CheckMenuItem::with_id(app, "ambient", "Ambient sound", false, false, None::<&str>)?;
     let off = CheckMenuItem::with_id(app, "off", "Noise control off", false, false, None::<&str>)?;
     let quit = MenuItem::with_id(app, "exit", "Exit", true, None::<&str>)?;
     let menu = Menu::with_items(
@@ -333,7 +391,12 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             sync_tray(app);
         })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
                 show_main(tray.app_handle());
             }
         });
@@ -341,7 +404,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         builder = builder.icon(icon.clone());
     }
     builder.build(app)?;
-    app.manage(TrayItems { spatial, recentre, nc, ambient, off });
+    app.manage(TrayItems {
+        spatial,
+        recentre,
+        nc,
+        ambient,
+        off,
+    });
     Ok(())
 }
 
@@ -376,7 +445,11 @@ fn window_ready(app: AppHandle, shell: tauri::State<'_, Shell>) {
 
 #[tauri::command]
 fn open_release(app: AppHandle, url: String) -> Result<(), String> {
-    if !url.to_ascii_lowercase().starts_with(&RELEASES.to_ascii_lowercase()) || url.contains(char::is_whitespace) {
+    if !url
+        .to_ascii_lowercase()
+        .starts_with(&RELEASES.to_ascii_lowercase())
+        || url.contains(char::is_whitespace)
+    {
         return Err("Only Soundstage release pages can be opened.".into());
     }
     let _ = app;
@@ -391,8 +464,10 @@ fn open_release(app: AppHandle, url: String) -> Result<(), String> {
 #[tauri::command]
 fn open_sound_settings(which: String) -> Result<(), String> {
     match which.as_str() {
-        "sound" => tauri_plugin_opener::open_url("ms-settings:sound", None::<&str>).map_err(|e| e.to_string()),
-        "appsVolume" => tauri_plugin_opener::open_url("ms-settings:apps-volume", None::<&str>).map_err(|e| e.to_string()),
+        "sound" => tauri_plugin_opener::open_url("ms-settings:sound", None::<&str>)
+            .map_err(|e| e.to_string()),
+        "appsVolume" => tauri_plugin_opener::open_url("ms-settings:apps-volume", None::<&str>)
+            .map_err(|e| e.to_string()),
         "surround" => std::process::Command::new("control.exe")
             .arg("mmsys.cpl,,0")
             .spawn()
@@ -410,7 +485,11 @@ fn get_autostart(app: AppHandle) -> bool {
 #[tauri::command]
 fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
     let launcher = app.autolaunch();
-    let result = if enabled { launcher.enable() } else { launcher.disable() };
+    let result = if enabled {
+        launcher.enable()
+    } else {
+        launcher.disable()
+    };
     result.map_err(|e| e.to_string())?;
     Ok(launcher.is_enabled().unwrap_or(enabled))
 }
@@ -432,27 +511,47 @@ fn set_shortcuts(app: AppHandle, bindings: BTreeMap<String, String>) -> Result<V
     }
     let shell = app.state::<Shell>();
     let _serial = shell.hotkey_apply.lock().unwrap_or_else(|e| e.into_inner());
-    let entries: Vec<(&str, &str)> = bindings.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let entries: Vec<(&str, &str)> = bindings
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
     let (old_set, old_conflicts, old_registered, on) = {
         let mut hk = shell.hotkeys();
-        (hk.set.clone(), hk.conflicts.clone(), std::mem::take(&mut hk.registered), hk.enabled.unwrap_or(false))
+        (
+            hk.set.clone(),
+            hk.conflicts.clone(),
+            std::mem::take(&mut hk.registered),
+            hk.enabled.unwrap_or(false),
+        )
     };
     let set = match shortcuts::validate_set(&entries, &old_set) {
         Ok(set) => set,
         Err(problems) => {
             shell.hotkeys().registered = old_registered;
-            return Err(problems.into_iter().map(|(_, m)| m).collect::<Vec<_>>().join(" "));
+            return Err(problems
+                .into_iter()
+                .map(|(_, m)| m)
+                .collect::<Vec<_>>()
+                .join(" "));
         }
     };
     let (registered, conflicts) = register_set(&app, &old_registered, &set, on);
     // A changed shortcut that Windows refuses belongs to another app: put the old set back
     // rather than leave an action without its shortcut. (One that was refused before and
     // did not change does not block the others.)
-    let binding = |s: &shortcuts::Set, a: &str| s.iter().find(|(x, _)| *x == a).map(|(_, b)| b.clone());
-    let newly_refused: Vec<&'static str> =
-        conflicts.iter().copied().filter(|a| binding(&set, a) != binding(&old_set, a) || !old_conflicts.contains(a)).collect();
+    let binding =
+        |s: &shortcuts::Set, a: &str| s.iter().find(|(x, _)| *x == a).map(|(_, b)| b.clone());
+    let newly_refused: Vec<&'static str> = conflicts
+        .iter()
+        .copied()
+        .filter(|a| binding(&set, a) != binding(&old_set, a) || !old_conflicts.contains(a))
+        .collect();
     let failure = if !newly_refused.is_empty() {
-        let names: Vec<String> = newly_refused.iter().filter_map(|a| binding(&set, a)).map(|b| b.label()).collect();
+        let names: Vec<String> = newly_refused
+            .iter()
+            .filter_map(|a| binding(&set, a))
+            .map(|b| b.label())
+            .collect();
         Some(format!("{} is already in use by another app or by Windows, so your shortcuts were not changed.", names.join(" and ")))
     } else {
         save_shortcuts(&app, &set).err()
@@ -479,9 +578,13 @@ fn set_shortcuts(app: AppHandle, bindings: BTreeMap<String, String>) -> Result<V
 /// The folder for files the user exports (profiles, diagnostic reports):
 /// Documents\Soundstage, created if needed. Returned so the window can show it.
 fn user_folder_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let docs = app.path().document_dir().map_err(|_| "Soundstage could not find your Documents folder.".to_string())?;
+    let docs = app
+        .path()
+        .document_dir()
+        .map_err(|_| "Soundstage could not find your Documents folder.".to_string())?;
     let dir = docs.join("Soundstage");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
     Ok(dir)
 }
 
@@ -504,7 +607,10 @@ fn open_user_folder(app: AppHandle) -> Result<(), String> {
 fn save_report(app: AppHandle, text: String) -> Result<String, String> {
     files::check_report(&text)?;
     let dir = user_folder_path(&app)?;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let mut path = dir.join(files::report_file_name(now, 0));
     let mut n = 1;
     while path.exists() && n < 100 {
@@ -535,13 +641,25 @@ struct Updates {
 /// with the arguments it had, which is --tray when it started with Windows; the marker makes
 /// the window show anyway, so the user sees the new version open.
 fn update_marker(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_config_dir().ok().map(|d| d.join("show-after-update"))
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|d| d.join("show-after-update"))
 }
 
 fn update_mode_of(app: &AppHandle) -> updates::Mode {
-    let installed = std::env::current_exe().ok().and_then(|p| p.parent().map(updates::is_installed)).unwrap_or(false);
+    let installed = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(updates::is_installed))
+        .unwrap_or(false);
     let config = app.config();
-    let pubkey = config.plugins.0.get("updater").and_then(|u| u.get("pubkey")).and_then(Value::as_str).unwrap_or("");
+    let pubkey = config
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|u| u.get("pubkey"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
     updates::mode(cfg!(windows), installed, pubkey)
 }
 
@@ -579,7 +697,10 @@ async fn update_check(app: AppHandle) -> Result<Value, String> {
         // Runs just before the installer starts and the updater ends this process: stop the
         // engines cleanly (puts the Windows output back, frees their files for the installer).
         .on_before_exit(move || {
-            handle.state::<Shell>().exiting.store(true, Ordering::SeqCst);
+            handle
+                .state::<Shell>()
+                .exiting
+                .store(true, Ordering::SeqCst);
             if let Some(w) = handle.get_webview_window("main") {
                 let _ = w.hide();
             }
@@ -598,7 +719,10 @@ async fn update_check(app: AppHandle) -> Result<Value, String> {
         }),
         None => json!({ "available": false }),
     };
-    *app.state::<Updates>().pending.lock().unwrap_or_else(|e| e.into_inner()) = found;
+    *app.state::<Updates>()
+        .pending
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = found;
     Ok(out)
 }
 
@@ -614,26 +738,40 @@ async fn update_install(app: AppHandle) -> Result<(), String> {
     let result = install_update(&app).await;
     updates.busy.store(false, Ordering::SeqCst);
     if let Err(message) = &result {
-        let _ = app.emit("app://update", json!({ "phase": "error", "message": message }));
+        let _ = app.emit(
+            "app://update",
+            json!({ "phase": "error", "message": message }),
+        );
     }
     result
 }
 
 async fn install_update(app: &AppHandle) -> Result<(), String> {
-    let pending = app.state::<Updates>().pending.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let pending = app
+        .state::<Updates>()
+        .pending
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
     let mut update = pending.ok_or("Check for the update again, then install it.")?;
     // The check's 20-second limit is for the small manifest, not the installer download.
     update.timeout = Some(Duration::from_secs(15 * 60));
     let (mut done, mut last) = (0u64, Instant::now() - Duration::from_secs(1));
     let progress = app.clone();
-    let _ = app.emit("app://update", json!({ "phase": "download", "downloaded": 0, "total": null }));
+    let _ = app.emit(
+        "app://update",
+        json!({ "phase": "download", "downloaded": 0, "total": null }),
+    );
     let bytes = update
         .download(
             |chunk, total| {
                 done += chunk as u64;
                 if last.elapsed() >= Duration::from_millis(100) || Some(done) == total {
                     last = Instant::now();
-                    let _ = progress.emit("app://update", json!({ "phase": "download", "downloaded": done, "total": total }));
+                    let _ = progress.emit(
+                        "app://update",
+                        json!({ "phase": "download", "downloaded": done, "total": total }),
+                    );
                 }
             },
             || {},
@@ -654,7 +792,10 @@ async fn install_update(app: &AppHandle) -> Result<(), String> {
     }
     result.map_err(|e| {
         show_main(app);
-        format!("The installer could not be started ({}). Close and reopen Soundstage, then try again.", e)
+        format!(
+            "The installer could not be started ({}). Close and reopen Soundstage, then try again.",
+            e
+        )
     })
 }
 

@@ -33,8 +33,14 @@ fn recase(k: &str, to_pascal: bool) -> String {
 /// Changes the first letter of every object key, recursively.
 pub fn convert_keys(v: Value, to_pascal: bool) -> Value {
     match v {
-        Value::Object(m) => Value::Object(m.into_iter().map(|(k, v)| (recase(&k, to_pascal), convert_keys(v, to_pascal))).collect()),
-        Value::Array(a) => Value::Array(a.into_iter().map(|v| convert_keys(v, to_pascal)).collect()),
+        Value::Object(m) => Value::Object(
+            m.into_iter()
+                .map(|(k, v)| (recase(&k, to_pascal), convert_keys(v, to_pascal)))
+                .collect(),
+        ),
+        Value::Array(a) => {
+            Value::Array(a.into_iter().map(|v| convert_keys(v, to_pascal)).collect())
+        }
         other => other,
     }
 }
@@ -71,16 +77,27 @@ fn config_patch(a: &Args) -> Result<Map<String, Value>, String> {
 }
 
 fn find_preset(processing: &ProcessingConfig, name: &str) -> Option<EqPreset> {
-    eq::find_builtin(name).or_else(|| processing.user_presets.iter().find(|p| p.name.eq_ignore_ascii_case(name.trim())).cloned())
+    eq::find_builtin(name).or_else(|| {
+        processing
+            .user_presets
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
+            .cloned()
+    })
 }
 
 /// Applies a partial processing config. Sending `eq.preset` without band data loads that
 /// preset; `userPresets` cannot be set this way.
-pub fn apply_fx_patch(processing: &mut ProcessingConfig, mut patch: Map<String, Value>) -> Result<(), String> {
+pub fn apply_fx_patch(
+    processing: &mut ProcessingConfig,
+    mut patch: Map<String, Value>,
+) -> Result<(), String> {
     patch.remove("UserPresets");
     let load_preset = patch.get("Eq").and_then(Value::as_object).and_then(|e| {
         let name = e.get("Preset").and_then(Value::as_str)?;
-        let has_data = ["Bands", "GraphicGains", "Mode", "PreampDb"].iter().any(|k| e.contains_key(*k));
+        let has_data = ["Bands", "GraphicGains", "Mode", "PreampDb"]
+            .iter()
+            .any(|k| e.contains_key(*k));
         if has_data {
             None
         } else {
@@ -89,7 +106,8 @@ pub fn apply_fx_patch(processing: &mut ProcessingConfig, mut patch: Map<String, 
     });
     let mut base = serde_json::to_value(&*processing).map_err(|e| e.to_string())?;
     merge(&mut base, Value::Object(patch));
-    let mut next: ProcessingConfig = serde_json::from_value(base).map_err(|e| format!("invalid processing settings ({})", e))?;
+    let mut next: ProcessingConfig =
+        serde_json::from_value(base).map_err(|e| format!("invalid processing settings ({})", e))?;
     if let Some(name) = load_preset {
         let p = find_preset(&next, &name).ok_or_else(|| format!("unknown EQ preset: {}", name))?;
         next.eq.apply_preset(&p);
@@ -103,7 +121,10 @@ pub fn apply_fx_patch(processing: &mut ProcessingConfig, mut patch: Map<String, 
 /// Applies a partial room config. A changed `preset` first loads that preset's values;
 /// other fields in the same patch then override them. `irPath` is only set by
 /// `room.importIr` / `room.clearIr`.
-pub fn apply_room_patch(room: &mut RoomConfig, mut patch: Map<String, Value>) -> Result<(), String> {
+pub fn apply_room_patch(
+    room: &mut RoomConfig,
+    mut patch: Map<String, Value>,
+) -> Result<(), String> {
     patch.remove("IrPath");
     let mut next = room.clone();
     if let Some(name) = patch.remove("Preset") {
@@ -114,7 +135,8 @@ pub fn apply_room_patch(room: &mut RoomConfig, mut patch: Map<String, Value>) ->
     }
     let mut base = serde_json::to_value(&next).map_err(|e| e.to_string())?;
     merge(&mut base, Value::Object(patch));
-    let mut next: RoomConfig = serde_json::from_value(base).map_err(|e| format!("invalid room settings ({})", e))?;
+    let mut next: RoomConfig =
+        serde_json::from_value(base).map_err(|e| format!("invalid room settings ({})", e))?;
     next.ir_path = room.ir_path.clone();
     next.sanitize();
     *room = next;
@@ -123,10 +145,17 @@ pub fn apply_room_patch(room: &mut RoomConfig, mut patch: Map<String, Value>) ->
 
 /// Adds a user preset, replacing one with the same name (any case).
 fn store_user_preset(processing: &mut ProcessingConfig, preset: EqPreset) -> Result<(), String> {
-    if let Some(i) = processing.user_presets.iter().position(|p| p.name.eq_ignore_ascii_case(&preset.name)) {
+    if let Some(i) = processing
+        .user_presets
+        .iter()
+        .position(|p| p.name.eq_ignore_ascii_case(&preset.name))
+    {
         processing.user_presets[i] = preset;
     } else if processing.user_presets.len() >= eq::MAX_USER_PRESETS {
-        return Err(format!("at most {} presets can be saved", eq::MAX_USER_PRESETS));
+        return Err(format!(
+            "at most {} presets can be saved",
+            eq::MAX_USER_PRESETS
+        ));
     } else {
         processing.user_presets.push(preset);
     }
@@ -147,7 +176,9 @@ pub fn save_user_preset(processing: &mut ProcessingConfig, name: &str) -> Result
 
 pub fn delete_user_preset(processing: &mut ProcessingConfig, name: &str) -> Result<(), String> {
     let before = processing.user_presets.len();
-    processing.user_presets.retain(|p| !p.name.eq_ignore_ascii_case(name.trim()));
+    processing
+        .user_presets
+        .retain(|p| !p.name.eq_ignore_ascii_case(name.trim()));
     if processing.user_presets.len() == before {
         return Err(format!("no saved preset called \"{}\"", name.trim()));
     }
@@ -161,7 +192,8 @@ pub fn delete_user_preset(processing: &mut ProcessingConfig, name: &str) -> Resu
 /// name) and makes it the current EQ.
 pub fn import_preset(processing: &mut ProcessingConfig, path: &str) -> Result<String, String> {
     let p = check_user_path(path, "json", true, eq::MAX_FILE_BYTES)?;
-    let text = std::fs::read_to_string(&p).map_err(|e| format!("could not read the file ({})", e))?;
+    let text =
+        std::fs::read_to_string(&p).map_err(|e| format!("could not read the file ({})", e))?;
     let mut preset = eq::from_file_json(&text)?;
     if eq::find_builtin(&preset.name).is_some() {
         let base: String = preset.name.chars().take(eq::MAX_NAME_LEN - 11).collect();
@@ -177,17 +209,29 @@ pub fn export_preset(processing: &ProcessingConfig, path: &str) -> Result<(), St
     let name = eq::clean_name(&processing.eq.preset).unwrap_or_else(|_| "Soundstage EQ".into());
     let preset = processing.eq.to_preset(&name);
     preset.validate()?;
-    std::fs::write(&p, eq::to_file_json(&preset)).map_err(|e| format!("could not write the file ({})", e))
+    std::fs::write(&p, eq::to_file_json(&preset))
+        .map_err(|e| format!("could not write the file ({})", e))
 }
 
 /// The `fx` event: processing and room settings, presets, the designed EQ curve, meters
 /// and impulse response state.
-pub fn state_json(fx: &FxHandle, processing: &ProcessingConfig, room_cfg: &RoomConfig, error: Option<&str>, notice: Option<&str>) -> Value {
+pub fn state_json(
+    fx: &FxHandle,
+    processing: &ProcessingConfig,
+    room_cfg: &RoomConfig,
+    error: Option<&str>,
+    notice: Option<&str>,
+) -> Value {
     let fs = 48000.0;
     let design = processing.eq.design(fs);
     let preamp_db = 20.0 * design.preamp.log10();
-    let freqs: Vec<f64> = (0..96).map(|i| 20.0 * 1000f64.powf(i as f64 / 95.0)).collect();
-    let curve: Vec<f64> = freqs.iter().map(|f| ((design.bands_db(*f, fs) + preamp_db) * 100.0).round() / 100.0).collect();
+    let freqs: Vec<f64> = (0..96)
+        .map(|i| 20.0 * 1000f64.powf(i as f64 / 95.0))
+        .collect();
+    let curve: Vec<f64> = freqs
+        .iter()
+        .map(|f| ((design.bands_db(*f, fs) + preamp_db) * 100.0).round() / 100.0)
+        .collect();
     let mut config = processing.clone();
     config.user_presets.clear();
     let mut config = camel(&config);
@@ -229,7 +273,12 @@ pub fn state_json(fx: &FxHandle, processing: &ProcessingConfig, room_cfg: &RoomC
 }
 
 /// Handles one `fx.` or `room.` command and emits the resulting state.
-pub fn handle(fx: &FxHandle, processing: &mut ProcessingConfig, room_cfg: &mut RoomConfig, a: &Args) -> Outcome {
+pub fn handle(
+    fx: &FxHandle,
+    processing: &mut ProcessingConfig,
+    room_cfg: &mut RoomConfig,
+    a: &Args,
+) -> Outcome {
     let cmd = a.cmd();
     // settings.json may have been edited by hand: bring it into range first
     processing.sanitize();
@@ -238,9 +287,11 @@ pub fn handle(fx: &FxHandle, processing: &mut ProcessingConfig, room_cfg: &mut R
     let mut notice: Option<String> = None;
     let result: Result<(), String> = match cmd.as_str() {
         "fx.get" | "room.get" => Ok(()),
-        "fx.set" => config_patch(a).and_then(|p| apply_fx_patch(processing, p)).map(|_| {
-            out.save = true;
-        }),
+        "fx.set" => config_patch(a)
+            .and_then(|p| apply_fx_patch(processing, p))
+            .map(|_| {
+                out.save = true;
+            }),
         "fx.reset" => {
             processing.reset_keeping_presets();
             out.save = true;
@@ -256,21 +307,26 @@ pub fn handle(fx: &FxHandle, processing: &mut ProcessingConfig, room_cfg: &mut R
             );
             return out;
         }
-        "fx.savePreset" => save_user_preset(processing, &a.str("name").unwrap_or_default()).map(|_| out.save = true),
-        "fx.deletePreset" => delete_user_preset(processing, &a.str("name").unwrap_or_default()).map(|_| out.save = true),
+        "fx.savePreset" => save_user_preset(processing, &a.str("name").unwrap_or_default())
+            .map(|_| out.save = true),
+        "fx.deletePreset" => delete_user_preset(processing, &a.str("name").unwrap_or_default())
+            .map(|_| out.save = true),
         "fx.import" => import_preset(processing, &a.str("path").unwrap_or_default()).map(|name| {
             notice = Some(format!("Imported \"{}\".", name));
             out.save = true;
         }),
-        "fx.export" => export_preset(processing, &a.str("path").unwrap_or_default()).map(|_| notice = Some("Exported the Soundstage EQ.".into())),
+        "fx.export" => export_preset(processing, &a.str("path").unwrap_or_default())
+            .map(|_| notice = Some("Exported the Soundstage EQ.".into())),
         "fx.spectrum" => {
             fx.set_spectrum(a.bool_or("on", false), Arc::new(|v| emit("spectrum", v)));
             Ok(())
         }
-        "room.set" => config_patch(a).and_then(|p| apply_room_patch(room_cfg, p)).map(|_| {
-            out.save = true;
-            out.room_changed = true;
-        }),
+        "room.set" => config_patch(a)
+            .and_then(|p| apply_room_patch(room_cfg, p))
+            .map(|_| {
+                out.save = true;
+                out.room_changed = true;
+            }),
         "room.compare" => {
             fx.set_compare(a.bool_or("on", false));
             Ok(())
@@ -301,7 +357,16 @@ pub fn handle(fx: &FxHandle, processing: &mut ProcessingConfig, room_cfg: &mut R
     if let Err(e) = &result {
         log(&format!("{}: {}", cmd, e));
     }
-    emit("fx", state_json(fx, processing, room_cfg, result.as_ref().err().map(|s| s.as_str()), notice.as_deref()));
+    emit(
+        "fx",
+        state_json(
+            fx,
+            processing,
+            room_cfg,
+            result.as_ref().err().map(|s| s.as_str()),
+            notice.as_deref(),
+        ),
+    );
     out.error = result.err();
     out
 }
@@ -333,19 +398,31 @@ mod tests {
     #[test]
     fn fx_patch_merges_and_loads_presets() {
         let mut p = ProcessingConfig::default();
-        apply_fx_patch(&mut p, obj(json!({ "eq": { "enabled": true }, "widthPercent": 150 }))).unwrap();
-        assert!(p.eq.enabled && p.width_percent == 150.0 && p.mono == false);
+        apply_fx_patch(
+            &mut p,
+            obj(json!({ "eq": { "enabled": true }, "widthPercent": 150 })),
+        )
+        .unwrap();
+        assert!(p.eq.enabled && p.width_percent == 150.0 && !p.mono);
         apply_fx_patch(&mut p, obj(json!({ "eq": { "preset": "Bass boost" } }))).unwrap();
         assert_eq!(p.eq.preset, "Bass boost");
         assert_eq!(p.eq.bands.len(), 1);
         assert!(p.eq.enabled);
         // band data with a preset name keeps the data
-        apply_fx_patch(&mut p, obj(json!({ "eq": { "preset": "Mine", "bands": [] } }))).unwrap();
+        apply_fx_patch(
+            &mut p,
+            obj(json!({ "eq": { "preset": "Mine", "bands": [] } })),
+        )
+        .unwrap();
         assert!(p.eq.bands.is_empty());
         assert!(apply_fx_patch(&mut p, obj(json!({ "eq": { "preset": "Nope" } }))).is_err());
         assert!(apply_fx_patch(&mut p, obj(json!({ "mono": "yes" }))).is_err());
         // out-of-range values are clamped, user presets cannot be injected
-        apply_fx_patch(&mut p, obj(json!({ "balance": 900, "userPresets": [{ "name": "x" }] }))).unwrap();
+        apply_fx_patch(
+            &mut p,
+            obj(json!({ "balance": 900, "userPresets": [{ "name": "x" }] })),
+        )
+        .unwrap();
         assert_eq!(p.balance, 100.0);
         assert!(p.user_presets.is_empty());
     }
@@ -356,7 +433,11 @@ mod tests {
         apply_room_patch(&mut r, obj(json!({ "preset": "concert hall" }))).unwrap();
         assert_eq!(r.preset, "Concert hall");
         assert_eq!(r.rt60_s, 2.2);
-        apply_room_patch(&mut r, obj(json!({ "preset": "Custom", "rt60S": 3.0, "irPath": "/etc/passwd" }))).unwrap();
+        apply_room_patch(
+            &mut r,
+            obj(json!({ "preset": "Custom", "rt60S": 3.0, "irPath": "/etc/passwd" })),
+        )
+        .unwrap();
         assert_eq!((r.preset.as_str(), r.rt60_s), ("Custom", 3.0));
         assert_eq!(r.size_m, 35.0); // kept from the hall
         assert_eq!(r.ir_path, None);
@@ -389,8 +470,15 @@ mod tests {
         assert_eq!(p.user_presets.len(), 1);
         // a file named like a built-in preset is renamed
         let builtin = dir.join("flat.json");
-        std::fs::write(&builtin, eq::to_file_json(&eq::find_builtin("Bass boost").unwrap())).unwrap();
-        assert_eq!(import_preset(&mut p, builtin.to_str().unwrap()).unwrap(), "Bass boost (imported)");
+        std::fs::write(
+            &builtin,
+            eq::to_file_json(&eq::find_builtin("Bass boost").unwrap()),
+        )
+        .unwrap();
+        assert_eq!(
+            import_preset(&mut p, builtin.to_str().unwrap()).unwrap(),
+            "Bass boost (imported)"
+        );
         // malformed and unsafe paths are refused
         let bad = dir.join("bad.json");
         std::fs::write(&bad, "{\"Format\":\"soundstage-eq\"}").unwrap();
@@ -406,7 +494,18 @@ mod tests {
         let r = RoomConfig::default();
         let fx = FxHandle::new(&p, &r);
         let s = state_json(&fx, &p, &r, None, None);
-        for k in ["config", "builtinPresets", "userPresets", "eqCurve", "meters", "spectrumOn", "spectrumFreqs", "room", "running", "defaults"] {
+        for k in [
+            "config",
+            "builtinPresets",
+            "userPresets",
+            "eqCurve",
+            "meters",
+            "spectrumOn",
+            "spectrumFreqs",
+            "room",
+            "running",
+            "defaults",
+        ] {
             assert!(s.get(k).is_some(), "{}", k);
         }
         assert_eq!(s["room"]["mode"], "off");
