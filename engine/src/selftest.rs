@@ -31,7 +31,11 @@ impl Tally {
 }
 
 pub fn run() -> i32 {
-    let mut t = Tally { failures: 0, measured: false, profile: crate::dsp::hrtf_set::BUILT_IN.to_string() };
+    let mut t = Tally {
+        failures: 0,
+        measured: false,
+        profile: crate::dsp::hrtf_set::BUILT_IN.to_string(),
+    };
     ring(&mut t);
     tracker_maths(&mut t);
     head_pose(&mut t);
@@ -61,15 +65,30 @@ pub fn run() -> i32 {
     }
 }
 
-fn renderer(t: &Tally, sr: u32, layout: SpeakerLayout, yaw: f64, room: f32, match_direct: bool) -> Box<dyn Renderer> {
+fn renderer(
+    t: &Tally,
+    sr: u32,
+    layout: SpeakerLayout,
+    yaw: f64,
+    room: f32,
+    match_direct: bool,
+) -> Box<dyn Renderer> {
     let head: Arc<dyn HeadProvider> = Arc::new(FixedHead { yaw });
     if t.measured {
         let settings = Arc::new(RenderSettings::with_room(room));
         settings.set_match_direct(match_direct);
-        Box::new(HrtfBinaural::with_profile(&t.profile, sr, layout, head, settings).expect("measured ear responses must load"))
+        Box::new(
+            HrtfBinaural::with_profile(&t.profile, sr, layout, head, settings)
+                .expect("measured ear responses must load"),
+        )
     } else {
         // With the default (Auto) layout this is the plain head model.
-        Box::new(SimpleBinaural::with_settings(sr, layout, head, Arc::new(RenderSettings::default())))
+        Box::new(SimpleBinaural::with_settings(
+            sr,
+            layout,
+            head,
+            Arc::new(RenderSettings::default()),
+        ))
     }
 }
 
@@ -107,7 +126,9 @@ fn ring(t: &mut Tally) {
     for _ in 0..50 {
         ring.read(&mut dst, 48, 2, 1.0, SR as u32);
     }
-    let grew = ring.underruns() > 0 && ring.target_frames() > start && ring.target_frames() <= ring.max_target_frames();
+    let grew = ring.underruns() > 0
+        && ring.target_frames() > start
+        && ring.target_frames() <= ring.max_target_frames();
     let ok = steady && grew;
     println!(
         "lowest delay queue: {:.0} ms, steady dropouts {}, after a stall {:.0} ms   {}",
@@ -128,12 +149,18 @@ fn tracker_maths(t: &mut Tally) {
     let q = rotation_vector_to_quaternion(Vec3::new(0.0, 0.0, PI / 2.0));
     let e = quaternion_to_euler(q);
     let round_trip = quaternion_to_rotation_vector(q);
-    let ok_math = (e.yaw - 90.0).abs() < 1e-6 && e.pitch.abs() < 1e-6 && (round_trip.z - PI / 2.0).abs() < 1e-9;
+    let ok_math = (e.yaw - 90.0).abs() < 1e-6
+        && e.pitch.abs() < 1e-6
+        && (round_trip.z - PI / 2.0).abs() < 1e-9;
 
     // The filter starts centred, then follows a turn (fast movement, so no smoothing lag
     // remains after a few samples).
     let mut f = OrientationFilter::new(FilterConfig::default());
-    let first = f.process(&MotionSample { rotation_vector: Vec3::default(), angular_velocity: Some(Vec3::default()), received_at: 0.0 });
+    let first = f.process(&MotionSample {
+        rotation_vector: Vec3::default(),
+        angular_velocity: Some(Vec3::default()),
+        received_at: 0.0,
+    });
     let mut last = first;
     for i in 1..40 {
         // Rotation about the sensor's Z axis, which the default mapping keeps as yaw.
@@ -151,7 +178,15 @@ fn tracker_maths(t: &mut Tally) {
     for v in raw {
         packed.extend_from_slice(&v.to_le_bytes());
     }
-    let field = Field { report_count: 3, bit_size: 16, logical_min: -32768, logical_max: 32767, physical_min: 0, physical_max: 0, unit_exponent: -4 };
+    let field = Field {
+        report_count: 3,
+        bit_size: 16,
+        logical_min: -32768,
+        logical_max: 32767,
+        physical_min: 0,
+        physical_max: 0,
+        unit_exponent: -4,
+    };
     let mut values = Vec::new();
     decode_packed(&mut values, &packed, &field);
     // With no physical range the raw value is used as is (the HID parser scales it).
@@ -180,8 +215,16 @@ fn framing(t: &mut Tally) {
     let inner = &frame[1..frame.len() - 1];
     let escaped_ok = !inner.iter().any(|&b| b == 0x3C || b == 0x3E);
     let back = decode(inner);
-    let ok = escaped_ok && back.as_ref().map(|m| m.kind == 0x0C && m.sequence == 1 && m.payload == payload).unwrap_or(false);
-    println!("headphone control framing: {} bytes, round trip   {}", frame.len(), t.check(ok));
+    let ok = escaped_ok
+        && back
+            .as_ref()
+            .map(|m| m.kind == 0x0C && m.sequence == 1 && m.payload == payload)
+            .unwrap_or(false);
+    println!(
+        "headphone control framing: {} bytes, round trip   {}",
+        frame.len(),
+        t.check(ok)
+    );
 }
 
 /// Every installed ear profile must load, put a source on the right in the right ear, and
@@ -214,7 +257,13 @@ fn ear_profiles(t: &mut Tally) {
         // Real listeners' front/back cues are often weaker than KEMAR's in these broad
         // bands, so this only checks that front and back are not identical.
         let ok = sides && largest > 0.5;
-        println!("{:<28} right source {:+.1} dB in the right ear, front/back up to {:.1} dB   {}", p.name, r - l, largest, t.check(ok));
+        println!(
+            "{:<28} right source {:+.1} dB in the right ear, front/back up to {:.1} dB   {}",
+            p.name,
+            r - l,
+            largest,
+            t.check(ok)
+        );
     }
     t.profile = crate::dsp::hrtf_set::BUILT_IN.to_string();
 }
@@ -249,7 +298,11 @@ fn front_back(t: &mut Tally) {
         text.push_str(&format!("  {} {:+.1} dB", names[i], diff));
     }
     let ok = largest > 2.0;
-    println!("back-left vs front-left tone, left ear:{}   some band must differ by more than 2 dB  {}", text, t.check(ok));
+    println!(
+        "back-left vs front-left tone, left ear:{}   some band must differ by more than 2 dB  {}",
+        text,
+        t.check(ok)
+    );
 }
 
 // Left-ear level in four frequency bands (dB) for white noise from one direction.
@@ -303,7 +356,13 @@ fn timbre(t: &mut Tally) {
     }
     let ok = worst_on < 2.5 && worst_on < worst * 0.5;
     println!("timbre match off, dB vs direct:{}", a);
-    println!("timbre match on,  dB vs direct:{}   worst {:.1} -> {:.1} dB  {}", b, worst, worst_on, t.check(ok));
+    println!(
+        "timbre match on,  dB vs direct:{}   worst {:.1} -> {:.1} dB  {}",
+        b,
+        worst,
+        worst_on,
+        t.check(ok)
+    );
 }
 
 /// White-noise response of the stereo path relative to the input, per octave band.
@@ -316,7 +375,9 @@ fn stereo_response(t: &Tally, layout: &SpeakerLayout, matched: bool) -> Vec<f64>
     let mut rng = Rng::new(11);
     let mut input = vec![0f32; WIN * ch];
     let mut output = vec![0f32; WIN * 2];
-    let centres = [63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 12000.0];
+    let centres = [
+        63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 12000.0,
+    ];
     let mut in_pow = vec![0f64; centres.len()];
     let mut out_pow = vec![0f64; centres.len()];
     for f in 0..=FRAMES {
@@ -347,7 +408,9 @@ fn stereo_response(t: &Tally, layout: &SpeakerLayout, matched: bool) -> Vec<f64>
             }
         }
     }
-    (0..centres.len()).map(|i| 10.0 * (out_pow[i].max(1e-20) / in_pow[i].max(1e-20)).log10()).collect()
+    (0..centres.len())
+        .map(|i| 10.0 * (out_pow[i].max(1e-20) / in_pow[i].max(1e-20)).log10())
+        .collect()
 }
 
 /// How much of one CPU core a full 7.1 mix with the room takes.
@@ -393,7 +456,14 @@ fn suite(t: &mut Tally) {
     let surround = SpeakerLayout::from_mask(8, 0x63F);
     for i in 0..surround.count() {
         if surround.is_lfe[i] {
-            check(t, &format!("7.1 {} (subwoofer)", surround.names[i]), surround.clone(), i, 0.0, 0);
+            check(
+                t,
+                &format!("7.1 {} (subwoofer)", surround.names[i]),
+                surround.clone(),
+                i,
+                0.0,
+                0,
+            );
             continue;
         }
         let az = surround.azimuth[i];
@@ -404,7 +474,14 @@ fn suite(t: &mut Tally) {
         } else {
             0
         };
-        check(t, &format!("7.1 {} at {:.0}", surround.names[i], az), surround.clone(), i, 0.0, side);
+        check(
+            t,
+            &format!("7.1 {} at {:.0}", surround.names[i], az),
+            surround.clone(),
+            i,
+            0.0,
+            side,
+        );
     }
 }
 
@@ -444,7 +521,14 @@ fn check(t: &mut Tally, name: &str, layout: SpeakerLayout, channel: usize, yaw: 
         -1 => (ild < -3.0 && best_lag > 0, "left louder and earlier"),
         _ => (ild.abs() < 0.5 && best_lag == 0, "centred"),
     };
-    println!("{:<38}{:>8.1}{:>16}        {}  {}", name, ild, best_lag, expect, t.check(ok));
+    println!(
+        "{:<38}{:>8.1}{:>16}        {}  {}",
+        name,
+        ild,
+        best_lag,
+        expect,
+        t.check(ok)
+    );
 }
 
 /// The processing chain after the renderer (dsp/fx): bypass, safety limiter, wrapper.
@@ -467,9 +551,12 @@ fn layouts(t: &mut Tally) {
     let src = SpeakerLayout::from_mask(12, mask714);
     let settings = Arc::new(RenderSettings::with_room(0.0));
     settings.set_match_direct(false);
-    settings.spatial.publish_layout(SpatialConfig::for_preset("7.1.4").unwrap().resolve());
+    settings
+        .spatial
+        .publish_layout(SpatialConfig::for_preset("7.1.4").unwrap().resolve());
     let head: Arc<dyn HeadProvider> = Arc::new(FixedHead::default());
-    let mut dsp = HrtfBinaural::new(SR as u32, src.clone(), head.clone(), settings.clone()).expect("measured ear responses must load");
+    let mut dsp = HrtfBinaural::new(SR as u32, src.clone(), head.clone(), settings.clone())
+        .expect("measured ear responses must load");
     let tfr = src.names.iter().position(|n| n == "TFR").unwrap_or(0);
     let mut rng = Rng::new(3);
     let mut input = vec![0f32; N * 12];
@@ -478,28 +565,53 @@ fn layouts(t: &mut Tally) {
     }
     let mut out = vec![0f32; N * 2];
     dsp.process(&input, N, &mut out);
-    let level = |o: &[f32], ear: usize| 10.0 * o.chunks(2).skip(1000).map(|s| (s[ear] as f64).powi(2)).sum::<f64>().max(1e-30).log10();
+    let level = |o: &[f32], ear: usize| {
+        10.0 * o
+            .chunks(2)
+            .skip(1000)
+            .map(|s| (s[ear] as f64).powi(2))
+            .sum::<f64>()
+            .max(1e-30)
+            .log10()
+    };
     let ild = level(&out, 1) - level(&out, 0);
-    println!("7.1.4 top front right (45, up 45): right ear {:+.1} dB   {}", ild, t.check(ild > 3.0));
+    println!(
+        "7.1.4 top front right (45, up 45): right ear {:+.1} dB   {}",
+        ild,
+        t.check(ild > 3.0)
+    );
 
     // Stereo preset with a 7.1 source: the surrounds are silent.
     let src71 = SpeakerLayout::from_mask(8, 0x63F);
     let settings2 = Arc::new(RenderSettings::with_room(0.0));
     settings2.set_match_direct(false);
-    settings2.spatial.publish_layout(SpatialConfig::for_preset("Stereo").unwrap().resolve());
-    let mut dsp2 = HrtfBinaural::new(SR as u32, src71, head.clone(), settings2.clone()).expect("measured ear responses must load");
+    settings2
+        .spatial
+        .publish_layout(SpatialConfig::for_preset("Stereo").unwrap().resolve());
+    let mut dsp2 = HrtfBinaural::new(SR as u32, src71, head.clone(), settings2.clone())
+        .expect("measured ear responses must load");
     let mut input = vec![0f32; N * 8];
     for i in 0..N {
         input[i * 8 + 6] = (rng.signed() * 0.3) as f32; // SL only
     }
     dsp2.process(&input, N, &mut out);
     let silent = level(&out, 0) < -200.0 && level(&out, 1) < -200.0;
-    println!("Stereo preset, 7.1 source: side-left channel silent   {}", t.check(silent));
+    println!(
+        "Stereo preset, 7.1 source: side-left channel silent   {}",
+        t.check(silent)
+    );
 
     // Live: switch to 7.1 (SL comes back) and swap the ear profile, without restarting.
-    settings2.spatial.publish_layout(SpatialConfig::for_preset("7.1").unwrap().resolve());
+    settings2
+        .spatial
+        .publish_layout(SpatialConfig::for_preset("7.1").unwrap().resolve());
     let resolved = settings2.spatial.current_layout();
-    match ProfileBundle::prepare(crate::dsp::hrtf_set::BUILT_IN, SR as u32, &SpeakerLayout::from_mask(8, 0x63F), &resolved) {
+    match ProfileBundle::prepare(
+        crate::dsp::hrtf_set::BUILT_IN,
+        SR as u32,
+        &SpeakerLayout::from_mask(8, 0x63F),
+        &resolved,
+    ) {
         Ok(b) => settings2.spatial.publish_profile(b),
         Err(e) => println!("profile prepare failed: {}", e),
     }
@@ -521,7 +633,11 @@ fn convolution(t: &mut Tally) {
     let mut peak = 0f64;
     let (mut parts, mut blocks_ok) = (0, true);
     for zero in [false, true] {
-        let mut c = if zero { PartitionedConvolver::zero_latency(&h, 128) } else { PartitionedConvolver::new(&h, 100) };
+        let mut c = if zero {
+            PartitionedConvolver::zero_latency(&h, 128)
+        } else {
+            PartitionedConvolver::new(&h, 100)
+        };
         parts = c.partitions();
         let lat = c.latency();
         blocks_ok &= c.block() == 128 && lat == if zero { 0 } else { 128 };
@@ -540,7 +656,12 @@ fn convolution(t: &mut Tally) {
         }
     }
     let rel = worst / peak.max(1e-12);
-    println!("partitioned convolution, 3000 taps in {} partitions: worst error {:.1e} of peak   {}", parts, rel, t.check(rel < 1e-4 && blocks_ok));
+    println!(
+        "partitioned convolution, 3000 taps in {} partitions: worst error {:.1e} of peak   {}",
+        parts,
+        rel,
+        t.check(rel < 1e-4 && blocks_ok)
+    );
 }
 
 /// The ear profile library: the built-in pack validates, and a pack imports into a
@@ -550,8 +671,15 @@ fn profile_library(t: &mut Tally) {
     use crate::dsp::hrtf_library::{self, ImportMeta};
     use crate::dsp::hrtf_set;
     let built_in = hrtf_library::validate_bytes(hrtf_set::built_in_pack());
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let root = std::env::temp_dir().join(format!("soundstage-selftest-{}-{}", std::process::id(), nonce));
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let root = std::env::temp_dir().join(format!(
+        "soundstage-selftest-{}-{}",
+        std::process::id(),
+        nonce
+    ));
     let (user, work) = (root.join("user"), root.join("work"));
     let result = (|| -> Result<(), String> {
         std::fs::create_dir_all(&user).map_err(|e| e.to_string())?;
@@ -571,14 +699,25 @@ fn profile_library(t: &mut Tally) {
         bytes[n - 2] ^= 1;
         let changed = work.join("changed.hrir");
         std::fs::write(&changed, &bytes).map_err(|e| e.to_string())?;
-        let p = hrtf_library::import(changed.to_str().ok_or("path")?, &ImportMeta { name: Some("Self-test".into()), ..Default::default() })?;
+        let p = hrtf_library::import(
+            changed.to_str().ok_or("path")?,
+            &ImportMeta {
+                name: Some("Self-test".into()),
+                ..Default::default()
+            },
+        )?;
         crate::dsp::hrtf_set::HrtfSet::for_profile(&p.id, 48000)?;
         let back = work.join("back.hrir");
         hrtf_library::export(&p.id, back.to_str().ok_or("path")?, false)?;
         if std::fs::read(&back).map_err(|e| e.to_string())? != bytes {
             return Err("exported bytes differ".into());
         }
-        let traversal = format!("{}{}..{}x.hrir", work.display(), std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR);
+        let traversal = format!(
+            "{}{}..{}x.hrir",
+            work.display(),
+            std::path::MAIN_SEPARATOR,
+            std::path::MAIN_SEPARATOR
+        );
         if hrtf_library::import(&traversal, &ImportMeta::default()).is_ok() {
             return Err("a path with .. was accepted".into());
         }
@@ -592,7 +731,11 @@ fn profile_library(t: &mut Tally) {
         (Err(e), _) | (_, Err(e)) => format!(" ({})", e),
         _ => String::new(),
     };
-    println!("ear profile library: validate, import, export, remove{}   {}", detail, t.check(ok));
+    println!(
+        "ear profile library: validate, import, export, remove{}   {}",
+        detail,
+        t.check(ok)
+    );
 }
 
 /// SOFA import: the synthetic fixture in tests/fixtures/sofa converts to the pack the
@@ -602,8 +745,14 @@ fn profile_library(t: &mut Tally) {
 fn sofa_import(t: &mut Tally) {
     use crate::dsp::{hrtf_library, sofa};
     let dir = std::path::Path::new("tests/fixtures/sofa");
-    let (Ok(src), Ok(want)) = (std::fs::read(dir.join("synthetic-44k-dense.sofa")), std::fs::read(dir.join("synthetic-44k-dense.hrir"))) else {
-        println!("SOFA import: fixture not found (run from the repository root), skipped   {}", t.check(true));
+    let (Ok(src), Ok(want)) = (
+        std::fs::read(dir.join("synthetic-44k-dense.sofa")),
+        std::fs::read(dir.join("synthetic-44k-dense.hrir")),
+    ) else {
+        println!(
+            "SOFA import: fixture not found (run from the repository root), skipped   {}",
+            t.check(true)
+        );
         return;
     };
     let result = sofa::import_bytes(&src).and_then(|i| {
@@ -611,7 +760,15 @@ fn sofa_import(t: &mut Tally) {
         if i.pack.len() != want.len() || i.pack[..14] != want[..14] {
             return Err("the converted pack's layout differs from the pipeline's".into());
         }
-        let worst = i.pack[14..].chunks_exact(2).zip(want[14..].chunks_exact(2)).map(|(a, b)| (i16::from_le_bytes([a[0], a[1]]) as i32 - i16::from_le_bytes([b[0], b[1]]) as i32).abs()).max().unwrap_or(0);
+        let worst = i.pack[14..]
+            .chunks_exact(2)
+            .zip(want[14..].chunks_exact(2))
+            .map(|(a, b)| {
+                (i16::from_le_bytes([a[0], a[1]]) as i32 - i16::from_le_bytes([b[0], b[1]]) as i32)
+                    .abs()
+            })
+            .max()
+            .unwrap_or(0);
         let same = i.pack == want;
         Ok((i.directions, worst, same))
     });
@@ -629,10 +786,18 @@ fn sofa_import(t: &mut Tally) {
 pub fn bench() -> i32 {
     println!("Soundstage engine benchmark (release build, one thread, best of 3 runs)");
     println!("CPU ms per second of audio (and % of one core)");
-    let layouts: [(&str, usize, u32); 3] = [("stereo", 2, 0x3), ("5.1", 6, 0x3F), ("7.1", 8, 0x63F)];
+    let layouts: [(&str, usize, u32); 3] =
+        [("stereo", 2, 0x3), ("5.1", 6, 0x3F), ("7.1", 8, 0x63F)];
     let rates = [44100u32, 48000, 96000];
-    println!("{:<40}{:>16}{:>16}{:>16}", "renderer / layout", "44.1 kHz", "48 kHz", "96 kHz");
-    for (label, measured, room) in [("head model", false, 0.0f32), ("measured", true, 0.0), ("measured + room", true, 0.15)] {
+    println!(
+        "{:<40}{:>16}{:>16}{:>16}",
+        "renderer / layout", "44.1 kHz", "48 kHz", "96 kHz"
+    );
+    for (label, measured, room) in [
+        ("head model", false, 0.0f32),
+        ("measured", true, 0.0),
+        ("measured + room", true, 0.15),
+    ] {
         for &(name, ch, mask) in &layouts {
             let mut row = format!("{:<40}", format!("{} / {}", label, name));
             for &sr in &rates {
@@ -645,7 +810,11 @@ pub fn bench() -> i32 {
     // 7.1.4 (height speakers) and a turning head, which makes the renderer crossfade
     // to new responses (every few blocks at 60 deg/s, almost every block at 360 deg/s).
     let mask714 = 0x63F | 0x1000 | 0x4000 | 0x8000 | 0x20000;
-    for (label, ch, mask, turn) in [("measured + room / 7.1.4", 12usize, mask714, 0.0), ("measured + room / 7.1, turning 60/s", 8, 0x63F, 60.0), ("measured + room / 7.1, turning 360/s", 8, 0x63F, 360.0)] {
+    for (label, ch, mask, turn) in [
+        ("measured + room / 7.1.4", 12usize, mask714, 0.0),
+        ("measured + room / 7.1, turning 60/s", 8, 0x63F, 60.0),
+        ("measured + room / 7.1, turning 360/s", 8, 0x63F, 360.0),
+    ] {
         let mut row = format!("{:<40}", label);
         for &sr in &rates {
             let ms = bench_renderer_turning(0.15, sr, SpeakerLayout::from_mask(ch, mask), turn);
@@ -655,7 +824,10 @@ pub fn bench() -> i32 {
     }
     println!();
     println!("convolution, one channel, CPU ms per second of audio at 48 kHz");
-    println!("{:<18}{:>14}{:>22}{:>22}", "filter taps", "direct", "partitioned b=32", "partitioned b=256");
+    println!(
+        "{:<18}{:>14}{:>22}{:>22}",
+        "filter taps", "direct", "partitioned b=32", "partitioned b=256"
+    );
     for &taps in &[112usize, 512, 4096, 24000] {
         let d = bench_direct(taps);
         let p32 = bench_partitioned(taps, 32);
@@ -665,8 +837,16 @@ pub fn bench() -> i32 {
     // A head-tracked HRIR changes every control block (32 samples at 48 kHz), so a
     // partitioned convolver would have to re-transform its filter every block.
     let hrir = bench_partitioned_updating(112, 32);
-    println!("{:<18}{:>14.2}{:>22.2}{:>22}", "112, new filter", bench_direct(112), hrir, "-");
-    println!("(\"new filter\": the response is replaced every 32-sample block, as head tracking does)");
+    println!(
+        "{:<18}{:>14.2}{:>22.2}{:>22}",
+        "112, new filter",
+        bench_direct(112),
+        hrir,
+        "-"
+    );
+    println!(
+        "(\"new filter\": the response is replaced every 32-sample block, as head tracking does)"
+    );
     0
 }
 
@@ -701,17 +881,27 @@ fn bench_renderer_turning(room: f32, sr: u32, layout: SpeakerLayout, rate: f64) 
     const SECONDS: usize = 2;
     let ch = layout.count();
     let frames = sr as usize * SECONDS;
-    let head: Arc<dyn HeadProvider> = Arc::new(TurningHead { rate, t: std::sync::atomic::AtomicU64::new(0) });
-    let mut dsp = HrtfBinaural::new(sr, layout, head, Arc::new(RenderSettings::with_room(room))).expect("built-in ear responses must load");
+    let head: Arc<dyn HeadProvider> = Arc::new(TurningHead {
+        rate,
+        t: std::sync::atomic::AtomicU64::new(0),
+    });
+    let mut dsp = HrtfBinaural::new(sr, layout, head, Arc::new(RenderSettings::with_room(room)))
+        .expect("built-in ear responses must load");
     let mut rng = Rng::new(3);
-    let input: Vec<f32> = (0..frames * ch).map(|_| (rng.signed() * 0.1) as f32).collect();
+    let input: Vec<f32> = (0..frames * ch)
+        .map(|_| (rng.signed() * 0.1) as f32)
+        .collect();
     let mut output = vec![0f32; frames * 2];
     let packet = sr as usize / 100;
     let secs = best_of(|| {
         let mut done = 0;
         while done < frames {
             let n = packet.min(frames - done);
-            dsp.process(&input[done * ch..(done + n) * ch], n, &mut output[done * 2..(done + n) * 2]);
+            dsp.process(
+                &input[done * ch..(done + n) * ch],
+                n,
+                &mut output[done * 2..(done + n) * 2],
+            );
             done += n;
         }
     });
@@ -726,12 +916,17 @@ fn bench_renderer(measured: bool, room: f32, sr: u32, layout: SpeakerLayout) -> 
     let head: Arc<dyn HeadProvider> = Arc::new(FixedHead { yaw: 10.0 });
     let mut dsp: Box<dyn Renderer> = if measured {
         let settings = Arc::new(RenderSettings::with_room(room));
-        Box::new(HrtfBinaural::new(sr, layout, head, settings).expect("built-in ear responses must load"))
+        Box::new(
+            HrtfBinaural::new(sr, layout, head, settings)
+                .expect("built-in ear responses must load"),
+        )
     } else {
         Box::new(SimpleBinaural::new(sr, layout, head))
     };
     let mut rng = Rng::new(3);
-    let input: Vec<f32> = (0..frames * ch).map(|_| (rng.signed() * 0.1) as f32).collect();
+    let input: Vec<f32> = (0..frames * ch)
+        .map(|_| (rng.signed() * 0.1) as f32)
+        .collect();
     let mut output = vec![0f32; frames * 2];
     // Feed the audio in 10 ms packets, as WASAPI capture does.
     let packet = sr as usize / 100;
@@ -739,7 +934,11 @@ fn bench_renderer(measured: bool, room: f32, sr: u32, layout: SpeakerLayout) -> 
         let mut done = 0;
         while done < frames {
             let n = packet.min(frames - done);
-            dsp.process(&input[done * ch..(done + n) * ch], n, &mut output[done * 2..(done + n) * 2]);
+            dsp.process(
+                &input[done * ch..(done + n) * ch],
+                n,
+                &mut output[done * 2..(done + n) * 2],
+            );
             done += n;
         }
     });
@@ -750,7 +949,9 @@ fn bench_direct(taps: usize) -> f64 {
     const SR: usize = 48000;
     let mut rng = Rng::new(5);
     let h: Vec<f32> = (0..taps).map(|_| (rng.signed() * 0.1) as f32).collect();
-    let x: Vec<f32> = (0..SR + taps).map(|_| (rng.signed() * 0.1) as f32).collect();
+    let x: Vec<f32> = (0..SR + taps)
+        .map(|_| (rng.signed() * 0.1) as f32)
+        .collect();
     let mut sink = 0f32;
     let secs = best_of(|| {
         for n in 0..SR {
@@ -773,7 +974,9 @@ fn bench_partitioned_updating(taps: usize, block: usize) -> f64 {
     use crate::dsp::convolve::PartitionedConvolver;
     const SR: usize = 48000;
     let mut rng = Rng::new(5);
-    let filters: Vec<Vec<f32>> = (0..4).map(|_| (0..taps).map(|_| (rng.signed() * 0.1) as f32).collect()).collect();
+    let filters: Vec<Vec<f32>> = (0..4)
+        .map(|_| (0..taps).map(|_| (rng.signed() * 0.1) as f32).collect())
+        .collect();
     let x: Vec<f32> = (0..SR).map(|_| (rng.signed() * 0.1) as f32).collect();
     let mut y = vec![0f32; SR];
     let mut c = PartitionedConvolver::new(&filters[0], block);
@@ -816,7 +1019,13 @@ fn devices_and_calibration(t: &mut Tally) {
     let mut layout = SpeakerLayout::single(60.0);
     layout.elevation[0] = 40.0;
     let mut r = renderer(t, sr, layout, 0.0, 0.0, false);
-    let mut g = BurstGenerator::new(CalibSignal { seed: 5, ..Default::default() }, sr);
+    let mut g = BurstGenerator::new(
+        CalibSignal {
+            seed: 5,
+            ..Default::default()
+        },
+        sr,
+    );
     let n = sr as usize; // one second: the first two bursts
     let input: Vec<f32> = (0..n).map(|_| g.next()).collect();
     let mut out = vec![0f32; n * 2];
@@ -830,24 +1039,41 @@ fn devices_and_calibration(t: &mut Tally) {
     }
     let ild = 10.0 * (rr.max(1e-20) / l.max(1e-20)).log10();
     let finite = out.iter().all(|v| v.is_finite());
-    println!("calibration bursts at 60 deg right, 40 deg up: right ear {:+.1} dB   {}", ild, t.check(finite && ild > 3.0));
+    println!(
+        "calibration bursts at 60 deg right, 40 deg up: right ear {:+.1} dB   {}",
+        ild,
+        t.check(finite && ild > 3.0)
+    );
     let xm6 = resolve(&Model::Wh1000Xm6, None, None, false);
     let xm5 = resolve(&Model::Wh1000Xm5, None, None, false);
-    let status = |caps: &[crate::hal::capabilities::Capability], f: Feature| caps.iter().find(|c| c.feature == f).map(|c| c.status);
+    let status = |caps: &[crate::hal::capabilities::Capability], f: Feature| {
+        caps.iter().find(|c| c.feature == f).map(|c| c.status)
+    };
     let ok = status(&xm6, Feature::NoiseControl) == Some(CapStatus::Supported)
         && status(&xm5, Feature::NoiseControl) == Some(CapStatus::Unverified)
         && status(&xm6, Feature::FirmwareUpdate) == Some(CapStatus::Unsupported)
         && xm6.iter().chain(&xm5).all(|c| !c.enabled);
-    println!("headphone capabilities: XM6 supported, XM5 not verified, firmware update not offered   {}", t.check(ok));
+    println!(
+        "headphone capabilities: XM6 supported, XM5 not verified, firmware update not offered   {}",
+        t.check(ok)
+    );
 }
 
 /// The model check on headphone control commands: what each `hp.*` command gets on each
 /// model, with unverified controls off and on. The classic engine prints the same lines
 /// (EngineHost.cs, SelfTest.ControlGate) and the conformance suite compares them.
 fn control_gate(t: &mut Tally) {
-    use crate::hal::capabilities::{check, feature_of_command, CONTROL_COMMANDS, UNVERIFIED_CONTROL};
+    use crate::hal::capabilities::{
+        check, feature_of_command, CONTROL_COMMANDS, UNVERIFIED_CONTROL,
+    };
     use crate::hal::models::detect;
-    for name in ["WH-1000XM6", "WH-1000XM5", "WH-1000XM4", "WF-1000XM5", "unknown"] {
+    for name in [
+        "WH-1000XM6",
+        "WH-1000XM5",
+        "WH-1000XM4",
+        "WF-1000XM5",
+        "unknown",
+    ] {
         let model = detect(name);
         for allow in [false, true] {
             let mut ok = true;
@@ -862,12 +1088,22 @@ fn control_gate(t: &mut Tally) {
                         None => "none",
                     };
                     // Only the WH-1000XM6 has verified controls; every other model needs the opt-in.
-                    let expected = if allow || name == "WH-1000XM6" { "ok" } else { UNVERIFIED_CONTROL };
+                    let expected = if allow || name == "WH-1000XM6" {
+                        "ok"
+                    } else {
+                        UNVERIFIED_CONTROL
+                    };
                     ok &= answer == expected;
                     format!("{} {}", cmd, answer)
                 })
                 .collect();
-            println!("control gate {}, unverified {}: {}   {}", model, if allow { "on" } else { "off" }, answers.join(", "), t.check(ok));
+            println!(
+                "control gate {}, unverified {}: {}   {}",
+                model,
+                if allow { "on" } else { "off" },
+                answers.join(", "),
+                t.check(ok)
+            );
         }
     }
 }

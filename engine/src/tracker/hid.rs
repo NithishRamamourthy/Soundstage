@@ -76,7 +76,11 @@ impl Drop for Preparsed {
 unsafe impl Send for Preparsed {}
 
 fn open(path: &[u16], access: u32, overlapped: bool) -> OwnedHandle {
-    let flags = if overlapped { FILE_FLAG_OVERLAPPED } else { FILE_FLAGS_AND_ATTRIBUTES(0) };
+    let flags = if overlapped {
+        FILE_FLAG_OVERLAPPED
+    } else {
+        FILE_FLAGS_AND_ATTRIBUTES(0)
+    };
     let h = unsafe {
         CreateFileW(
             PCWSTR(path.as_ptr()),
@@ -111,7 +115,11 @@ fn button_range(b: &HIDP_BUTTON_CAPS) -> (u16, u16) {
     }
 }
 
-fn value_caps(kind: HIDP_REPORT_TYPE, ppd: PHIDP_PREPARSED_DATA, count: u16) -> Vec<HIDP_VALUE_CAPS> {
+fn value_caps(
+    kind: HIDP_REPORT_TYPE,
+    ppd: PHIDP_PREPARSED_DATA,
+    count: u16,
+) -> Vec<HIDP_VALUE_CAPS> {
     if count == 0 {
         return Vec::new();
     }
@@ -125,7 +133,11 @@ fn value_caps(kind: HIDP_REPORT_TYPE, ppd: PHIDP_PREPARSED_DATA, count: u16) -> 
     v
 }
 
-fn button_caps(kind: HIDP_REPORT_TYPE, ppd: PHIDP_PREPARSED_DATA, count: u16) -> Vec<HIDP_BUTTON_CAPS> {
+fn button_caps(
+    kind: HIDP_REPORT_TYPE,
+    ppd: PHIDP_PREPARSED_DATA,
+    count: u16,
+) -> Vec<HIDP_BUTTON_CAPS> {
     if count == 0 {
         return Vec::new();
     }
@@ -161,7 +173,12 @@ fn find_marker(report: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Reads the sensor's description string from its feature reports.
-fn description(handle: HANDLE, ppd: PHIDP_PREPARSED_DATA, caps: &HIDP_CAPS, features: &[HIDP_VALUE_CAPS]) -> Vec<u8> {
+fn description(
+    handle: HANDLE,
+    ppd: PHIDP_PREPARSED_DATA,
+    caps: &HIDP_CAPS,
+    features: &[HIDP_VALUE_CAPS],
+) -> Vec<u8> {
     let len = caps.FeatureReportByteLength as usize;
     if len == 0 {
         return Vec::new();
@@ -178,7 +195,17 @@ fn description(handle: HANDLE, ppd: PHIDP_PREPARSED_DATA, caps: &HIDP_CAPS, feat
         }
         let bytes = ((c.ReportCount as usize * c.BitSize as usize) + 7) / 8;
         let mut value = vec![0u8; bytes];
-        let status = unsafe { HidP_GetUsageValueArray(HidP_Feature, c.UsagePage, Some(c.LinkCollection), usage, &mut value, ppd, &report) };
+        let status = unsafe {
+            HidP_GetUsageValueArray(
+                HidP_Feature,
+                c.UsagePage,
+                Some(c.LinkCollection),
+                usage,
+                &mut value,
+                ppd,
+                &report,
+            )
+        };
         if status == HIDP_STATUS_SUCCESS {
             while value.last() == Some(&0) {
                 value.pop();
@@ -211,12 +238,20 @@ pub fn find_head_trackers() -> Vec<Candidate> {
     let mut out = Vec::new();
     unsafe {
         let guid = HidD_GetHidGuid();
-        let Ok(set) = SetupDiGetClassDevsW(Some(&guid), PCWSTR::null(), None, DIGCF_DEVICEINTERFACE | DIGCF_PRESENT) else {
+        let Ok(set) = SetupDiGetClassDevsW(
+            Some(&guid),
+            PCWSTR::null(),
+            None,
+            DIGCF_DEVICEINTERFACE | DIGCF_PRESENT,
+        ) else {
             return out;
         };
         let mut index = 0;
         loop {
-            let mut iface = SP_DEVICE_INTERFACE_DATA { cbSize: std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>() as u32, ..Default::default() };
+            let mut iface = SP_DEVICE_INTERFACE_DATA {
+                cbSize: std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
+                ..Default::default()
+            };
             if SetupDiEnumDeviceInterfaces(set, None, &guid, index, &mut iface).is_err() {
                 break;
             }
@@ -230,7 +265,9 @@ pub fn find_head_trackers() -> Vec<Candidate> {
             let mut storage = vec![0u64; (needed as usize).div_ceil(8)];
             let detail = storage.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
             (*detail).cbSize = std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
-            if SetupDiGetDeviceInterfaceDetailW(set, &iface, Some(detail), needed, None, None).is_err() {
+            if SetupDiGetDeviceInterfaceDetailW(set, &iface, Some(detail), needed, None, None)
+                .is_err()
+            {
                 continue;
             }
             let path_ptr = std::ptr::addr_of!((*detail).DevicePath) as *const u16;
@@ -268,7 +305,11 @@ pub fn find_head_trackers() -> Vec<Candidate> {
                 continue;
             }
             let mut buf = [0u16; 256];
-            let product = if HidD_GetProductString(handle.0, buf.as_mut_ptr() as *mut c_void, (buf.len() * 2) as u32) {
+            let product = if HidD_GetProductString(
+                handle.0,
+                buf.as_mut_ptr() as *mut c_void,
+                (buf.len() * 2) as u32,
+            ) {
                 from_wide(&buf)
             } else {
                 String::new()
@@ -282,7 +323,13 @@ pub fn find_head_trackers() -> Vec<Candidate> {
 
 /// Sets the report interval (about 10 ms), full power and report-all-events in one go,
 /// grouped by report id, exactly as the Android Head Tracker protocol asks.
-fn configure(handle: HANDLE, ppd: PHIDP_PREPARSED_DATA, caps: &HIDP_CAPS, values: &[HIDP_VALUE_CAPS], buttons: &[HIDP_BUTTON_CAPS]) -> Result<(), String> {
+fn configure(
+    handle: HANDLE,
+    ppd: PHIDP_PREPARSED_DATA,
+    caps: &HIDP_CAPS,
+    values: &[HIDP_VALUE_CAPS],
+    buttons: &[HIDP_BUTTON_CAPS],
+) -> Result<(), String> {
     let len = caps.FeatureReportByteLength as usize;
     let mut reports: BTreeMap<u8, Vec<u8>> = BTreeMap::new();
     fn ensure(reports: &mut BTreeMap<u8, Vec<u8>>, id: u8, len: usize) -> &mut Vec<u8> {
@@ -306,13 +353,31 @@ fn configure(handle: HANDLE, ppd: PHIDP_PREPARSED_DATA, caps: &HIDP_CAPS, values
         if target_seconds > 0.020 || supported_high < 0.010 {
             target_seconds = supported_low;
         }
-        let target = ((target_seconds / scale).round() as i64).clamp(low as i64, high as i64) as i32;
-        let status = unsafe { HidP_SetScaledUsageValue(HidP_Feature, c.UsagePage, Some(c.LinkCollection), usage, target, ppd, report.as_mut_slice()) };
+        let target =
+            ((target_seconds / scale).round() as i64).clamp(low as i64, high as i64) as i32;
+        let status = unsafe {
+            HidP_SetScaledUsageValue(
+                HidP_Feature,
+                c.UsagePage,
+                Some(c.LinkCollection),
+                usage,
+                target,
+                ppd,
+                report.as_mut_slice(),
+            )
+        };
         if status != HIDP_STATUS_SUCCESS {
-            return Err(format!("could not encode the report interval (0x{:08X})", status.0));
+            return Err(format!(
+                "could not encode the report interval (0x{:08X})",
+                status.0
+            ));
         }
     }
-    for (usage, label) in [(TRANSPORT_ACL, "ACL transport"), (POWER_FULL, "full power"), (REPORTING_ALL_EVENTS, "all-events reporting")] {
+    for (usage, label) in [
+        (TRANSPORT_ACL, "ACL transport"),
+        (POWER_FULL, "full power"),
+        (REPORTING_ALL_EVENTS, "all-events reporting"),
+    ] {
         let mut exposed = false;
         for b in buttons {
             let (min, max) = button_range(b);
@@ -323,7 +388,18 @@ fn configure(handle: HANDLE, ppd: PHIDP_PREPARSED_DATA, caps: &HIDP_CAPS, values
             let report = ensure(&mut reports, b.ReportID, len);
             let mut u = usage;
             let mut count = 1u32;
-            let status = unsafe { hidp_set_usages(HidP_Feature, b.UsagePage, b.LinkCollection, &mut u, &mut count, ppd, report.as_mut_ptr(), report.len() as u32) };
+            let status = unsafe {
+                hidp_set_usages(
+                    HidP_Feature,
+                    b.UsagePage,
+                    b.LinkCollection,
+                    &mut u,
+                    &mut count,
+                    ppd,
+                    report.as_mut_ptr(),
+                    report.len() as u32,
+                )
+            };
             if status != HIDP_STATUS_SUCCESS {
                 return Err(format!("could not encode {} (0x{:08X})", label, status.0));
             }
@@ -337,8 +413,18 @@ fn configure(handle: HANDLE, ppd: PHIDP_PREPARSED_DATA, caps: &HIDP_CAPS, values
         return Err("the sensor offers no settings to write".into());
     }
     for (id, report) in reports.iter() {
-        if !unsafe { HidD_SetFeature(handle, report.as_ptr() as *const c_void, report.len() as u32) } {
-            return Err(format!("the sensor refused settings report {} (error {})", id, unsafe { GetLastError().0 }));
+        if !unsafe {
+            HidD_SetFeature(
+                handle,
+                report.as_ptr() as *const c_void,
+                report.len() as u32,
+            )
+        } {
+            return Err(format!(
+                "the sensor refused settings report {} (error {})",
+                id,
+                unsafe { GetLastError().0 }
+            ));
         }
     }
     Ok(())
@@ -346,13 +432,20 @@ fn configure(handle: HANDLE, ppd: PHIDP_PREPARSED_DATA, caps: &HIDP_CAPS, values
 
 /// Opens the sensor, switches it on and reads it on a new thread until `stop` is set or
 /// the device goes away. Each orientation reading is passed to `on_sample`.
-pub fn connect<F>(candidate: &Candidate, stop: Arc<AtomicBool>, mut on_sample: F) -> Result<std::thread::JoinHandle<()>, String>
+pub fn connect<F>(
+    candidate: &Candidate,
+    stop: Arc<AtomicBool>,
+    mut on_sample: F,
+) -> Result<std::thread::JoinHandle<()>, String>
 where
     F: FnMut(MotionSample) + Send + 'static,
 {
     let handle = open(&candidate.path, (GENERIC_READ | GENERIC_WRITE).0, true);
     if !handle.is_valid() {
-        return Err(format!("could not open the head tracker (error {})", unsafe { GetLastError().0 }));
+        return Err(format!(
+            "could not open the head tracker (error {})",
+            unsafe { GetLastError().0 }
+        ));
     }
     let mut ppd = PHIDP_PREPARSED_DATA::default();
     if !unsafe { HidD_GetPreparsedData(handle.0, &mut ppd) } {
@@ -376,14 +469,20 @@ where
             let mut report = vec![0u8; report_len.max(1)];
             let mut packed = Vec::new();
             let mut values = Vec::new();
-            let event = OwnedHandle(unsafe { CreateEventW(None, true, false, PCWSTR::null()) }.unwrap_or_default());
+            let event = OwnedHandle(
+                unsafe { CreateEventW(None, true, false, PCWSTR::null()) }.unwrap_or_default(),
+            );
             while !stop.load(Ordering::Relaxed) {
-                let mut ov = OVERLAPPED { hEvent: event.0, ..Default::default() };
+                let mut ov = OVERLAPPED {
+                    hEvent: event.0,
+                    ..Default::default()
+                };
                 unsafe {
                     let _ = ResetEvent(event.0);
                 }
                 let mut bytes = 0u32;
-                let read = unsafe { ReadFile(handle.0, Some(report.as_mut_slice()), None, Some(&mut ov)) };
+                let read =
+                    unsafe { ReadFile(handle.0, Some(report.as_mut_slice()), None, Some(&mut ov)) };
                 if let Err(e) = read {
                     if e.code() != ERROR_IO_PENDING.to_hresult() {
                         break;
@@ -430,11 +529,24 @@ where
                         continue;
                     }
                     let usage = value_usage(c);
-                    if usage == ROTATION || usage == ANGULAR_VELOCITY || usage == ANGULAR_VELOCITY_VECTOR {
+                    if usage == ROTATION
+                        || usage == ANGULAR_VELOCITY
+                        || usage == ANGULAR_VELOCITY_VECTOR
+                    {
                         let bytes_count = ((c.ReportCount as usize * c.BitSize as usize) + 7) / 8;
                         packed.clear();
                         packed.resize(bytes_count, 0u8);
-                        let status = unsafe { HidP_GetUsageValueArray(HidP_Input, c.UsagePage, Some(c.LinkCollection), usage, &mut packed, ppd.0, data) };
+                        let status = unsafe {
+                            HidP_GetUsageValueArray(
+                                HidP_Input,
+                                c.UsagePage,
+                                Some(c.LinkCollection),
+                                usage,
+                                &mut packed,
+                                ppd.0,
+                                data,
+                            )
+                        };
                         if status != HIDP_STATUS_SUCCESS {
                             continue;
                         }
@@ -451,13 +563,42 @@ where
                         }
                     } else if (ANGULAR_VELOCITY_X..=ANGULAR_VELOCITY_Z).contains(&usage) {
                         let mut scaled = 0i32;
-                        let value = if unsafe { HidP_GetScaledUsageValue(HidP_Input, c.UsagePage, Some(c.LinkCollection), usage, &mut scaled, ppd.0, data) } == HIDP_STATUS_SUCCESS {
+                        let value = if unsafe {
+                            HidP_GetScaledUsageValue(
+                                HidP_Input,
+                                c.UsagePage,
+                                Some(c.LinkCollection),
+                                usage,
+                                &mut scaled,
+                                ppd.0,
+                                data,
+                            )
+                        } == HIDP_STATUS_SUCCESS
+                        {
                             Some(scaled as f64)
                         } else {
                             let mut raw = 0u32;
-                            if unsafe { HidP_GetUsageValue(HidP_Input, c.UsagePage, Some(c.LinkCollection), usage, &mut raw, ppd.0, data) } == HIDP_STATUS_SUCCESS {
+                            if unsafe {
+                                HidP_GetUsageValue(
+                                    HidP_Input,
+                                    c.UsagePage,
+                                    Some(c.LinkCollection),
+                                    usage,
+                                    &mut raw,
+                                    ppd.0,
+                                    data,
+                                )
+                            } == HIDP_STATUS_SUCCESS
+                            {
                                 let v = sign_extend(raw, c.BitSize, c.LogicalMin);
-                                Some(descriptor_scale(v, c.LogicalMin, c.LogicalMax, c.PhysicalMin, c.PhysicalMax, decode_unit_exponent(c.UnitsExp)))
+                                Some(descriptor_scale(
+                                    v,
+                                    c.LogicalMin,
+                                    c.LogicalMax,
+                                    c.PhysicalMin,
+                                    c.PhysicalMax,
+                                    decode_unit_exponent(c.UnitsExp),
+                                ))
                             } else {
                                 None
                             }

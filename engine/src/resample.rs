@@ -32,7 +32,11 @@ impl SincTable {
     /// frequency (1.0 = no extra filtering).
     pub fn new(half: usize, cutoff: f64) -> Self {
         let half = half.clamp(2, MAX_HALF);
-        let cutoff = if cutoff.is_finite() { cutoff.clamp(0.05, 1.0) } else { 1.0 };
+        let cutoff = if cutoff.is_finite() {
+            cutoff.clamp(0.05, 1.0)
+        } else {
+            1.0
+        };
         let taps = 2 * half;
         let mut coef = vec![0f32; (PHASES + 1) * taps].into_boxed_slice();
         for p in 0..=PHASES {
@@ -44,8 +48,16 @@ impl SincTable {
                 let k = j as i64 - (half as i64 - 1);
                 let d = t - k as f64;
                 let x = cutoff * d;
-                let sinc = if x.abs() < 1e-12 { 1.0 } else { (PI * x).sin() / (PI * x) };
-                let w = if d.abs() >= half as f64 { 0.0 } else { 0.5 + 0.5 * (PI * d / half as f64).cos() };
+                let sinc = if x.abs() < 1e-12 {
+                    1.0
+                } else {
+                    (PI * x).sin() / (PI * x)
+                };
+                let w = if d.abs() >= half as f64 {
+                    0.0
+                } else {
+                    0.5 + 0.5 * (PI * d / half as f64).cos()
+                };
                 *v = sinc * w;
                 sum += *v;
             }
@@ -105,7 +117,11 @@ mod tests {
 
     #[test]
     fn every_phase_has_unity_gain() {
-        for table in [SincTable::new(8, 1.0), SincTable::for_ratio(2.0), SincTable::for_ratio(4.0)] {
+        for table in [
+            SincTable::new(8, 1.0),
+            SincTable::for_ratio(2.0),
+            SincTable::for_ratio(4.0),
+        ] {
             let taps = 2 * table.half;
             for p in 0..=PHASES {
                 let s: f32 = table.coef[p * taps..(p + 1) * taps].iter().sum();

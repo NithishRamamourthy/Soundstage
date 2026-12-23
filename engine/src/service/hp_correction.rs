@@ -46,7 +46,12 @@ pub struct HeadphoneCorrectionConfig {
 
 impl Default for HeadphoneCorrectionConfig {
     fn default() -> Self {
-        HeadphoneCorrectionConfig { version: CONFIG_VERSION, model: AUTO.into(), models: BTreeMap::new(), extra: Map::new() }
+        HeadphoneCorrectionConfig {
+            version: CONFIG_VERSION,
+            model: AUTO.into(),
+            models: BTreeMap::new(),
+            extra: Map::new(),
+        }
     }
 }
 
@@ -68,7 +73,15 @@ pub fn check_choice(choice: &str) -> Result<String, String> {
     match table_model(c) {
         // a model id, not a sentence that happens to contain one
         Some(id) if c.chars().count() <= 16 => Ok(id),
-        _ => Err(format!("\"{}\" is not a model Soundstage can correct; choose auto, none, {}", short(c), correction::MODELS.iter().map(|m| m.id).collect::<Vec<_>>().join(", "))),
+        _ => Err(format!(
+            "\"{}\" is not a model Soundstage can correct; choose auto, none, {}",
+            short(c),
+            correction::MODELS
+                .iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
     }
 }
 
@@ -149,11 +162,19 @@ pub fn detect(output_name: Option<&str>, headset: Option<(&Model, &str)>) -> Opt
     if let Some(name) = output_name {
         let m = models::detect(name);
         if m.in_table() {
-            return Some(Detection { model: m.id().to_string(), from: "output", name: name.to_string() });
+            return Some(Detection {
+                model: m.id().to_string(),
+                from: "output",
+                name: name.to_string(),
+            });
         }
     }
     let (m, name) = headset?;
-    m.in_table().then(|| Detection { model: m.id().to_string(), from: "headphones", name: name.to_string() })
+    m.in_table().then(|| Detection {
+        model: m.id().to_string(),
+        from: "headphones",
+        name: name.to_string(),
+    })
 }
 
 /// What the connected headphones report about their own sound, as far as this model's
@@ -182,18 +203,35 @@ impl HeadsetSound {
 /// Builds the headset view from a snapshot, reading the noise mode and EQ only where the
 /// capability table enables them on this model (supported, or not verified and the user
 /// allowed unverified controls) and the headset answered.
-pub fn headset_sound(model: &Model, s: &crate::hal::DeviceSnapshot, allow_unverified: bool) -> HeadsetSound {
+pub fn headset_sound(
+    model: &Model,
+    s: &crate::hal::DeviceSnapshot,
+    allow_unverified: bool,
+) -> HeadsetSound {
     use crate::hal::capabilities::gate;
     use crate::hal::models::Feature;
-    let mut out = HeadsetSound { model: Some(model.id().to_string()), ..Default::default() };
+    let mut out = HeadsetSound {
+        model: Some(model.id().to_string()),
+        ..Default::default()
+    };
     match gate(model, Feature::NoiseControl, allow_unverified) {
         Ok(()) if s.noise.supported => out.noise = Some(s.noise.mode.code()),
-        Ok(()) => out.noise_unreadable = Some("The headphones did not report their noise control mode.".into()),
+        Ok(()) => {
+            out.noise_unreadable =
+                Some("The headphones did not report their noise control mode.".into())
+        }
         Err(why) => out.noise_unreadable = Some(why),
     }
     if gate(model, Feature::Equalizer, allow_unverified).is_ok() && s.eq.supported {
-        let name = s.eq.presets.iter().find(|p| p.value == s.eq.preset).map(|p| p.name.clone());
-        let off = name.as_deref().map(|n| n.eq_ignore_ascii_case("Off")).unwrap_or(false);
+        let name =
+            s.eq.presets
+                .iter()
+                .find(|p| p.value == s.eq.preset)
+                .map(|p| p.name.clone());
+        let off = name
+            .as_deref()
+            .map(|n| n.eq_ignore_ascii_case("Off"))
+            .unwrap_or(false);
         let centred = !s.eq.bands.is_empty() && s.eq.bands.iter().all(|b| *b == s.eq.centre);
         out.eq_flat = Some(off || centred);
         out.eq_preset = name;
@@ -211,7 +249,12 @@ fn noise_label(code: &str) -> &'static str {
 
 /// The notes the Calibration page shows next to the correction in use. They say what
 /// cannot be checked or does not match, never that a mode is compensated without data.
-pub fn notes(applied: Option<&Correction>, effective: Option<&str>, headset: &HeadsetSound, processing_on: bool) -> Vec<String> {
+pub fn notes(
+    applied: Option<&Correction>,
+    effective: Option<&str>,
+    headset: &HeadsetSound,
+    processing_on: bool,
+) -> Vec<String> {
     let mut out = Vec::new();
     let Some(c) = applied else { return out };
     if !processing_on {
@@ -266,7 +309,12 @@ impl StateView<'_> {
         let detected_id = self.detected.map(|d| d.model.as_str());
         let effective = cfg.effective(detected_id);
         let applied = cfg.applied(detected_id);
-        let mut notes = notes(applied, effective.as_deref(), self.headset, self.processing_on);
+        let mut notes = notes(
+            applied,
+            effective.as_deref(),
+            self.headset,
+            self.processing_on,
+        );
         if self.defaults_on && applied.is_some() {
             notes.insert(0, "Soundstage defaults are on, so no correction plays. Your corrections and choices are kept and come back when you switch the defaults off.".into());
         }
@@ -324,14 +372,23 @@ mod tests {
     #[test]
     fn auto_follows_the_detected_model_and_a_hand_choice_wins() {
         let mut c = with(&[("WH-1000XM5", true), ("WH-1000XM4", false)]);
-        assert_eq!(c.effective(Some("WH-1000XM5")).as_deref(), Some("WH-1000XM5"));
+        assert_eq!(
+            c.effective(Some("WH-1000XM5")).as_deref(),
+            Some("WH-1000XM5")
+        );
         assert!(c.applied(Some("WH-1000XM5")).is_some());
         assert!(c.applied(Some("WH-1000XM4")).is_none(), "switched off");
-        assert!(c.applied(Some("WH-1000XM6")).is_none(), "no correction imported");
+        assert!(
+            c.applied(Some("WH-1000XM6")).is_none(),
+            "no correction imported"
+        );
         assert!(c.applied(None).is_none());
         c.model = "WH-1000XM5".into();
         assert!(c.manual());
-        assert!(c.applied(Some("WH-1000XM6")).is_some(), "the hand choice wins over detection");
+        assert!(
+            c.applied(Some("WH-1000XM6")).is_some(),
+            "the hand choice wins over detection"
+        );
         assert!(c.applied(None).is_some());
         c.model = NONE.into();
         assert!(c.applied(Some("WH-1000XM5")).is_none());
@@ -342,10 +399,21 @@ mod tests {
         let xm4 = Model::Wh1000Xm4;
         let d = detect(Some("Headphones (WH-1000XM5)"), Some((&xm4, "WH-1000XM4"))).unwrap();
         assert_eq!((d.model.as_str(), d.from), ("WH-1000XM5", "output"));
-        let d = detect(Some("Speakers (Realtek(R) Audio)"), Some((&xm4, "WH-1000XM4"))).unwrap();
+        let d = detect(
+            Some("Speakers (Realtek(R) Audio)"),
+            Some((&xm4, "WH-1000XM4")),
+        )
+        .unwrap();
         assert_eq!((d.model.as_str(), d.from), ("WH-1000XM4", "headphones"));
-        assert!(detect(Some("Headphones (WF-1000XM5)"), None).is_none(), "not a table model");
-        assert!(detect(None, Some((&Model::OtherSony("WF-1000XM5".into()), "WF-1000XM5"))).is_none());
+        assert!(
+            detect(Some("Headphones (WF-1000XM5)"), None).is_none(),
+            "not a table model"
+        );
+        assert!(detect(
+            None,
+            Some((&Model::OtherSony("WF-1000XM5".into()), "WF-1000XM5"))
+        )
+        .is_none());
         assert!(detect(None, None).is_none());
     }
 
@@ -366,14 +434,19 @@ mod tests {
         let mut bad = parse(PARAMETRIC, "x").unwrap();
         bad.filters[0].q = 0.0;
         c.models.insert("WH-1000XM4".into(), bad);
-        c.models.insert("\u{7}".into(), parse(PARAMETRIC, "x").unwrap());
+        c.models
+            .insert("\u{7}".into(), parse(PARAMETRIC, "x").unwrap());
         c.model = "speakers".into();
         c.version = 0;
         assert!(c.sanitize());
         assert_eq!(c.model, "auto");
         assert_eq!(c.version, CONFIG_VERSION);
         let keys: Vec<&str> = c.models.keys().map(String::as_str).collect();
-        assert_eq!(keys, vec!["WH-1000XM5", "WH-1000XM9"], "canonical id, invalid ones dropped, a future model kept");
+        assert_eq!(
+            keys,
+            vec!["WH-1000XM5", "WH-1000XM9"],
+            "canonical id, invalid ones dropped, a future model kept"
+        );
         assert!(!c.sanitize(), "a clean config stays as it is");
         // a future model is never applied, even chosen by hand (a choice must be a table model)
         c.model = "WH-1000XM9".into();
@@ -386,7 +459,15 @@ mod tests {
     }
 
     fn headset(model: &str, noise: Option<&'static str>, flat: Option<bool>) -> HeadsetSound {
-        HeadsetSound { model: Some(model.into()), noise, noise_unreadable: noise.is_none().then(|| "Not verified on this model.".to_string()), eq_flat: flat, eq_preset: flat.map(|f| if f { "Off".into() } else { "Heavy".into() }) }
+        HeadsetSound {
+            model: Some(model.into()),
+            noise,
+            noise_unreadable: noise
+                .is_none()
+                .then(|| "Not verified on this model.".to_string()),
+            eq_flat: flat,
+            eq_preset: flat.map(|f| if f { "Off".into() } else { "Heavy".into() }),
+        }
     }
 
     #[test]
@@ -397,14 +478,51 @@ mod tests {
         let n = notes(Some(&c), Some("WH-1000XM6"), &none, true);
         assert!(n.len() == 1 && n[0].contains("have not said"), "{:?}", n);
         c.measured_mode = MeasuredMode::NoiseCancelling;
-        assert!(notes(Some(&c), Some("WH-1000XM6"), &headset("WH-1000XM6", Some("nc"), Some(true)), true).is_empty(), "matching mode and flat EQ: nothing to say");
-        let n = notes(Some(&c), Some("WH-1000XM6"), &headset("WH-1000XM6", Some("ambient"), Some(false)), true);
-        assert!(n.iter().any(|t| t.contains("set to ambient sound on")) && n.iter().any(|t| t.contains("Heavy")), "{:?}", n);
-        let n = notes(Some(&c), Some("WH-1000XM5"), &headset("WH-1000XM5", None, None), true);
-        assert!(n.len() == 1 && n[0].contains("cannot read") && n[0].contains("Not verified"), "{:?}", n);
+        assert!(
+            notes(
+                Some(&c),
+                Some("WH-1000XM6"),
+                &headset("WH-1000XM6", Some("nc"), Some(true)),
+                true
+            )
+            .is_empty(),
+            "matching mode and flat EQ: nothing to say"
+        );
+        let n = notes(
+            Some(&c),
+            Some("WH-1000XM6"),
+            &headset("WH-1000XM6", Some("ambient"), Some(false)),
+            true,
+        );
+        assert!(
+            n.iter().any(|t| t.contains("set to ambient sound on"))
+                && n.iter().any(|t| t.contains("Heavy")),
+            "{:?}",
+            n
+        );
+        let n = notes(
+            Some(&c),
+            Some("WH-1000XM5"),
+            &headset("WH-1000XM5", None, None),
+            true,
+        );
+        assert!(
+            n.len() == 1 && n[0].contains("cannot read") && n[0].contains("Not verified"),
+            "{:?}",
+            n
+        );
         // another model connected than the one corrected: its mode is not compared
-        let n = notes(Some(&c), Some("WH-1000XM4"), &headset("WH-1000XM6", Some("ambient"), Some(false)), true);
-        assert!(n.len() == 1 && n[0].contains("fits only that mode"), "{:?}", n);
+        let n = notes(
+            Some(&c),
+            Some("WH-1000XM4"),
+            &headset("WH-1000XM6", Some("ambient"), Some(false)),
+            true,
+        );
+        assert!(
+            n.len() == 1 && n[0].contains("fits only that mode"),
+            "{:?}",
+            n
+        );
         c.measured_mode = MeasuredMode::Wired;
         assert!(notes(Some(&c), Some("WH-1000XM6"), &none, true)[0].contains("cable"));
         assert!(notes(Some(&c), Some("WH-1000XM6"), &none, false)[0].contains("switched off"));
@@ -414,13 +532,35 @@ mod tests {
     fn headset_sound_respects_the_capability_table() {
         use crate::hal::{DeviceSnapshot, EqPreset, EqState, NoiseMode, NoiseState};
         let s = DeviceSnapshot {
-            noise: NoiseState { supported: true, mode: NoiseMode::Ambient, ..Default::default() },
-            eq: EqState { supported: true, preset: 0x30, bands: vec![6, 8, 6], centre: 6, presets: vec![EqPreset { value: 0, name: "Off".into() }, EqPreset { value: 0x30, name: "Heavy".into() }] },
+            noise: NoiseState {
+                supported: true,
+                mode: NoiseMode::Ambient,
+                ..Default::default()
+            },
+            eq: EqState {
+                supported: true,
+                preset: 0x30,
+                bands: vec![6, 8, 6],
+                centre: 6,
+                presets: vec![
+                    EqPreset {
+                        value: 0,
+                        name: "Off".into(),
+                    },
+                    EqPreset {
+                        value: 0x30,
+                        name: "Heavy".into(),
+                    },
+                ],
+            },
             ..Default::default()
         };
         let xm6 = headset_sound(&Model::Wh1000Xm6, &s, false);
         assert_eq!(xm6.noise, Some("ambient"));
-        assert_eq!((xm6.eq_flat, xm6.eq_preset.as_deref()), (Some(false), Some("Heavy")));
+        assert_eq!(
+            (xm6.eq_flat, xm6.eq_preset.as_deref()),
+            (Some(false), Some("Heavy"))
+        );
         // the XM5's controls are not verified: nothing is read unless the user allowed it
         let xm5 = headset_sound(&Model::Wh1000Xm5, &s, false);
         assert!(xm5.noise.is_none() && xm5.eq_flat.is_none());
@@ -429,33 +569,80 @@ mod tests {
         assert_eq!(xm5.noise, Some("ambient"));
         let mut flat = s.clone();
         flat.eq.preset = 0;
-        assert_eq!(headset_sound(&Model::Wh1000Xm6, &flat, false).eq_flat, Some(true));
+        assert_eq!(
+            headset_sound(&Model::Wh1000Xm6, &flat, false).eq_flat,
+            Some(true)
+        );
     }
 
     #[test]
     fn state_lists_every_model_and_says_no_data_is_built_in() {
         let cfg = with(&[("WH-1000XM5", true)]);
-        let det = Detection { model: "WH-1000XM5".into(), from: "output", name: "Headphones (WH-1000XM5)".into() };
+        let det = Detection {
+            model: "WH-1000XM5".into(),
+            from: "output",
+            name: "Headphones (WH-1000XM5)".into(),
+        };
         let hs = HeadsetSound::default();
-        let v = StateView { config: &cfg, detected: Some(&det), headset: &hs, processing_on: true, compare: false, defaults_on: false }.to_json();
+        let v = StateView {
+            config: &cfg,
+            detected: Some(&det),
+            headset: &hs,
+            processing_on: true,
+            compare: false,
+            defaults_on: false,
+        }
+        .to_json();
         assert_eq!(v["effective"], "WH-1000XM5");
         assert_eq!(v["active"], true);
         let models = v["models"].as_array().unwrap();
         assert_eq!(models.len(), 3);
         for m in models {
             assert_eq!(m["builtIn"], false);
-            assert!(m["note"].as_str().unwrap().contains("No shareable measurement"));
+            assert!(m["note"]
+                .as_str()
+                .unwrap()
+                .contains("No shareable measurement"));
         }
         let xm5 = models.iter().find(|m| m["id"] == "WH-1000XM5").unwrap();
         assert_eq!(xm5["correction"]["format"], "ParametricEQ");
         assert_eq!(xm5["correction"]["filters"].as_array().unwrap().len(), 4);
         assert_eq!(xm5["correction"]["curve"].as_array().unwrap().len(), 48);
-        let v = StateView { config: &cfg, detected: Some(&det), headset: &hs, processing_on: true, compare: true, defaults_on: false }.to_json();
+        let v = StateView {
+            config: &cfg,
+            detected: Some(&det),
+            headset: &hs,
+            processing_on: true,
+            compare: true,
+            defaults_on: false,
+        }
+        .to_json();
         assert_eq!(v["active"], false);
         // "Use Soundstage defaults": not applied, kept, and said so
-        let v = StateView { config: &cfg, detected: Some(&det), headset: &hs, processing_on: true, compare: false, defaults_on: true }.to_json();
-        assert_eq!((v["active"].clone(), v["defaultsOn"].clone()), (json!(false), json!(true)));
-        assert!(v["notes"][0].as_str().unwrap().contains("Soundstage defaults are on"));
-        assert!(v["models"].as_array().unwrap().iter().any(|m| !m["correction"].is_null()), "the correction is still listed");
+        let v = StateView {
+            config: &cfg,
+            detected: Some(&det),
+            headset: &hs,
+            processing_on: true,
+            compare: false,
+            defaults_on: true,
+        }
+        .to_json();
+        assert_eq!(
+            (v["active"].clone(), v["defaultsOn"].clone()),
+            (json!(false), json!(true))
+        );
+        assert!(v["notes"][0]
+            .as_str()
+            .unwrap()
+            .contains("Soundstage defaults are on"));
+        assert!(
+            v["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| !m["correction"].is_null()),
+            "the correction is still listed"
+        );
     }
 }

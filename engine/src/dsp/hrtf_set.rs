@@ -16,8 +16,8 @@ static PACK: &[u8] = include_bytes!("../../../src/Soundstage.Engine/Assets/mit_k
 
 struct Ring {
     elevation: f64,
-    az: Vec<f64>,       // ascending, 0..180 (right-hand side; the left is mirrored)
-    l: Vec<Vec<f32>>,   // aligned, time-reversed responses
+    az: Vec<f64>,     // ascending, 0..180 (right-hand side; the left is mirrored)
+    l: Vec<Vec<f32>>, // aligned, time-reversed responses
     r: Vec<Vec<f32>>,
     delay_l: Vec<f32>,
     delay_r: Vec<f32>,
@@ -206,7 +206,11 @@ pub struct PackInfo {
 /// response's content is checked by `HrtfSet::load`.
 pub fn inspect(bytes: &[u8]) -> Result<PackInfo, String> {
     if bytes.len() as u64 > MAX_PACK_BYTES {
-        return Err(format!("The file is too large for an ear profile ({} bytes; the limit is {}).", bytes.len(), MAX_PACK_BYTES));
+        return Err(format!(
+            "The file is too large for an ear profile ({} bytes; the limit is {}).",
+            bytes.len(),
+            MAX_PACK_BYTES
+        ));
     }
     let mut br = Reader { b: bytes, p: 0 };
     if br.take(4)? != b"SSHR" {
@@ -214,19 +218,31 @@ pub fn inspect(bytes: &[u8]) -> Result<PackInfo, String> {
     }
     let version = br.u16()?;
     if version != FORMAT_VERSION {
-        return Err(format!("Unsupported pack format version {} (this engine reads version {}).", version, FORMAT_VERSION));
+        return Err(format!(
+            "Unsupported pack format version {} (this engine reads version {}).",
+            version, FORMAT_VERSION
+        ));
     }
     let rate = br.u32()?;
     if !(22050..=192000).contains(&rate) {
-        return Err(format!("Unsupported measurement sample rate {} Hz (22050 to 192000 accepted).", rate));
+        return Err(format!(
+            "Unsupported measurement sample rate {} Hz (22050 to 192000 accepted).",
+            rate
+        ));
     }
     let taps = br.u16()? as usize;
     if !(16..=2048).contains(&taps) {
-        return Err(format!("Unsupported response length {} samples (16 to 2048 accepted).", taps));
+        return Err(format!(
+            "Unsupported response length {} samples (16 to 2048 accepted).",
+            taps
+        ));
     }
     let ring_count = br.u16()? as usize;
     if ring_count == 0 || ring_count > 181 {
-        return Err(format!("Unsupported number of elevation rings: {}.", ring_count));
+        return Err(format!(
+            "Unsupported number of elevation rings: {}.",
+            ring_count
+        ));
     }
     let mut elevations: Vec<i32> = Vec::with_capacity(ring_count);
     let mut directions = 0u32;
@@ -234,7 +250,10 @@ pub fn inspect(bytes: &[u8]) -> Result<PackInfo, String> {
     for _ in 0..ring_count {
         let el = br.i16()? as i32;
         if !(-90..=90).contains(&el) {
-            return Err(format!("Ring elevation {} is outside -90 to 90 degrees.", el));
+            return Err(format!(
+                "Ring elevation {} is outside -90 to 90 degrees.",
+                el
+            ));
         }
         if elevations.contains(&el) {
             return Err(format!("Elevation {} appears twice.", el));
@@ -249,7 +268,10 @@ pub fn inspect(bytes: &[u8]) -> Result<PackInfo, String> {
         for i in 0..n {
             let az = br.u16()?;
             if az > 180 || az as i32 <= last {
-                return Err(format!("Ring {}: azimuths must rise from 0 to 180 degrees (found {} after {}).", el, az, last));
+                return Err(format!(
+                    "Ring {}: azimuths must rise from 0 to 180 degrees (found {} after {}).",
+                    el, az, last
+                ));
             }
             if i == 0 {
                 first = az;
@@ -258,12 +280,18 @@ pub fn inspect(bytes: &[u8]) -> Result<PackInfo, String> {
             br.take(taps * 4)?;
         }
         directions += n as u32;
-        if horizontal.map(|(e, _, _)| el.abs() < e.abs()).unwrap_or(true) {
+        if horizontal
+            .map(|(e, _, _)| el.abs() < e.abs())
+            .unwrap_or(true)
+        {
             horizontal = Some((el, first, n));
         }
     }
     if br.p != bytes.len() {
-        return Err(format!("{} unexpected bytes after the last response.", bytes.len() - br.p));
+        return Err(format!(
+            "{} unexpected bytes after the last response.",
+            bytes.len() - br.p
+        ));
     }
     let (el, first, n) = horizontal.unwrap_or((0, 0, 0));
     if first != 0 || n < 3 {
@@ -286,32 +314,57 @@ static USER_DIR: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 /// Where the bundled ear profiles live: the `ear-profiles` folder next to the engine.
 /// The self-test points this at the repository's copy instead.
 pub fn set_profile_dir(dir: Option<PathBuf>) {
-    *PROFILE_DIR.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()) = dir;
+    *PROFILE_DIR
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = dir;
 }
 
 fn profile_dir() -> Option<PathBuf> {
-    let set = PROFILE_DIR.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()).clone();
-    set.or_else(|| std::env::current_exe().ok()?.parent().map(|p| p.join("ear-profiles")))
+    let set = PROFILE_DIR
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    set.or_else(|| {
+        std::env::current_exe()
+            .ok()?
+            .parent()
+            .map(|p| p.join("ear-profiles"))
+    })
 }
 
 /// Overrides where imported profiles are kept (tests use a temporary folder).
 pub fn set_user_profile_dir(dir: Option<PathBuf>) {
-    *USER_DIR.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()) = dir;
+    *USER_DIR
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = dir;
 }
 
 /// Where imported profiles are kept: %AppData%\Soundstage\ear-profiles (next to
 /// settings.json; ~/.config/Soundstage/ear-profiles where APPDATA is not set).
 pub fn user_profile_dir() -> Option<PathBuf> {
-    let set = USER_DIR.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let set = USER_DIR
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     set.or_else(|| {
-        let base = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        let base = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
         Some(base.join("Soundstage").join("ear-profiles"))
     })
 }
 
 /// A plain pack file name inside a folder, never a path out of it.
 pub fn is_plain_pack_name(file: &str) -> bool {
-    !file.is_empty() && file.ends_with(".hrir") && !file.contains(['/', '\\', ':']) && !file.starts_with('.') && file.len() <= 96
+    !file.is_empty()
+        && file.ends_with(".hrir")
+        && !file.contains(['/', '\\', ':'])
+        && !file.starts_with('.')
+        && file.len() <= 96
 }
 
 /// Interaural time difference of the built-in MIT KEMAR set at 90 degrees.
@@ -320,7 +373,15 @@ pub const BUILT_IN_ITD_US: u32 = 709;
 fn built_in_info() -> ProfileInfo {
     static INFO: OnceLock<(PackInfo, String)> = OnceLock::new();
     let (pack, sha) = INFO.get_or_init(|| {
-        let pack = inspect(PACK).unwrap_or(PackInfo { format_version: FORMAT_VERSION, sample_rate: 44100, taps: 0, rings: 0, directions: 0, min_elevation: 0, max_elevation: 0 });
+        let pack = inspect(PACK).unwrap_or(PackInfo {
+            format_version: FORMAT_VERSION,
+            sample_rate: 44100,
+            taps: 0,
+            rings: 0,
+            directions: 0,
+            min_elevation: 0,
+            max_elevation: 0,
+        });
         (pack, super::sha256::hex(PACK))
     });
     ProfileInfo {
@@ -356,17 +417,36 @@ fn built_in_info() -> ProfileInfo {
 /// work; entries without an id, a name or a plain `.hrir` file name are skipped.
 fn read_index(dir: &Path, origin: Origin) -> Vec<ProfileInfo> {
     let mut out = Vec::new();
-    let Ok(text) = std::fs::read_to_string(dir.join("index.json")) else { return out };
-    let Ok(index) = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) else { return out };
+    let Ok(text) = std::fs::read_to_string(dir.join("index.json")) else {
+        return out;
+    };
+    let Ok(index) = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}'))
+    else {
+        return out;
+    };
     let folder_source = index.get("source").and_then(|v| v.as_str()).unwrap_or("");
-    for p in index.get("profiles").and_then(|v| v.as_array()).into_iter().flatten() {
+    for p in index
+        .get("profiles")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+    {
         let text = |k: &str| p.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let num = |k: &str| p.get(k).and_then(|v| v.as_u64()).unwrap_or(0).min(u32::MAX as u64) as u32;
+        let num = |k: &str| {
+            p.get(k)
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0)
+                .min(u32::MAX as u64) as u32
+        };
         let (id, name, file) = (text("id"), text("name"), text("file"));
         if id.is_empty() || name.is_empty() || !is_plain_pack_name(&file) {
             continue;
         }
-        let sha = p.get("sha256").and_then(|v| v.as_str()).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).map(|h| h.to_ascii_lowercase());
+        let sha = p
+            .get("sha256")
+            .and_then(|v| v.as_str())
+            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(|h| h.to_ascii_lowercase());
         let attribution = text("attribution");
         out.push(ProfileInfo {
             source: text("source"),
@@ -374,21 +454,36 @@ fn read_index(dir: &Path, origin: Origin) -> Vec<ProfileInfo> {
             subject: text("subject"),
             licence: text("licence"),
             source_url: text("sourceUrl"),
-            attribution: if attribution.is_empty() { folder_source.to_string() } else { attribution },
+            attribution: if attribution.is_empty() {
+                folder_source.to_string()
+            } else {
+                attribution
+            },
             sample_rate: num("sampleRate"),
             rings: num("rings"),
             directions: num("directions"),
             taps: num("taps"),
             version: num("version").max(1),
-            format_version: p.get("formatVersion").and_then(|v| v.as_u64()).unwrap_or(FORMAT_VERSION as u64).min(u16::MAX as u64) as u16,
+            format_version: p
+                .get("formatVersion")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(FORMAT_VERSION as u64)
+                .min(u16::MAX as u64) as u16,
             sha256: sha,
             kind: text("kind"),
             // Only the bundled list marks the starter set.
-            recommended: origin != Origin::User && p.get("recommended").and_then(|v| v.as_bool()).unwrap_or(false),
+            recommended: origin != Origin::User
+                && p.get("recommended")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
             itd_us: num("itdUs"),
             measured_rate: num("measuredRate"),
             measured_directions: num("measuredDirections"),
-            distance_m: p.get("distanceM").and_then(|v| v.as_f64()).filter(|d| d.is_finite() && *d >= 0.0).unwrap_or(0.0),
+            distance_m: p
+                .get("distanceM")
+                .and_then(|v| v.as_f64())
+                .filter(|d| d.is_finite() && *d >= 0.0)
+                .unwrap_or(0.0),
             origin,
             file: Some(dir.join(&file)),
             id,
@@ -420,27 +515,43 @@ pub fn profiles() -> Vec<ProfileInfo> {
 
 /// The user's imported profiles only.
 pub fn user_profiles() -> Vec<ProfileInfo> {
-    user_profile_dir().map(|d| read_index(&d, Origin::User)).unwrap_or_default()
+    user_profile_dir()
+        .map(|d| read_index(&d, Origin::User))
+        .unwrap_or_default()
 }
 
 /// The display name of a profile, or of the built-in one if `id` is unknown.
 pub fn profile_name(id: &str) -> String {
     let list = profiles();
-    list.iter().find(|p| p.id == id).unwrap_or(&list[0]).name.clone()
+    list.iter()
+        .find(|p| p.id == id)
+        .unwrap_or(&list[0])
+        .name
+        .clone()
 }
 
 /// The pack bytes of an installed profile, checked against its recorded checksum.
 pub fn profile_bytes(info: &ProfileInfo) -> Result<std::borrow::Cow<'static, [u8]>, String> {
-    let Some(path) = info.path() else { return Ok(std::borrow::Cow::Borrowed(PACK)) };
-    let meta = std::fs::metadata(path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
+    let Some(path) = info.path() else {
+        return Ok(std::borrow::Cow::Borrowed(PACK));
+    };
+    let meta =
+        std::fs::metadata(path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
     if meta.len() > MAX_PACK_BYTES {
-        return Err(format!("{} is too large for an ear profile", path.display()));
+        return Err(format!(
+            "{} is too large for an ear profile",
+            path.display()
+        ));
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
     if let Some(want) = &info.sha256 {
         let got = super::sha256::hex(&bytes);
         if &got != want {
-            return Err(format!("ear profile \"{}\" failed its checksum (the file is damaged or was changed)", info.id));
+            return Err(format!(
+                "ear profile \"{}\" failed its checksum (the file is damaged or was changed)",
+                info.id
+            ));
         }
     }
     Ok(std::borrow::Cow::Owned(bytes))
@@ -456,11 +567,23 @@ impl HrtfSet {
         let info = if id == BUILT_IN {
             built_in_info()
         } else {
-            profiles().into_iter().find(|p| p.id == id).ok_or_else(|| format!("ear profile \"{}\" is not installed", id))?
+            profiles()
+                .into_iter()
+                .find(|p| p.id == id)
+                .ok_or_else(|| format!("ear profile \"{}\" is not installed", id))?
         };
-        let key: Key = (id.to_string(), info.sha256.clone().unwrap_or_default(), sample_rate);
+        let key: Key = (
+            id.to_string(),
+            info.sha256.clone().unwrap_or_default(),
+            sample_rate,
+        );
         let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
-        if let Some((_, set)) = cache.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key) {
+        if let Some((_, set)) = cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(k, _)| *k == key)
+        {
             return Ok(set.clone());
         }
         // Load outside the lock: the audio thread never takes it, but other loads may.
@@ -526,7 +649,11 @@ impl HrtfSet {
         if rings.is_empty() {
             return Err("The HRTF data is empty.".into());
         }
-        rings.sort_by(|a, b| a.elevation.partial_cmp(&b.elevation).unwrap_or(std::cmp::Ordering::Equal));
+        rings.sort_by(|a, b| {
+            a.elevation
+                .partial_cmp(&b.elevation)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
 
         // Normalize so a source straight ahead has unity broadband gain, and make the
         // smallest delay zero.
@@ -554,15 +681,34 @@ impl HrtfSet {
         // 0.7 ms at most); such a pack would also overrun the renderer's delay lines.
         let max_delay = MAX_ONSET_SPREAD_S * sample_rate as f64;
         for ring in &rings {
-            let finite = ring.l.iter().chain(ring.r.iter()).all(|h| h.iter().all(|v| v.is_finite()));
+            let finite = ring
+                .l
+                .iter()
+                .chain(ring.r.iter())
+                .all(|h| h.iter().all(|v| v.is_finite()));
             if !finite || !norm.is_finite() {
                 return Err("The HRTF data produced non-finite values.".into());
             }
-            if ring.delay_l.iter().chain(ring.delay_r.iter()).any(|&d| !d.is_finite() || d as f64 > max_delay) {
-                return Err(format!("Ring {}: response onsets are spread over more than {} ms.", ring.elevation, MAX_ONSET_SPREAD_S * 1000.0));
+            if ring
+                .delay_l
+                .iter()
+                .chain(ring.delay_r.iter())
+                .any(|&d| !d.is_finite() || d as f64 > max_delay)
+            {
+                return Err(format!(
+                    "Ring {}: response onsets are spread over more than {} ms.",
+                    ring.elevation,
+                    MAX_ONSET_SPREAD_S * 1000.0
+                ));
             }
         }
-        let mut set = HrtfSet { rings, taps, sample_rate, pre_roll, front_delay: 0.0 };
+        let mut set = HrtfSet {
+            rings,
+            taps,
+            sample_rate,
+            pre_roll,
+            front_delay: 0.0,
+        };
         let (mut h_l, mut h_r) = (vec![0f32; taps], vec![0f32; taps]);
         let (dl, dr) = set.interpolate(0.0, 0.0, &mut h_l, &mut h_r);
         set.front_delay = dl.min(dr).max(0.0);
@@ -571,7 +717,13 @@ impl HrtfSet {
 
     /// Writes the (time-reversed) left and right responses for a direction in the head's
     /// frame, and returns each ear's delay in samples.
-    pub fn interpolate(&self, az_deg: f64, el_deg: f64, h_l: &mut [f32], h_r: &mut [f32]) -> (f64, f64) {
+    pub fn interpolate(
+        &self,
+        az_deg: f64,
+        el_deg: f64,
+        h_l: &mut [f32],
+        h_r: &mut [f32],
+    ) -> (f64, f64) {
         let az_deg = az_deg - 360.0 * (az_deg / 360.0).round();
         let mirrored = az_deg < 0.0;
         let a = az_deg.abs();
@@ -585,12 +737,22 @@ impl HrtfSet {
         let fe = if r1 == r0 {
             0.0
         } else {
-            ((el - self.rings[r0].elevation) / (self.rings[r1].elevation - self.rings[r0].elevation)).clamp(0.0, 1.0)
+            ((el - self.rings[r0].elevation)
+                / (self.rings[r1].elevation - self.rings[r0].elevation))
+                .clamp(0.0, 1.0)
         };
         h_l[..self.taps].fill(0.0);
         h_r[..self.taps].fill(0.0);
         let mut d = (0.0, 0.0);
-        self.add_ring(&self.rings[r0], a, mirrored, (1.0 - fe) as f32, h_l, h_r, &mut d);
+        self.add_ring(
+            &self.rings[r0],
+            a,
+            mirrored,
+            (1.0 - fe) as f32,
+            h_l,
+            h_r,
+            &mut d,
+        );
         if fe > 1e-6 {
             self.add_ring(&self.rings[r1], a, mirrored, fe as f32, h_l, h_r, &mut d);
         }
@@ -598,7 +760,16 @@ impl HrtfSet {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn add_ring(&self, ring: &Ring, a: f64, mirrored: bool, weight: f32, h_l: &mut [f32], h_r: &mut [f32], d: &mut (f64, f64)) {
+    fn add_ring(
+        &self,
+        ring: &Ring,
+        a: f64,
+        mirrored: bool,
+        weight: f32,
+        h_l: &mut [f32],
+        h_r: &mut [f32],
+        d: &mut (f64, f64),
+    ) {
         let n = ring.az.len();
         if n == 1 {
             self.add(ring, 0, mirrored, weight, h_l, h_r, d);
@@ -627,18 +798,39 @@ impl HrtfSet {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn add(&self, ring: &Ring, i: usize, swap: bool, w: f32, h_l: &mut [f32], h_r: &mut [f32], d: &mut (f64, f64)) {
+    fn add(
+        &self,
+        ring: &Ring,
+        i: usize,
+        swap: bool,
+        w: f32,
+        h_l: &mut [f32],
+        h_r: &mut [f32],
+        d: &mut (f64, f64),
+    ) {
         if w <= 0.0 {
             return;
         }
-        let (src_l, src_r) = if swap { (&ring.r[i], &ring.l[i]) } else { (&ring.l[i], &ring.r[i]) };
+        let (src_l, src_r) = if swap {
+            (&ring.r[i], &ring.l[i])
+        } else {
+            (&ring.l[i], &ring.r[i])
+        };
         for k in 0..self.taps {
             h_l[k] += w * src_l[k];
             h_r[k] += w * src_r[k];
         }
         let w = w as f64;
-        d.0 += w * if swap { ring.delay_r[i] } else { ring.delay_l[i] } as f64;
-        d.1 += w * if swap { ring.delay_l[i] } else { ring.delay_r[i] } as f64;
+        d.0 += w * if swap {
+            ring.delay_r[i]
+        } else {
+            ring.delay_l[i]
+        } as f64;
+        d.1 += w * if swap {
+            ring.delay_l[i]
+        } else {
+            ring.delay_r[i]
+        } as f64;
     }
 }
 
@@ -665,7 +857,11 @@ fn sinc_tap(d: f64, cutoff: f64) -> f64 {
         return 0.0;
     }
     let x = d * cutoff;
-    let sinc = if x.abs() < 1e-9 { 1.0 } else { (PI * x).sin() / (PI * x) };
+    let sinc = if x.abs() < 1e-9 {
+        1.0
+    } else {
+        (PI * x).sin() / (PI * x)
+    };
     let window = 0.5 + 0.5 * (PI * d / half).cos();
     cutoff * sinc * window
 }
@@ -712,7 +908,11 @@ fn onset(h: &[f32]) -> Option<f64> {
         return Some(0.0);
     }
     let (a, b) = (h[i - 1].abs(), h[i].abs());
-    let frac = if b > a { ((thr - a) / (b - a)).clamp(0.0, 1.0) } else { 1.0 };
+    let frac = if b > a {
+        ((thr - a) / (b - a)).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
     Some((i - 1) as f64 + frac as f64)
 }
 
@@ -730,7 +930,9 @@ fn onset(h: &[f32]) -> Option<f64> {
 /// listening studies have found hard to hear for most directions. Returns NaN as the
 /// delay for an all-zero response.
 fn align(h: &[f32], taps: usize, pre_roll: usize) -> (Vec<f32>, f32) {
-    let Some(on) = onset(h) else { return (vec![0f32; taps], f32::NAN) };
+    let Some(on) = onset(h) else {
+        return (vec![0f32; taps], f32::NAN);
+    };
     let m = min_phase(h);
     let mut rev = vec![0f32; taps];
     for k in pre_roll..taps {
@@ -802,8 +1004,12 @@ mod tests {
         for ring in &set.rings {
             for i in 0..ring.az.len().saturating_sub(1) {
                 for (a, b) in [(&ring.l[i], &ring.l[i + 1]), (&ring.r[i], &ring.r[i + 1])] {
-                    let mid: Vec<f32> = a.iter().zip(b.iter()).map(|(x, y)| 0.5 * (x + y)).collect();
-                    let (ea, eb) = (band_energy(a, sr, 8000.0, 16000.0), band_energy(b, sr, 8000.0, 16000.0));
+                    let mid: Vec<f32> =
+                        a.iter().zip(b.iter()).map(|(x, y)| 0.5 * (x + y)).collect();
+                    let (ea, eb) = (
+                        band_energy(a, sr, 8000.0, 16000.0),
+                        band_energy(b, sr, 8000.0, 16000.0),
+                    );
                     let em = band_energy(&mid, sr, 8000.0, 16000.0);
                     let ideal = 0.25 * (ea.sqrt() + eb.sqrt()).powi(2);
                     let loss = 10.0 * (ideal / em.max(1e-20)).log10();
@@ -824,12 +1030,23 @@ mod tests {
         for sr in [44100u32, 48000, 96000] {
             let set = HrtfSet::load(PACK, sr).unwrap();
             let (avg, worst) = midpoint_loss(&set);
-            assert!(avg < 0.3 && worst < 3.0, "MIT at {}: avg {:.2} worst {:.2}", sr, avg, worst);
+            assert!(
+                avg < 0.3 && worst < 3.0,
+                "MIT at {}: avg {:.2} worst {:.2}",
+                sr,
+                avg,
+                worst
+            );
         }
         if let Ok(bytes) = std::fs::read("../assets/ear-profiles/sadie-h3.hrir") {
             let set = HrtfSet::load(&bytes, 48000).unwrap();
             let (avg, worst) = midpoint_loss(&set);
-            assert!(avg < 0.5 && worst < 3.0, "SADIE H3: avg {:.2} worst {:.2}", avg, worst);
+            assert!(
+                avg < 0.5 && worst < 3.0,
+                "SADIE H3: avg {:.2} worst {:.2}",
+                avg,
+                worst
+            );
         }
     }
 
@@ -849,7 +1066,10 @@ mod tests {
             fft(&mut a, false);
             a.iter().map(|c| c.norm_sqr().sqrt()).collect::<Vec<_>>()
         };
-        let (sh, sm) = (spec(&h.iter().map(|&v| v as f64).collect::<Vec<_>>()), spec(&m));
+        let (sh, sm) = (
+            spec(&h.iter().map(|&v| v as f64).collect::<Vec<_>>()),
+            spec(&m),
+        );
         for k in 0..sh.len() {
             assert!((sh[k] - sm[k]).abs() < 1e-3, "bin {}", k);
         }
@@ -874,7 +1094,9 @@ mod tests {
     fn resampling_keeps_pitch_both_ways() {
         // A 1 kHz tone must stay 1 kHz after resampling up or down.
         for &(from, to) in &[(44100.0, 48000.0), (48000.0, 44100.0), (48000.0, 96000.0)] {
-            let x: Vec<f32> = (0..2048).map(|i| (2.0 * PI * 1000.0 * i as f64 / from).sin() as f32).collect();
+            let x: Vec<f32> = (0..2048)
+                .map(|i| (2.0 * PI * 1000.0 * i as f64 / from).sin() as f32)
+                .collect();
             let y = resample(&x, to / from);
             // Interpolated zero crossings in the middle (the edges are tapered).
             let mid = &y[y.len() / 4..3 * y.len() / 4];
@@ -884,11 +1106,23 @@ mod tests {
                 .collect();
             let span = (times[times.len() - 1] - times[0]) / to;
             let freq = (times.len() - 1) as f64 / 2.0 / span;
-            assert!((freq - 1000.0).abs() < 1.0, "{} -> {}: {:.2} Hz", from, to, freq);
+            assert!(
+                (freq - 1000.0).abs() < 1.0,
+                "{} -> {}: {:.2} Hz",
+                from,
+                to,
+                freq
+            );
             // Impulse-response scaling: amplitude goes as 1/ratio, so the filter's gain
             // (the sum of its taps) is unchanged.
             let peak = mid.iter().fold(0f32, |m, v| m.max(v.abs())) as f64;
-            assert!((peak - from / to).abs() < 0.05, "{} -> {}: peak {}", from, to, peak);
+            assert!(
+                (peak - from / to).abs() < 0.05,
+                "{} -> {}: peak {}",
+                from,
+                to,
+                peak
+            );
         }
     }
 

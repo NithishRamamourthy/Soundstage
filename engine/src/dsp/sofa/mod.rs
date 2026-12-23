@@ -66,11 +66,21 @@ pub struct Imported {
 /// Reads and converts a SOFA file held in memory.
 pub fn import_bytes(bytes: &[u8]) -> Result<Imported, String> {
     if bytes.len() as u64 > MAX_SOFA_BYTES {
-        return Err(format!("The file is too large for a SOFA ear profile ({} MB; the limit is {} MB).", bytes.len() / 1_000_000, MAX_SOFA_BYTES / 1_000_000));
+        return Err(format!(
+            "The file is too large for a SOFA ear profile ({} MB; the limit is {} MB).",
+            bytes.len() / 1_000_000,
+            MAX_SOFA_BYTES / 1_000_000
+        ));
     }
     let run = || -> Result<Imported, String> {
         let sofa = read(bytes)?;
-        let p = convert::convert(&sofa.ir, sofa.measurements, sofa.taps, &sofa.positions, sofa.rate)?;
+        let p = convert::convert(
+            &sofa.ir,
+            sofa.measurements,
+            sofa.taps,
+            &sofa.positions,
+            sofa.rate,
+        )?;
         Ok(Imported {
             pack: p.bytes,
             directions: p.directions,
@@ -82,17 +92,29 @@ pub fn import_bytes(bytes: &[u8]) -> Result<Imported, String> {
     };
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
         Ok(r) => r,
-        Err(_) => Err("The SOFA file could not be read (the reader stopped on an unexpected structure).".into()),
+        Err(_) => Err(
+            "The SOFA file could not be read (the reader stopped on an unexpected structure)."
+                .into(),
+        ),
     }
 }
 
 fn clean(s: &str) -> String {
-    s.chars().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).collect::<String>().trim().chars().take(MAX_TEXT).collect()
+    s.chars()
+        .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(MAX_TEXT)
+        .collect()
 }
 
 /// Finds an attribute by name (exact, then ignoring case).
 fn find<'b, 'a>(attrs: &'b [RawAttr<'a>], name: &str) -> Option<&'b RawAttr<'a>> {
-    attrs.iter().find(|a| a.name == name).or_else(|| attrs.iter().find(|a| a.name.eq_ignore_ascii_case(name)))
+    attrs
+        .iter()
+        .find(|a| a.name == name)
+        .or_else(|| attrs.iter().find(|a| a.name.eq_ignore_ascii_case(name)))
 }
 
 /// A text attribute; `None` when absent, empty, or not text.
@@ -113,7 +135,10 @@ pub fn read(bytes: &[u8]) -> Result<Sofa, String> {
         return Err(if conventions.is_empty() {
             "This HDF5 file is not a SOFA file (it has no Conventions = \"SOFA\" attribute).".into()
         } else {
-            format!("This file is not a SOFA file (its Conventions attribute is \"{}\").", conventions)
+            format!(
+                "This file is not a SOFA file (its Conventions attribute is \"{}\").",
+                conventions
+            )
         });
     }
     let sofa_conv = text(&f, &globals, "SOFAConventions").unwrap_or_default();
@@ -149,31 +174,45 @@ pub fn read(bytes: &[u8]) -> Result<Sofa, String> {
     let link = |name: &str| links.iter().find(|(n, _)| n == name).map(|(_, a)| *a);
 
     // Data.IR: measurements x receivers x samples.
-    let ir_addr = link("Data.IR").ok_or("This SOFA file has no Data.IR variable (the impulse responses).")?;
+    let ir_addr =
+        link("Data.IR").ok_or("This SOFA file has no Data.IR variable (the impulse responses).")?;
     let ir_ds = f.dataset(ir_addr, "Data.IR")?;
     if ir_ds.dims.len() != 3 {
         return Err(format!("Data.IR has {} dimensions; SimpleFreeFieldHRIR stores 3 (measurements, receivers, samples).", ir_ds.dims.len()));
     }
     let (m, r, n) = (ir_ds.dims[0], ir_ds.dims[1], ir_ds.dims[2]);
     if r != 2 {
-        return Err(format!("Data.IR has {} receivers; an ear profile needs exactly 2 (the left and right ear).", r));
+        return Err(format!(
+            "Data.IR has {} receivers; an ear profile needs exactly 2 (the left and right ear).",
+            r
+        ));
     }
     if !(3..=MAX_MEASUREMENTS).contains(&m) {
-        return Err(format!("Data.IR has {} measurements; Soundstage imports 3 to {}.", m, MAX_MEASUREMENTS));
+        return Err(format!(
+            "Data.IR has {} measurements; Soundstage imports 3 to {}.",
+            m, MAX_MEASUREMENTS
+        ));
     }
     if !(MIN_TAPS..=MAX_TAPS).contains(&n) {
-        return Err(format!("Each impulse response has {} samples; Soundstage imports {} to {}.", n, MIN_TAPS, MAX_TAPS));
+        return Err(format!(
+            "Each impulse response has {} samples; Soundstage imports {} to {}.",
+            n, MIN_TAPS, MAX_TAPS
+        ));
     }
     if !ir_ds.dtype.is_numeric() {
         return Err("Data.IR does not hold numbers.".into());
     }
 
     // Data.SamplingRate: one value, or one per measurement (all equal), in hertz.
-    let fs_addr = link("Data.SamplingRate").ok_or("This SOFA file has no Data.SamplingRate variable.")?;
+    let fs_addr =
+        link("Data.SamplingRate").ok_or("This SOFA file has no Data.SamplingRate variable.")?;
     let fs_ds = f.dataset(fs_addr, "Data.SamplingRate")?;
     if let Some(u) = text(&f, &f.dataset_attributes(&fs_ds)?, "Units") {
         if !u.eq_ignore_ascii_case("hertz") && !u.eq_ignore_ascii_case("hz") {
-            return Err(format!("Data.SamplingRate is in \"{}\"; SOFA uses hertz.", u));
+            return Err(format!(
+                "Data.SamplingRate is in \"{}\"; SOFA uses hertz.",
+                u
+            ));
         }
     }
     let rates = f.read_numbers(&fs_ds, "Data.SamplingRate")?;
@@ -185,30 +224,52 @@ pub fn read(bytes: &[u8]) -> Result<Sofa, String> {
         return Err("Data.SamplingRate holds differing or invalid values; Soundstage needs one sample rate for every measurement.".into());
     }
     if !(8000.0..=384_000.0).contains(&rate) {
-        return Err(format!("The sample rate {} Hz is outside 8 to 384 kHz.", rate));
+        return Err(format!(
+            "The sample rate {} Hz is outside 8 to 384 kHz.",
+            rate
+        ));
     }
     if (rate - rate.round()).abs() > 1e-6 * rate {
-        return Err(format!("The sample rate {} Hz is not a whole number of hertz.", rate));
+        return Err(format!(
+            "The sample rate {} Hz is not a whole number of hertz.",
+            rate
+        ));
     }
     convert::resample_factors(rate.round_ties_even() as u64)?;
 
     // SourcePosition: measurements x 3, spherical degrees or cartesian metres.
-    let sp_addr = link("SourcePosition").ok_or("This SOFA file has no SourcePosition variable (the measured directions).")?;
+    let sp_addr = link("SourcePosition")
+        .ok_or("This SOFA file has no SourcePosition variable (the measured directions).")?;
     let sp_ds = f.dataset(sp_addr, "SourcePosition")?;
     if sp_ds.dims.len() != 2 || sp_ds.dims[1] != 3 {
-        return Err(format!("SourcePosition has the shape {:?}; it must be {} x 3 (one direction per measurement).", sp_ds.dims, m));
+        return Err(format!(
+            "SourcePosition has the shape {:?}; it must be {} x 3 (one direction per measurement).",
+            sp_ds.dims, m
+        ));
     }
     if sp_ds.dims[0] != m {
-        return Err(format!("SourcePosition lists {} directions but Data.IR holds {} measurements.", sp_ds.dims[0], m));
+        return Err(format!(
+            "SourcePosition lists {} directions but Data.IR holds {} measurements.",
+            sp_ds.dims[0], m
+        ));
     }
     let sp_attrs = f.dataset_attributes(&sp_ds)?;
-    let kind = text(&f, &sp_attrs, "Type").unwrap_or_default().to_ascii_lowercase();
-    let units = text(&f, &sp_attrs, "Units").unwrap_or_default().to_ascii_lowercase();
-    let tokens: Vec<&str> = units.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()).collect();
+    let kind = text(&f, &sp_attrs, "Type")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let units = text(&f, &sp_attrs, "Units")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let tokens: Vec<&str> = units
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|t| !t.is_empty())
+        .collect();
     let is_metre = |t: &str| matches!(t, "metre" | "meter" | "metres" | "meters" | "m");
     let is_degree = |t: &str| t.starts_with("deg");
-    let spherical_units = tokens.len() == 3 && is_degree(tokens[0]) && is_degree(tokens[1]) && is_metre(tokens[2]);
-    let cartesian_units = (tokens.len() == 1 || tokens.len() == 3) && tokens.iter().all(|t| is_metre(t));
+    let spherical_units =
+        tokens.len() == 3 && is_degree(tokens[0]) && is_degree(tokens[1]) && is_metre(tokens[2]);
+    let cartesian_units =
+        (tokens.len() == 1 || tokens.len() == 3) && tokens.iter().all(|t| is_metre(t));
     let cartesian = match kind.as_str() {
         "spherical" => {
             if !spherical_units && !units.is_empty() {
@@ -237,7 +298,11 @@ pub fn read(bytes: &[u8]) -> Result<Sofa, String> {
         positions.push(if cartesian {
             // As build.py: azimuth atan2(y, x), elevation asin(z / r).
             let r = (a * a + b * b + c * c).sqrt();
-            [b.atan2(a).to_degrees(), (c / r.max(1e-9)).asin().to_degrees(), r]
+            [
+                b.atan2(a).to_degrees(),
+                (c / r.max(1e-9)).asin().to_degrees(),
+                r,
+            ]
         } else {
             [a, b, c]
         });
@@ -253,7 +318,12 @@ pub fn read(bytes: &[u8]) -> Result<Sofa, String> {
         if delays.iter().any(|v| !v.is_finite()) {
             return Err("Data.Delay holds values that are not numbers (NaN or infinity).".into());
         }
-        if let Some(mx) = delays.iter().map(|v| v.abs()).reduce(f64::max).filter(|&mx| mx > 0.0) {
+        if let Some(mx) = delays
+            .iter()
+            .map(|v| v.abs())
+            .reduce(f64::max)
+            .filter(|&mx| mx > 0.0)
+        {
             return Err(format!("Data.Delay holds separate delays (up to {} samples) with time-aligned responses. Soundstage imports files that keep the time of arrival inside the impulse responses, as most measured sets do.", mx));
         }
     }
@@ -268,7 +338,11 @@ pub fn read(bytes: &[u8]) -> Result<Sofa, String> {
         taps: n as usize,
         positions,
         rate,
-        position_type: if cartesian { "cartesian".into() } else { "spherical".into() },
+        position_type: if cartesian {
+            "cartesian".into()
+        } else {
+            "spherical".into()
+        },
         meta,
     })
 }
@@ -285,7 +359,12 @@ pub struct Suggested {
 
 pub fn suggest(meta: &SofaMeta, file_stem: &str) -> Suggested {
     let short = |s: &str| s.chars().count() <= 60;
-    let combined = [meta.database.as_str(), meta.listener.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
+    let combined = [meta.database.as_str(), meta.listener.as_str()]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ");
     let name = if !meta.title.is_empty() && short(&meta.title) {
         meta.title.clone()
     } else if !combined.is_empty() && short(&combined) {
@@ -293,8 +372,19 @@ pub fn suggest(meta: &SofaMeta, file_stem: &str) -> Suggested {
     } else {
         file_stem.to_string()
     };
-    let attribution = [meta.references.as_str(), meta.organization.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(". ");
-    Suggested { name, dataset: meta.database.clone(), subject: meta.listener.clone(), licence: meta.license.clone(), attribution }
+    let attribution = [meta.references.as_str(), meta.organization.as_str()]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(". ");
+    Suggested {
+        name,
+        dataset: meta.database.clone(),
+        subject: meta.listener.clone(),
+        licence: meta.license.clone(),
+        attribution,
+    }
 }
 
 #[cfg(test)]

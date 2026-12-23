@@ -24,7 +24,10 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 /// Windows speaker positions, in channel-mask bit order.
-pub const CHANNEL_NAMES: [&str; 18] = ["FL", "FR", "FC", "LFE", "BL", "BR", "FLC", "FRC", "BC", "SL", "SR", "TC", "TFL", "TFC", "TFR", "TBL", "TBC", "TBR"];
+pub const CHANNEL_NAMES: [&str; 18] = [
+    "FL", "FR", "FC", "LFE", "BL", "BR", "FLC", "FRC", "BC", "SL", "SR", "TC", "TFL", "TFC", "TFR",
+    "TBL", "TBC", "TBR",
+];
 
 /// Distance at which a speaker plays at its unmodified level (metres). Every preset puts
 /// its speakers here, so the default layout sounds exactly as before.
@@ -37,7 +40,15 @@ pub const LEVEL_FLOOR_DISTANCE: f64 = 0.5;
 pub const MIN_GAIN_DB: f64 = -60.0;
 pub const MAX_GAIN_DB: f64 = 12.0;
 
-pub const PRESETS: [&str; 7] = ["Auto", "Stereo", "Quadraphonic", "5.1", "7.1", "7.1.4", "Custom"];
+pub const PRESETS: [&str; 7] = [
+    "Auto",
+    "Stereo",
+    "Quadraphonic",
+    "5.1",
+    "7.1",
+    "7.1.4",
+    "Custom",
+];
 
 /// The mask bit of a Windows channel name, if it is one.
 pub fn channel_bit(name: &str) -> Option<usize> {
@@ -75,12 +86,25 @@ pub struct SpeakerConfig {
 
 impl Default for SpeakerConfig {
     fn default() -> Self {
-        SpeakerConfig { channel: String::new(), azimuth: 0.0, elevation: 0.0, distance: REFERENCE_DISTANCE, gain_db: 0.0, mute: false, solo: false }
+        SpeakerConfig {
+            channel: String::new(),
+            azimuth: 0.0,
+            elevation: 0.0,
+            distance: REFERENCE_DISTANCE,
+            gain_db: 0.0,
+            mute: false,
+            solo: false,
+        }
     }
 }
 
 fn spk(channel: &str, azimuth: f64, elevation: f64) -> SpeakerConfig {
-    SpeakerConfig { channel: channel.into(), azimuth, elevation, ..Default::default() }
+    SpeakerConfig {
+        channel: channel.into(),
+        azimuth,
+        elevation,
+        ..Default::default()
+    }
 }
 
 /// The speakers of a named preset (none for Auto and Custom).
@@ -89,23 +113,45 @@ pub fn preset_speakers(preset: &str) -> Option<Vec<SpeakerConfig>> {
     let five = || {
         let mut v = front();
         // ITU-R BS.775 surround angle.
-        v.extend([spk("FC", 0.0, 0.0), spk("LFE", 0.0, 0.0), spk("SL", -110.0, 0.0), spk("SR", 110.0, 0.0)]);
+        v.extend([
+            spk("FC", 0.0, 0.0),
+            spk("LFE", 0.0, 0.0),
+            spk("SL", -110.0, 0.0),
+            spk("SR", 110.0, 0.0),
+        ]);
         v
     };
     let seven = || {
         let mut v = front();
         // The positions the engine already uses for a 7.1 mask.
-        v.extend([spk("FC", 0.0, 0.0), spk("LFE", 0.0, 0.0), spk("BL", -150.0, 0.0), spk("BR", 150.0, 0.0), spk("SL", -90.0, 0.0), spk("SR", 90.0, 0.0)]);
+        v.extend([
+            spk("FC", 0.0, 0.0),
+            spk("LFE", 0.0, 0.0),
+            spk("BL", -150.0, 0.0),
+            spk("BR", 150.0, 0.0),
+            spk("SL", -90.0, 0.0),
+            spk("SR", 90.0, 0.0),
+        ]);
         v
     };
     Some(match preset {
         "Stereo" => front(),
-        "Quadraphonic" => vec![spk("FL", -45.0, 0.0), spk("FR", 45.0, 0.0), spk("BL", -135.0, 0.0), spk("BR", 135.0, 0.0)],
+        "Quadraphonic" => vec![
+            spk("FL", -45.0, 0.0),
+            spk("FR", 45.0, 0.0),
+            spk("BL", -135.0, 0.0),
+            spk("BR", 135.0, 0.0),
+        ],
         "5.1" => five(),
         "7.1" => seven(),
         "7.1.4" => {
             let mut v = seven();
-            v.extend([spk("TFL", -45.0, 45.0), spk("TFR", 45.0, 45.0), spk("TBL", -135.0, 45.0), spk("TBR", 135.0, 45.0)]);
+            v.extend([
+                spk("TFL", -45.0, 45.0),
+                spk("TFR", 45.0, 45.0),
+                spk("TBL", -135.0, 45.0),
+                spk("TBR", 135.0, 45.0),
+            ]);
             v
         }
         _ => return None,
@@ -132,7 +178,13 @@ pub struct SpatialConfig {
 
 impl Default for SpatialConfig {
     fn default() -> Self {
-        SpatialConfig { preset: "Auto".into(), speakers: Vec::new(), air_absorption: true, near_field: false, propagation_delay: false }
+        SpatialConfig {
+            preset: "Auto".into(),
+            speakers: Vec::new(),
+            air_absorption: true,
+            near_field: false,
+            propagation_delay: false,
+        }
     }
 }
 
@@ -150,8 +202,13 @@ impl SpatialConfig {
         if preset == "Auto" {
             return Ok(SpatialConfig::default());
         }
-        let speakers = preset_speakers(preset).ok_or_else(|| format!("unknown layout preset \"{}\"", preset))?;
-        Ok(SpatialConfig { preset: preset.into(), speakers, ..Default::default() })
+        let speakers = preset_speakers(preset)
+            .ok_or_else(|| format!("unknown layout preset \"{}\"", preset))?;
+        Ok(SpatialConfig {
+            preset: preset.into(),
+            speakers,
+            ..Default::default()
+        })
     }
 
     /// Checks names and clamps values into range. Rejects unknown presets or channel
@@ -166,7 +223,8 @@ impl SpatialConfig {
         }
         let mut seen = [false; 18];
         for s in self.speakers.iter_mut() {
-            let bit = channel_bit(&s.channel).ok_or_else(|| format!("unknown speaker channel \"{}\"", s.channel))?;
+            let bit = channel_bit(&s.channel)
+                .ok_or_else(|| format!("unknown speaker channel \"{}\"", s.channel))?;
             if seen[bit] {
                 return Err(format!("speaker channel {} is listed twice", s.channel));
             }
@@ -174,7 +232,8 @@ impl SpatialConfig {
             let az = finite_or(s.azimuth, 0.0);
             s.azimuth = az - 360.0 * (az / 360.0).round();
             s.elevation = finite_or(s.elevation, 0.0).clamp(-90.0, 90.0);
-            s.distance = finite_or(s.distance, REFERENCE_DISTANCE).clamp(MIN_DISTANCE, MAX_DISTANCE);
+            s.distance =
+                finite_or(s.distance, REFERENCE_DISTANCE).clamp(MIN_DISTANCE, MAX_DISTANCE);
             s.gain_db = finite_or(s.gain_db, 0.0).clamp(MIN_GAIN_DB, MAX_GAIN_DB);
         }
         if self.preset == "Custom" && self.speakers.is_empty() {
@@ -183,7 +242,13 @@ impl SpatialConfig {
         if let Some(standard) = preset_speakers(&self.preset) {
             // A preset keeps its name only while its speakers stand where it puts them.
             let same_set = standard.len() == self.speakers.len()
-                && standard.iter().all(|p| self.speakers.iter().any(|s| s.channel == p.channel && (s.azimuth - p.azimuth).abs() < 0.01 && (s.elevation - p.elevation).abs() < 0.01));
+                && standard.iter().all(|p| {
+                    self.speakers.iter().any(|s| {
+                        s.channel == p.channel
+                            && (s.azimuth - p.azimuth).abs() < 0.01
+                            && (s.elevation - p.elevation).abs() < 0.01
+                    })
+                });
             if self.speakers.is_empty() {
                 self.speakers = standard;
             } else if !same_set {
@@ -204,14 +269,20 @@ impl SpatialConfig {
         };
         let any_solo = self.speakers.iter().any(|s| s.solo);
         for s in &self.speakers {
-            let Some(bit) = channel_bit(&s.channel) else { continue };
+            let Some(bit) = channel_bit(&s.channel) else {
+                continue;
+            };
             let audible = !s.mute && (!any_solo || s.solo);
             r.slots[bit] = Slot {
                 present: true,
                 azimuth: s.azimuth,
                 elevation: s.elevation,
                 distance: s.distance.clamp(MIN_DISTANCE, MAX_DISTANCE),
-                gain: if audible { 10f64.powf(s.gain_db.clamp(MIN_GAIN_DB, MAX_GAIN_DB) / 20.0) } else { 0.0 },
+                gain: if audible {
+                    10f64.powf(s.gain_db.clamp(MIN_GAIN_DB, MAX_GAIN_DB) / 20.0)
+                } else {
+                    0.0
+                },
             };
         }
         r.any_solo = any_solo;
@@ -232,7 +303,13 @@ pub struct Slot {
 
 impl Default for Slot {
     fn default() -> Self {
-        Slot { present: false, azimuth: 0.0, elevation: 0.0, distance: REFERENCE_DISTANCE, gain: 1.0 }
+        Slot {
+            present: false,
+            azimuth: 0.0,
+            elevation: 0.0,
+            distance: REFERENCE_DISTANCE,
+            gain: 1.0,
+        }
     }
 }
 
@@ -249,7 +326,14 @@ pub struct ResolvedLayout {
 
 impl Default for ResolvedLayout {
     fn default() -> Self {
-        ResolvedLayout { auto: true, slots: [Slot::default(); 18], any_solo: false, air_absorption: true, near_field: false, propagation_delay: false }
+        ResolvedLayout {
+            auto: true,
+            slots: [Slot::default(); 18],
+            any_solo: false,
+            air_absorption: true,
+            near_field: false,
+            propagation_delay: false,
+        }
     }
 }
 
@@ -287,7 +371,11 @@ impl ChannelMap {
                 })
             })
             .collect();
-        ChannelMap { bits, base_az: layout.azimuth.clone(), base_el: layout.elevation.clone() }
+        ChannelMap {
+            bits,
+            base_az: layout.azimuth.clone(),
+            base_el: layout.elevation.clone(),
+        }
     }
 
     pub fn channels(&self) -> usize {
@@ -296,8 +384,15 @@ impl ChannelMap {
 
     /// Where channel `ch` plays under `r`. Allocation-free.
     pub fn place(&self, ch: usize, r: &ResolvedLayout) -> Placement {
-        let base = Placement { azimuth: self.base_az[ch], elevation: self.base_el[ch], distance: REFERENCE_DISTANCE, gain: 1.0 };
-        let Some((bit, alias)) = self.bits[ch] else { return base };
+        let base = Placement {
+            azimuth: self.base_az[ch],
+            elevation: self.base_el[ch],
+            distance: REFERENCE_DISTANCE,
+            gain: 1.0,
+        };
+        let Some((bit, alias)) = self.bits[ch] else {
+            return base;
+        };
         let slot = if r.slots[bit].present {
             Some(r.slots[bit])
         } else {
@@ -305,19 +400,35 @@ impl ChannelMap {
         };
         if r.auto {
             return match slot {
-                Some(s) => Placement { distance: s.distance, gain: s.gain, ..base },
+                Some(s) => Placement {
+                    distance: s.distance,
+                    gain: s.gain,
+                    ..base
+                },
                 // With a solo active, channels the user did not list are silent too.
-                None => Placement { gain: if r.any_solo { 0.0 } else { 1.0 }, ..base },
+                None => Placement {
+                    gain: if r.any_solo { 0.0 } else { 1.0 },
+                    ..base
+                },
             };
         }
         match slot {
-            Some(s) => Placement { azimuth: s.azimuth, elevation: s.elevation, distance: s.distance, gain: s.gain },
+            Some(s) => Placement {
+                azimuth: s.azimuth,
+                elevation: s.elevation,
+                distance: s.distance,
+                gain: s.gain,
+            },
             None => Placement { gain: 0.0, ..base },
         }
     }
 
     /// The layout as it will sound: positions moved, silent channels marked by gain 0.
-    pub fn effective(&self, layout: &SpeakerLayout, r: &ResolvedLayout) -> (SpeakerLayout, Vec<f64>) {
+    pub fn effective(
+        &self,
+        layout: &SpeakerLayout,
+        r: &ResolvedLayout,
+    ) -> (SpeakerLayout, Vec<f64>) {
         let mut out = layout.clone();
         let mut gains = Vec::with_capacity(layout.count());
         for ch in 0..layout.count().min(self.channels()) {
@@ -364,7 +475,8 @@ pub fn near_field_ild_db(distance: f64, lateral: f64) -> f64 {
     if distance >= 1.0 {
         return 0.0;
     }
-    let closeness = ((1.0 / distance.max(MIN_DISTANCE) - 1.0) / (1.0 / MIN_DISTANCE - 1.0)).clamp(0.0, 1.0);
+    let closeness =
+        ((1.0 / distance.max(MIN_DISTANCE) - 1.0) / (1.0 / MIN_DISTANCE - 1.0)).clamp(0.0, 1.0);
     MAX_DB * closeness * lateral.abs().min(1.0)
 }
 
@@ -460,12 +572,20 @@ impl SpatialLive {
     }
 
     pub(crate) fn note_profile(&self, applied: bool) {
-        if applied { &self.applied } else { &self.rejected }.fetch_add(1, Ordering::Relaxed);
+        if applied {
+            &self.applied
+        } else {
+            &self.rejected
+        }
+        .fetch_add(1, Ordering::Relaxed);
     }
 
     /// How many live profile switches the renderer applied and rejected.
     pub fn profile_counts(&self) -> (u64, u64) {
-        (self.applied.load(Ordering::Relaxed), self.rejected.load(Ordering::Relaxed))
+        (
+            self.applied.load(Ordering::Relaxed),
+            self.rejected.load(Ordering::Relaxed),
+        )
     }
 }
 
@@ -484,7 +604,14 @@ mod tests {
             assert_eq!(c.preset, p);
         }
         assert_eq!(preset_speakers("7.1.4").unwrap().len(), 12);
-        assert_eq!(preset_speakers("7.1.4").unwrap().iter().filter(|s| s.elevation > 0.0).count(), 4);
+        assert_eq!(
+            preset_speakers("7.1.4")
+                .unwrap()
+                .iter()
+                .filter(|s| s.elevation > 0.0)
+                .count(),
+            4
+        );
         assert!(SpatialConfig::for_preset("9.1").is_err());
     }
 
@@ -513,9 +640,19 @@ mod tests {
         let mut u = SpatialConfig::for_preset("Stereo").unwrap();
         u.speakers[1].channel = "XX".into();
         assert!(u.validated().is_err());
-        assert!(SpatialConfig { preset: "Custom".into(), ..Default::default() }.validated().is_err());
+        assert!(SpatialConfig {
+            preset: "Custom".into(),
+            ..Default::default()
+        }
+        .validated()
+        .is_err());
         // A preset name with no speakers fills in the standard ones.
-        let e = SpatialConfig { preset: "7.1".into(), ..Default::default() }.validated().unwrap();
+        let e = SpatialConfig {
+            preset: "7.1".into(),
+            ..Default::default()
+        }
+        .validated()
+        .unwrap();
         assert_eq!(e.speakers.len(), 8);
     }
 
@@ -523,12 +660,19 @@ mod tests {
     fn settings_round_trip_with_pascal_case_keys() {
         let c = SpatialConfig::for_preset("7.1.4").unwrap();
         let text = serde_json::to_string(&c).unwrap();
-        assert!(text.contains("\"Preset\":\"7.1.4\"") && text.contains("\"GainDb\"") && text.contains("\"AirAbsorption\""));
+        assert!(
+            text.contains("\"Preset\":\"7.1.4\"")
+                && text.contains("\"GainDb\"")
+                && text.contains("\"AirAbsorption\"")
+        );
         let back: SpatialConfig = serde_json::from_str(&text).unwrap();
         assert_eq!(back, c);
         // Missing keys take defaults; unknown keys are ignored.
-        let partial: SpatialConfig = serde_json::from_str(r#"{"Preset":"Stereo","Future":1}"#).unwrap();
-        assert!(partial.air_absorption && !partial.propagation_delay && partial.speakers.is_empty());
+        let partial: SpatialConfig =
+            serde_json::from_str(r#"{"Preset":"Stereo","Future":1}"#).unwrap();
+        assert!(
+            partial.air_absorption && !partial.propagation_delay && partial.speakers.is_empty()
+        );
     }
 
     fn mask_layout(ch: usize, mask: u32) -> SpeakerLayout {
@@ -542,11 +686,24 @@ mod tests {
         let r = ResolvedLayout::default();
         for ch in 0..8 {
             let p = map.place(ch, &r);
-            assert_eq!((p.azimuth, p.elevation, p.gain), (layout.azimuth[ch], layout.elevation[ch], 1.0));
+            assert_eq!(
+                (p.azimuth, p.elevation, p.gain),
+                (layout.azimuth[ch], layout.elevation[ch], 1.0)
+            );
         }
         let mut c = SpatialConfig::default();
-        c.speakers.push(SpeakerConfig { channel: "FC".into(), gain_db: -6.0, distance: 4.0, azimuth: 99.0, ..Default::default() });
-        c.speakers.push(SpeakerConfig { channel: "BL".into(), mute: true, ..Default::default() });
+        c.speakers.push(SpeakerConfig {
+            channel: "FC".into(),
+            gain_db: -6.0,
+            distance: 4.0,
+            azimuth: 99.0,
+            ..Default::default()
+        });
+        c.speakers.push(SpeakerConfig {
+            channel: "BL".into(),
+            mute: true,
+            ..Default::default()
+        });
         let r = c.validated().unwrap().resolve();
         let fc = map.place(2, &r);
         assert_eq!(fc.azimuth, 0.0); // positions are not changed in Auto
@@ -601,7 +758,11 @@ mod tests {
         assert_eq!(map.place(2, &c.resolve()).gain, 0.0);
         // Solo in Auto silences unlisted channels too.
         let mut a = SpatialConfig::default();
-        a.speakers.push(SpeakerConfig { channel: "FL".into(), solo: true, ..Default::default() });
+        a.speakers.push(SpeakerConfig {
+            channel: "FL".into(),
+            solo: true,
+            ..Default::default()
+        });
         let ra = a.resolve();
         assert_eq!(map.place(0, &ra).gain, 1.0);
         assert_eq!(map.place(1, &ra).gain, 0.0);

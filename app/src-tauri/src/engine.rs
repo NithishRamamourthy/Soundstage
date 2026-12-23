@@ -111,7 +111,8 @@ impl Engine {
 
     /// The engine the settings ask for. Both engines keep their settings in the same file.
     fn preferred_kind() -> Kind {
-        let path = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Soundstage").join("settings.json"));
+        let path = std::env::var_os("APPDATA")
+            .map(|a| PathBuf::from(a).join("Soundstage").join("settings.json"));
         let value = path
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok())
@@ -124,7 +125,11 @@ impl Engine {
     /// failing) and the thread that reads its messages.
     pub fn start(&self, app: &AppHandle, hook: StateHook) {
         let forced = self.lock().forced_classic;
-        let kind = if forced { Kind::Classic } else { Self::preferred_kind() };
+        let kind = if forced {
+            Kind::Classic
+        } else {
+            Self::preferred_kind()
+        };
         self.start_kind(app, hook, kind, true);
     }
 
@@ -136,14 +141,17 @@ impl Engine {
         }
         let path = Self::engine_path(kind);
         let mut cmd = Command::new(&path);
-        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
-                if may_fall_back && kind == Kind::Rust && Self::engine_path(Kind::Classic).exists() {
+                if may_fall_back && kind == Kind::Rust && Self::engine_path(Kind::Classic).exists()
+                {
                     self.lock().forced_classic = true;
                     let _ = app.emit(
                         "engine://notice",
@@ -151,8 +159,14 @@ impl Engine {
                     );
                     return self.start_kind(app, hook, Kind::Classic, false);
                 }
-                let message = format!("The Soundstage engine could not be started ({}). Try reinstalling Soundstage.", e);
-                let _ = app.emit("engine://down", serde_json::json!({ "message": message, "final": true }));
+                let message = format!(
+                    "The Soundstage engine could not be started ({}). Try reinstalling Soundstage.",
+                    e
+                );
+                let _ = app.emit(
+                    "engine://down",
+                    serde_json::json!({ "message": message, "final": true }),
+                );
                 return;
             }
         };
@@ -181,7 +195,9 @@ impl Engine {
             thread::spawn(move || {
                 for line in BufReader::new(stdout).lines() {
                     let Ok(line) = line else { break };
-                    let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+                    let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
                     engine.dispatch(&app, &msg, line.len(), hook);
                 }
                 engine.on_exit(&app, hook);
@@ -202,7 +218,10 @@ impl Engine {
         let kind = msg.get("type").and_then(Value::as_str).unwrap_or("");
         if line_len > crate::forward::MAX_FORWARD_BYTES {
             // No engine event is anywhere near this size; do not copy it into the window.
-            eprintln!("Soundstage: dropped a {} byte \"{}\" message from the engine", line_len, kind);
+            eprintln!(
+                "Soundstage: dropped a {} byte \"{}\" message from the engine",
+                line_len, kind
+            );
             return;
         }
         let data = msg.get("data").cloned().unwrap_or(Value::Null);
@@ -219,12 +238,20 @@ impl Engine {
             "engineInfo" => self.lock().info = Some(data.clone()),
             "health" => self.lock().health = Some(data.clone()),
             "reply" => {
-                let own = data.get("id").and_then(Value::as_str).map(|id| id.starts_with(crate::ipc::SHELL_ID_PREFIX)).unwrap_or(false);
+                let own = data
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(|id| id.starts_with(crate::ipc::SHELL_ID_PREFIX))
+                    .unwrap_or(false);
                 if own {
                     if data.get("ok") == Some(&Value::Bool(false)) {
                         // The shell's own request failed; say so rather than drop it.
-                        let message = data.pointer("/error/message").and_then(Value::as_str).unwrap_or("The engine refused a request.");
-                        let _ = app.emit("engine://error", serde_json::json!({ "message": message }));
+                        let message = data
+                            .pointer("/error/message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("The engine refused a request.");
+                        let _ =
+                            app.emit("engine://error", serde_json::json!({ "message": message }));
                     }
                     return;
                 }
@@ -239,7 +266,10 @@ impl Engine {
             let _ = app.emit(name, data.clone());
         }
         if route.generic {
-            let _ = app.emit("engine://event", serde_json::json!({ "type": kind, "data": &data }));
+            let _ = app.emit(
+                "engine://event",
+                serde_json::json!({ "type": kind, "data": &data }),
+            );
         }
         if kind == "state" {
             self.follow_engine_setting(app, &data, hook);
@@ -248,7 +278,9 @@ impl Engine {
 
     /// When the engine setting asks for the other engine, switch to it.
     fn follow_engine_setting(&self, app: &AppHandle, state: &Value, hook: StateHook) {
-        let Some(setting) = state.pointer("/settings/engine").and_then(Value::as_i64) else { return };
+        let Some(setting) = state.pointer("/settings/engine").and_then(Value::as_i64) else {
+            return;
+        };
         let wanted = Kind::from_setting(setting);
         let current = {
             let inner = self.lock();
@@ -257,7 +289,10 @@ impl Engine {
             }
             inner.kind
         };
-        if wanted == current || !Self::engine_path(wanted).exists() || self.exiting.load(Ordering::SeqCst) {
+        if wanted == current
+            || !Self::engine_path(wanted).exists()
+            || self.exiting.load(Ordering::SeqCst)
+        {
             return;
         }
         self.lock().switching = true;
@@ -306,7 +341,10 @@ impl Engine {
             if let Some(mut child) = inner.child.take() {
                 let _ = child.wait();
             }
-            let quick = inner.started_at.map(|t| t.elapsed() < Duration::from_secs(20)).unwrap_or(false);
+            let quick = inner
+                .started_at
+                .map(|t| t.elapsed() < Duration::from_secs(20))
+                .unwrap_or(false);
             (inner.switching, inner.kind, quick)
         };
         if self.exiting.load(Ordering::SeqCst) || switching {
@@ -342,7 +380,9 @@ impl Engine {
         let now = Instant::now();
         let allowed = {
             let mut inner = self.lock();
-            inner.restarts.retain(|t| now.duration_since(*t) < Duration::from_secs(600));
+            inner
+                .restarts
+                .retain(|t| now.duration_since(*t) < Duration::from_secs(600));
             inner.restarts.push(now);
             inner.restarts.len() <= 5
         };
@@ -369,10 +409,16 @@ impl Engine {
     /// Sends one command to the engine. Returns false if it is not running.
     pub fn send(&self, msg: &Value) -> bool {
         let mut inner = self.lock();
-        let Some(stdin) = inner.stdin.as_mut() else { return false };
+        let Some(stdin) = inner.stdin.as_mut() else {
+            return false;
+        };
         let mut line = msg.to_string();
         line.push('\n');
-        if stdin.write_all(line.as_bytes()).and_then(|_| stdin.flush()).is_err() {
+        if stdin
+            .write_all(line.as_bytes())
+            .and_then(|_| stdin.flush())
+            .is_err()
+        {
             inner.stdin = None;
             return false;
         }
@@ -457,7 +503,9 @@ fn copy_log(stderr: std::process::ChildStderr, path: Option<PathBuf>) {
         for _ in BufReader::new(stderr).lines() {}
         return;
     };
-    let too_big = std::fs::metadata(&path).map(|m| m.len() > 1_000_000).unwrap_or(false);
+    let too_big = std::fs::metadata(&path)
+        .map(|m| m.len() > 1_000_000)
+        .unwrap_or(false);
     let file = std::fs::OpenOptions::new()
         .create(true)
         .append(!too_big)

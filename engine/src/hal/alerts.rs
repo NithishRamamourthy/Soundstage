@@ -17,7 +17,11 @@ pub struct BatteryAlerts {
 
 /// Cleans user input: whole percents 1..=99, unique, highest first, at most four.
 pub fn normalize_thresholds(values: &[i32]) -> Vec<i32> {
-    let mut v: Vec<i32> = values.iter().copied().filter(|t| (1..=99).contains(t)).collect();
+    let mut v: Vec<i32> = values
+        .iter()
+        .copied()
+        .filter(|t| (1..=99).contains(t))
+        .collect();
     v.sort_unstable_by(|a, b| b.cmp(a));
     v.dedup();
     v.truncate(MAX_THRESHOLDS);
@@ -28,7 +32,11 @@ impl BatteryAlerts {
     pub fn new(enabled: bool, thresholds: &[i32]) -> BatteryAlerts {
         let thresholds = normalize_thresholds(thresholds);
         let armed = vec![true; thresholds.len()];
-        BatteryAlerts { enabled, thresholds, armed }
+        BatteryAlerts {
+            enabled,
+            thresholds,
+            armed,
+        }
     }
 
     #[cfg(test)]
@@ -39,7 +47,16 @@ impl BatteryAlerts {
     /// Changes the configuration, keeping the armed state of thresholds that stay.
     pub fn configure(&mut self, enabled: bool, thresholds: &[i32]) {
         let next = normalize_thresholds(thresholds);
-        let armed = next.iter().map(|t| self.thresholds.iter().position(|o| o == t).map(|i| self.armed[i]).unwrap_or(true)).collect();
+        let armed = next
+            .iter()
+            .map(|t| {
+                self.thresholds
+                    .iter()
+                    .position(|o| o == t)
+                    .map(|i| self.armed[i])
+                    .unwrap_or(true)
+            })
+            .collect();
         self.enabled = enabled;
         self.thresholds = next;
         self.armed = armed;
@@ -80,7 +97,10 @@ mod tests {
 
     #[test]
     fn thresholds_are_cleaned() {
-        assert_eq!(normalize_thresholds(&[10, 20, 20, 0, 150, 5, 50, 30]), vec![50, 30, 20, 10]);
+        assert_eq!(
+            normalize_thresholds(&[10, 20, 20, 0, 150, 5, 50, 30]),
+            vec![50, 30, 20, 10]
+        );
         assert!(normalize_thresholds(&[]).is_empty());
     }
 

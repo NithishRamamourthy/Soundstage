@@ -33,11 +33,38 @@ const MAX_KEYS: usize = 256;
 /// Soundstage is doing right now, and the "Use Soundstage defaults" switch (so a profile,
 /// applied by hand or automatically, never switches the defaults off behind the user's
 /// back; it changes their stored settings, which play once the switch is off).
-pub const EXCLUDED: &[&str] = &["SchemaVersion", "ActiveProfile", "CloseToTray", "Hotkeys", "CheckForUpdates", "PreviousOutputId", "SpatialOn", "Devices", "AutoProfiles", "HeadphoneCorrection", "UseDefaults"];
+pub const EXCLUDED: &[&str] = &[
+    "SchemaVersion",
+    "ActiveProfile",
+    "CloseToTray",
+    "Hotkeys",
+    "CheckForUpdates",
+    "PreviousOutputId",
+    "SpatialOn",
+    "Devices",
+    "AutoProfiles",
+    "HeadphoneCorrection",
+    "UseDefaults",
+];
 
 /// The settings keys that take effect without restarting audio. Anything else a profile
 /// changes restarts a running session so the engine picks it up.
-pub const LIVE_KEYS: &[&str] = &["RoomPercent", "MatchDirect", "Tracking", "AutoCenter", "PredictionMs", "AutoSwitchOutput", "Engine", "ActiveProfile", "TrackingConfig", "Processing", "Room", "Spatial", "Mixer", "AutoProfiles"];
+pub const LIVE_KEYS: &[&str] = &[
+    "RoomPercent",
+    "MatchDirect",
+    "Tracking",
+    "AutoCenter",
+    "PredictionMs",
+    "AutoSwitchOutput",
+    "Engine",
+    "ActiveProfile",
+    "TrackingConfig",
+    "Processing",
+    "Room",
+    "Spatial",
+    "Mixer",
+    "AutoProfiles",
+];
 
 /// The starting profiles written the first time the profiles folder is created. They are
 /// starting points for the user's own tuning, not measured optimums: each sets only the
@@ -46,15 +73,30 @@ pub const LIVE_KEYS: &[&str] = &["RoomPercent", "MatchDirect", "Tracking", "Auto
 pub fn built_ins() -> Vec<(&'static str, Value)> {
     vec![
         // Lowest delay and a dry room for clear positions.
-        ("Gaming", json!({ "Latency": 0, "RoomPercent": 10, "Tracking": true, "AutoCenter": true, "PredictionMs": 100, "MatchDirect": true })),
+        (
+            "Gaming",
+            json!({ "Latency": 0, "RoomPercent": 10, "Tracking": true, "AutoCenter": true, "PredictionMs": 100, "MatchDirect": true }),
+        ),
         // The fewest dropouts and a little more room.
-        ("Music", json!({ "Latency": 2, "RoomPercent": 25, "Tracking": true, "AutoCenter": true, "PredictionMs": 100, "MatchDirect": true })),
+        (
+            "Music",
+            json!({ "Latency": 2, "RoomPercent": 25, "Tracking": true, "AutoCenter": true, "PredictionMs": 100, "MatchDirect": true }),
+        ),
         // A balanced queue and the most room.
-        ("Movies", json!({ "Latency": 1, "RoomPercent": 30, "Tracking": true, "AutoCenter": true, "PredictionMs": 100, "MatchDirect": true })),
+        (
+            "Movies",
+            json!({ "Latency": 1, "RoomPercent": 30, "Tracking": true, "AutoCenter": true, "PredictionMs": 100, "MatchDirect": true }),
+        ),
         // Low delay, no room, voices fixed in front.
-        ("Communication", json!({ "Latency": 0, "RoomPercent": 0, "Tracking": false, "AutoCenter": true, "PredictionMs": 100, "MatchDirect": true })),
+        (
+            "Communication",
+            json!({ "Latency": 0, "RoomPercent": 0, "Tracking": false, "AutoCenter": true, "PredictionMs": 100, "MatchDirect": true }),
+        ),
         // Soundstage's defaults.
-        ("General", json!({ "Latency": 0, "RoomPercent": 15, "Tracking": true, "AutoCenter": true, "PredictionMs": 100, "MatchDirect": true })),
+        (
+            "General",
+            json!({ "Latency": 0, "RoomPercent": 15, "Tracking": true, "AutoCenter": true, "PredictionMs": 100, "MatchDirect": true }),
+        ),
     ]
 }
 
@@ -82,17 +124,30 @@ pub fn snapshot(settings: &AppSettings) -> Map<String, Value> {
 /// The current settings with a profile's keys laid over them. Fails if a value has the
 /// wrong type. App-only keys in the profile are ignored, and the saved EQ presets stay as
 /// they are now.
-pub fn merged(current: &AppSettings, profile: &Map<String, Value>) -> Result<AppSettings, CmdError> {
+pub fn merged(
+    current: &AppSettings,
+    profile: &Map<String, Value>,
+) -> Result<AppSettings, CmdError> {
     let mut base = match serde_json::to_value(current) {
         Ok(Value::Object(m)) => m,
-        _ => return Err(CmdError::new(Code::Internal, "The current settings could not be read.")),
+        _ => {
+            return Err(CmdError::new(
+                Code::Internal,
+                "The current settings could not be read.",
+            ))
+        }
     };
     let mut overlay = profile.clone();
     sanitize(&mut overlay);
     for (k, v) in overlay {
         base.insert(k, v);
     }
-    let mut next: AppSettings = serde_json::from_value(Value::Object(base)).map_err(|e| CmdError::invalid(format!("The profile has a setting of the wrong type: {}", e)))?;
+    let mut next: AppSettings = serde_json::from_value(Value::Object(base)).map_err(|e| {
+        CmdError::invalid(format!(
+            "The profile has a setting of the wrong type: {}",
+            e
+        ))
+    })?;
     next.schema_version = current.schema_version;
     next.active_profile = current.active_profile.clone();
     next.processing.user_presets = current.processing.user_presets.clone();
@@ -101,8 +156,17 @@ pub fn merged(current: &AppSettings, profile: &Map<String, Value>) -> Result<App
 
 /// The top-level keys whose values differ between two settings snapshots.
 pub fn changed_keys(a: &AppSettings, b: &AppSettings) -> Vec<String> {
-    let (Ok(Value::Object(a)), Ok(Value::Object(b))) = (serde_json::to_value(a), serde_json::to_value(b)) else { return Vec::new() };
-    let mut keys: Vec<String> = a.keys().chain(b.keys()).filter(|k| a.get(*k) != b.get(*k)).cloned().collect();
+    let (Ok(Value::Object(a)), Ok(Value::Object(b))) =
+        (serde_json::to_value(a), serde_json::to_value(b))
+    else {
+        return Vec::new();
+    };
+    let mut keys: Vec<String> = a
+        .keys()
+        .chain(b.keys())
+        .filter(|k| a.get(*k) != b.get(*k))
+        .cloned()
+        .collect();
     keys.sort();
     keys.dedup();
     keys
@@ -130,14 +194,26 @@ pub fn parse_file_text(text: &str) -> Result<(Option<String>, Map<String, Value>
     if obj.get("Kind").and_then(Value::as_str) != Some(PROFILE_KIND) {
         return Err(not_profile());
     }
-    let version = obj.get("SchemaVersion").and_then(Value::as_u64).ok_or_else(|| CmdError::invalid("The profile has no format version."))?;
+    let version = obj
+        .get("SchemaVersion")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| CmdError::invalid("The profile has no format version."))?;
     if version > SCHEMA_VERSION as u64 {
-        return Err(CmdError::new(Code::Unsupported, "The profile was made by a newer version of Soundstage. Update Soundstage to use it."));
+        return Err(CmdError::new(
+            Code::Unsupported,
+            "The profile was made by a newer version of Soundstage. Update Soundstage to use it.",
+        ));
     }
     if version < 2 {
-        return Err(CmdError::invalid("The profile's format version is not valid."));
+        return Err(CmdError::invalid(
+            "The profile's format version is not valid.",
+        ));
     }
-    let mut settings = obj.get("Settings").and_then(Value::as_object).cloned().ok_or_else(|| CmdError::invalid("The profile has no settings."))?;
+    let mut settings = obj
+        .get("Settings")
+        .and_then(Value::as_object)
+        .cloned()
+        .ok_or_else(|| CmdError::invalid("The profile has no settings."))?;
     if settings.len() > MAX_KEYS {
         return Err(CmdError::invalid("The profile has too many settings."));
     }
@@ -168,7 +244,10 @@ impl Store {
     pub fn open_default() -> Result<Store, CmdError> {
         let no_folder = || CmdError::new(Code::Io, "There is no folder for Soundstage's settings.");
         let settings = super::settings::file_path().ok_or_else(no_folder)?;
-        let dir = settings.parent().map(|d| d.join("profiles")).ok_or_else(no_folder)?;
+        let dir = settings
+            .parent()
+            .map(|d| d.join("profiles"))
+            .ok_or_else(no_folder)?;
         let store = Store::new(dir);
         store.ensure_seeded()?;
         Ok(store)
@@ -184,10 +263,12 @@ impl Store {
         if self.dir.exists() {
             return Ok(());
         }
-        std::fs::create_dir_all(&self.dir).map_err(|e| io_err("Could not create the profiles folder", e))?;
+        std::fs::create_dir_all(&self.dir)
+            .map_err(|e| io_err("Could not create the profiles folder", e))?;
         for (name, settings) in built_ins() {
             let map = settings.as_object().cloned().unwrap_or_default();
-            validate::write_atomic(&self.path_for(name), &to_file_text(name, &map)).map_err(|e| io_err("Could not write a starting profile", e))?;
+            validate::write_atomic(&self.path_for(name), &to_file_text(name, &map))
+                .map_err(|e| io_err("Could not write a starting profile", e))?;
         }
         Ok(())
     }
@@ -206,10 +287,17 @@ impl Store {
         let mut names = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
-            if !path.is_file() || !path.extension().map(|e| e.eq_ignore_ascii_case("json")).unwrap_or(false) {
+            if !path.is_file()
+                || !path
+                    .extension()
+                    .map(|e| e.eq_ignore_ascii_case("json"))
+                    .unwrap_or(false)
+            {
                 continue;
             }
-            let Some(stem) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else { continue };
+            let Some(stem) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+                continue;
+            };
             if validate::profile_name(&stem).as_deref() == Ok(stem.as_str()) {
                 names.push(stem);
             }
@@ -221,18 +309,27 @@ impl Store {
     /// The stored name matching `name` without regard to case (Windows file names are
     /// case-insensitive, so "gaming" and "Gaming" are one profile).
     pub fn find(&self, name: &str) -> Result<Option<String>, CmdError> {
-        Ok(self.list()?.into_iter().find(|n| n.to_lowercase() == name.to_lowercase()))
+        Ok(self
+            .list()?
+            .into_iter()
+            .find(|n| n.to_lowercase() == name.to_lowercase()))
     }
 
     fn existing(&self, raw: &str) -> Result<String, CmdError> {
         let name = name_arg(raw)?;
-        self.find(&name)?.ok_or_else(|| CmdError::new(Code::NotFound, format!("There is no profile called \"{}\".", name)))
+        self.find(&name)?.ok_or_else(|| {
+            CmdError::new(
+                Code::NotFound,
+                format!("There is no profile called \"{}\".", name),
+            )
+        })
     }
 
     /// Reads a stored profile's settings.
     pub fn read(&self, raw: &str) -> Result<(String, Map<String, Value>), CmdError> {
         let name = self.existing(raw)?;
-        let text = validate::read_capped(&self.path_for(&name), MAX_PROFILE_BYTES).map_err(|e| CmdError::new(Code::Io, e))?;
+        let text = validate::read_capped(&self.path_for(&name), MAX_PROFILE_BYTES)
+            .map_err(|e| CmdError::new(Code::Io, e))?;
         let (_, settings) = parse_file_text(&text)?;
         Ok((name, settings))
     }
@@ -240,12 +337,16 @@ impl Store {
     fn write(&self, name: &str, settings: &Map<String, Value>) -> Result<(), CmdError> {
         let mut clean = settings.clone();
         sanitize(&mut clean);
-        validate::write_atomic(&self.path_for(name), &to_file_text(name, &clean)).map_err(|e| io_err("Could not save the profile", e))
+        validate::write_atomic(&self.path_for(name), &to_file_text(name, &clean))
+            .map_err(|e| io_err("Could not save the profile", e))
     }
 
     fn check_room(&self) -> Result<(), CmdError> {
         if self.list()?.len() >= MAX_PROFILES {
-            return Err(CmdError::invalid(format!("Soundstage keeps at most {} profiles; delete one first.", MAX_PROFILES)));
+            return Err(CmdError::invalid(format!(
+                "Soundstage keeps at most {} profiles; delete one first.",
+                MAX_PROFILES
+            )));
         }
         Ok(())
     }
@@ -254,17 +355,25 @@ impl Store {
     pub fn create(&self, raw: &str, settings: &Map<String, Value>) -> Result<String, CmdError> {
         let name = name_arg(raw)?;
         if let Some(existing) = self.find(&name)? {
-            return Err(CmdError::new(Code::AlreadyExists, format!("A profile called \"{}\" already exists.", existing)));
+            return Err(CmdError::new(
+                Code::AlreadyExists,
+                format!("A profile called \"{}\" already exists.", existing),
+            ));
         }
         self.check_room()?;
-        std::fs::create_dir_all(&self.dir).map_err(|e| io_err("Could not create the profiles folder", e))?;
+        std::fs::create_dir_all(&self.dir)
+            .map_err(|e| io_err("Could not create the profiles folder", e))?;
         self.write(&name, settings)?;
         Ok(name)
     }
 
     /// Saves settings under a name, replacing a profile of that name. Returns the stored
     /// name and whether it was new.
-    pub fn save(&self, raw: &str, settings: &Map<String, Value>) -> Result<(String, bool), CmdError> {
+    pub fn save(
+        &self,
+        raw: &str,
+        settings: &Map<String, Value>,
+    ) -> Result<(String, bool), CmdError> {
         let name = name_arg(raw)?;
         match self.find(&name)? {
             Some(existing) => {
@@ -277,7 +386,8 @@ impl Store {
 
     pub fn delete(&self, raw: &str) -> Result<String, CmdError> {
         let name = self.existing(raw)?;
-        std::fs::remove_file(self.path_for(&name)).map_err(|e| io_err("Could not delete the profile", e))?;
+        std::fs::remove_file(self.path_for(&name))
+            .map_err(|e| io_err("Could not delete the profile", e))?;
         Ok(name)
     }
 
@@ -292,7 +402,10 @@ impl Store {
         let new = name_arg(new_raw)?;
         if let Some(existing) = self.find(&new)? {
             if existing != old {
-                return Err(CmdError::new(Code::AlreadyExists, format!("A profile called \"{}\" already exists.", existing)));
+                return Err(CmdError::new(
+                    Code::AlreadyExists,
+                    format!("A profile called \"{}\" already exists.", existing),
+                ));
             }
         }
         if new == old {
@@ -301,7 +414,8 @@ impl Store {
         // Move the old file aside first (on Windows a change of case is the same file),
         // write the new one, and put the old one back if that fails.
         let temp = self.dir.join(format!(".rename-{}.tmp", std::process::id()));
-        std::fs::rename(self.path_for(&old), &temp).map_err(|e| io_err("Could not rename the profile", e))?;
+        std::fs::rename(self.path_for(&old), &temp)
+            .map_err(|e| io_err("Could not rename the profile", e))?;
         if let Err(e) = self.write(&new, &settings) {
             let _ = std::fs::rename(&temp, self.path_for(&old));
             return Err(e);
@@ -312,19 +426,32 @@ impl Store {
 
     /// Copies a profile file from elsewhere into the folder. The name comes from the
     /// `name` argument, else the name in the file, else the file's own name.
-    pub fn import(&self, path: &str, name: Option<&str>, overwrite: bool) -> Result<String, CmdError> {
+    pub fn import(
+        &self,
+        path: &str,
+        name: Option<&str>,
+        overwrite: bool,
+    ) -> Result<String, CmdError> {
         let path = validate::user_json_path(path).map_err(CmdError::invalid)?;
-        let text = validate::read_capped(&path, MAX_PROFILE_BYTES).map_err(|e| CmdError::new(Code::Io, e))?;
+        let text = validate::read_capped(&path, MAX_PROFILE_BYTES)
+            .map_err(|e| CmdError::new(Code::Io, e))?;
         let (inner, settings) = parse_file_text(&text)?;
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
-        let chosen = name.map(str::to_string).or(inner).or(stem).unwrap_or_default();
+        let chosen = name
+            .map(str::to_string)
+            .or(inner)
+            .or(stem)
+            .unwrap_or_default();
         let name = name_arg(&chosen)?;
         match self.find(&name)? {
             Some(existing) if overwrite => {
                 self.write(&existing, &settings)?;
                 Ok(existing)
             }
-            Some(existing) => Err(CmdError::new(Code::AlreadyExists, format!("A profile called \"{}\" already exists.", existing))),
+            Some(existing) => Err(CmdError::new(
+                Code::AlreadyExists,
+                format!("A profile called \"{}\" already exists.", existing),
+            )),
             None => self.create(&name, &settings),
         }
     }
@@ -332,24 +459,38 @@ impl Store {
     /// Writes a profile to a file the user chose. The folder must exist. An existing file
     /// is replaced only with `overwrite`, and only if it is itself a Soundstage profile, so
     /// an export can never clobber some other program's file.
-    pub fn export(&self, raw: &str, path: &str, overwrite: bool) -> Result<(String, PathBuf), CmdError> {
+    pub fn export(
+        &self,
+        raw: &str,
+        path: &str,
+        overwrite: bool,
+    ) -> Result<(String, PathBuf), CmdError> {
         let (name, settings) = self.read(raw)?;
         let target = validate::user_json_path(path).map_err(CmdError::invalid)?;
         let folder_ok = target.parent().map(Path::is_dir).unwrap_or(false);
         if !folder_ok {
-            return Err(CmdError::new(Code::NotFound, "The folder to export to does not exist."));
+            return Err(CmdError::new(
+                Code::NotFound,
+                "The folder to export to does not exist.",
+            ));
         }
         if target.exists() {
             if !overwrite {
-                return Err(CmdError::new(Code::AlreadyExists, "A file with that name already exists."));
+                return Err(CmdError::new(
+                    Code::AlreadyExists,
+                    "A file with that name already exists.",
+                ));
             }
             let theirs = validate::read_capped(&target, MAX_PROFILE_BYTES).ok();
-            let kind = theirs.and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v.get("Kind").cloned());
+            let kind = theirs
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .and_then(|v| v.get("Kind").cloned());
             if kind != Some(json!(PROFILE_KIND)) {
                 return Err(CmdError::invalid("That file is not a Soundstage profile, so it was not replaced. Choose another name."));
             }
         }
-        validate::write_atomic(&target, &to_file_text(&name, &settings)).map_err(|e| io_err("Could not export the profile", e))?;
+        validate::write_atomic(&target, &to_file_text(&name, &settings))
+            .map_err(|e| io_err("Could not export the profile", e))?;
         Ok((name, target))
     }
 }
@@ -369,29 +510,49 @@ mod tests {
     #[test]
     fn starting_profiles_are_seeded_once() {
         let (s, root) = store("prof-seed");
-        assert_eq!(s.list().unwrap(), vec!["Communication", "Gaming", "General", "Movies", "Music"]);
+        assert_eq!(
+            s.list().unwrap(),
+            vec!["Communication", "Gaming", "General", "Movies", "Music"]
+        );
         for (name, _) in built_ins() {
             let (_, settings) = s.read(name).unwrap();
             assert!(settings.contains_key("Latency"));
-            assert!(!settings.contains_key("OutputId"), "starting profiles leave devices alone");
+            assert!(
+                !settings.contains_key("OutputId"),
+                "starting profiles leave devices alone"
+            );
         }
         s.delete("Music").unwrap();
         s.ensure_seeded().unwrap();
-        assert!(!s.list().unwrap().contains(&"Music".to_string()), "a deleted starting profile stays deleted");
+        assert!(
+            !s.list().unwrap().contains(&"Music".to_string()),
+            "a deleted starting profile stays deleted"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn snapshots_leave_out_app_only_keys() {
         let mut settings = AppSettings::default();
-        settings.extra.insert("FutureFeature".into(), json!({ "Width": 0.5 }));
+        settings
+            .extra
+            .insert("FutureFeature".into(), json!({ "Width": 0.5 }));
         settings.active_profile = Some("Gaming".into());
         let snap = snapshot(&settings);
         for k in EXCLUDED {
             assert!(!snap.contains_key(*k), "{} must not be in a profile", k);
         }
-        assert!(snap.contains_key("Latency") && snap.contains_key("OutputId") && snap.contains_key("EarProfile") && snap.contains_key("Engine"));
-        assert_eq!(snap.get("FutureFeature"), Some(&json!({ "Width": 0.5 })), "new nested settings are included automatically");
+        assert!(
+            snap.contains_key("Latency")
+                && snap.contains_key("OutputId")
+                && snap.contains_key("EarProfile")
+                && snap.contains_key("Engine")
+        );
+        assert_eq!(
+            snap.get("FutureFeature"),
+            Some(&json!({ "Width": 0.5 })),
+            "new nested settings are included automatically"
+        );
     }
 
     #[test]
@@ -402,27 +563,58 @@ mod tests {
         let snap = snapshot(&current);
 
         assert_eq!(s.create("Late night", &snap).unwrap(), "Late night");
-        assert_eq!(s.create("late NIGHT", &snap).unwrap_err().code, Code::AlreadyExists);
-        assert_eq!(s.read("LATE night").unwrap().1.get("RoomPercent"), Some(&json!(42.0)));
+        assert_eq!(
+            s.create("late NIGHT", &snap).unwrap_err().code,
+            Code::AlreadyExists
+        );
+        assert_eq!(
+            s.read("LATE night").unwrap().1.get("RoomPercent"),
+            Some(&json!(42.0))
+        );
 
         assert_eq!(s.duplicate("Late night", "Copy").unwrap(), "Copy");
-        assert_eq!(s.duplicate("Missing", "Copy 2").unwrap_err().code, Code::NotFound);
-        assert_eq!(s.duplicate("Late night", "Gaming").unwrap_err().code, Code::AlreadyExists);
+        assert_eq!(
+            s.duplicate("Missing", "Copy 2").unwrap_err().code,
+            Code::NotFound
+        );
+        assert_eq!(
+            s.duplicate("Late night", "Gaming").unwrap_err().code,
+            Code::AlreadyExists
+        );
 
-        assert_eq!(s.rename("Copy", "Renamed").unwrap(), ("Copy".into(), "Renamed".into()));
+        assert_eq!(
+            s.rename("Copy", "Renamed").unwrap(),
+            ("Copy".into(), "Renamed".into())
+        );
         assert!(s.find("Copy").unwrap().is_none());
-        assert_eq!(s.rename("Renamed", "Gaming").unwrap_err().code, Code::AlreadyExists);
+        assert_eq!(
+            s.rename("Renamed", "Gaming").unwrap_err().code,
+            Code::AlreadyExists
+        );
         assert_eq!(s.rename("renamed", "RENAMED").unwrap().1, "RENAMED");
         assert_eq!(s.find("renamed").unwrap().as_deref(), Some("RENAMED"));
 
         current.room_percent = 5.0;
-        assert_eq!(s.save("late night", &snapshot(&current)).unwrap(), ("Late night".into(), false));
-        assert_eq!(s.read("Late night").unwrap().1.get("RoomPercent"), Some(&json!(5.0)));
-        assert_eq!(s.save("Fresh", &snapshot(&current)).unwrap(), ("Fresh".into(), true));
+        assert_eq!(
+            s.save("late night", &snapshot(&current)).unwrap(),
+            ("Late night".into(), false)
+        );
+        assert_eq!(
+            s.read("Late night").unwrap().1.get("RoomPercent"),
+            Some(&json!(5.0))
+        );
+        assert_eq!(
+            s.save("Fresh", &snapshot(&current)).unwrap(),
+            ("Fresh".into(), true)
+        );
 
         assert_eq!(s.delete("RENAMED").unwrap(), "RENAMED");
         assert_eq!(s.delete("RENAMED").unwrap_err().code, Code::NotFound);
-        let leftovers: Vec<_> = std::fs::read_dir(root.join("profiles")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".tmp")).collect();
+        let leftovers: Vec<_> = std::fs::read_dir(root.join("profiles"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+            .collect();
         assert!(leftovers.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -432,11 +624,27 @@ mod tests {
         let (s, root) = store("prof-names");
         let snap = snapshot(&AppSettings::default());
         let long = "x".repeat(65);
-        for bad in ["../evil", "..\\evil", "a/b", "CON", "", long.as_str(), "nul.json"] {
-            assert_eq!(s.create(bad, &snap).unwrap_err().code, Code::InvalidArgument, "{:?}", bad);
+        for bad in [
+            "../evil",
+            "..\\evil",
+            "a/b",
+            "CON",
+            "",
+            long.as_str(),
+            "nul.json",
+        ] {
+            assert_eq!(
+                s.create(bad, &snap).unwrap_err().code,
+                Code::InvalidArgument,
+                "{:?}",
+                bad
+            );
         }
         assert!(!root.join("evil.json").exists());
-        assert_eq!(s.read("../settings").unwrap_err().code, Code::InvalidArgument);
+        assert_eq!(
+            s.read("../settings").unwrap_err().code,
+            Code::InvalidArgument
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -459,24 +667,61 @@ mod tests {
         let out_str = out.to_string_lossy().into_owned();
         let (name, path) = s.export("Gaming", &out_str, false).unwrap();
         assert_eq!((name.as_str(), path.as_path()), ("Gaming", out.as_path()));
-        assert_eq!(s.export("Gaming", &out_str, false).unwrap_err().code, Code::AlreadyExists);
-        assert!(s.export("Gaming", &out_str, true).is_ok(), "a Soundstage profile may be replaced");
+        assert_eq!(
+            s.export("Gaming", &out_str, false).unwrap_err().code,
+            Code::AlreadyExists
+        );
+        assert!(
+            s.export("Gaming", &out_str, true).is_ok(),
+            "a Soundstage profile may be replaced"
+        );
 
         // Never replace somebody else's file.
         let foreign = root.join("other.json");
         std::fs::write(&foreign, "{\"some\":\"config\"}").unwrap();
-        assert_eq!(s.export("Gaming", &foreign.to_string_lossy(), true).unwrap_err().code, Code::InvalidArgument);
-        assert_eq!(std::fs::read_to_string(&foreign).unwrap(), "{\"some\":\"config\"}");
+        assert_eq!(
+            s.export("Gaming", &foreign.to_string_lossy(), true)
+                .unwrap_err()
+                .code,
+            Code::InvalidArgument
+        );
+        assert_eq!(
+            std::fs::read_to_string(&foreign).unwrap(),
+            "{\"some\":\"config\"}"
+        );
 
         // Bad targets.
-        assert_eq!(s.export("Gaming", "relative.json", false).unwrap_err().code, Code::InvalidArgument);
-        assert_eq!(s.export("Gaming", &root.join("x.txt").to_string_lossy(), false).unwrap_err().code, Code::InvalidArgument);
-        assert_eq!(s.export("Gaming", &root.join("no-such-dir").join("x.json").to_string_lossy(), false).unwrap_err().code, Code::NotFound);
+        assert_eq!(
+            s.export("Gaming", "relative.json", false).unwrap_err().code,
+            Code::InvalidArgument
+        );
+        assert_eq!(
+            s.export("Gaming", &root.join("x.txt").to_string_lossy(), false)
+                .unwrap_err()
+                .code,
+            Code::InvalidArgument
+        );
+        assert_eq!(
+            s.export(
+                "Gaming",
+                &root.join("no-such-dir").join("x.json").to_string_lossy(),
+                false
+            )
+            .unwrap_err()
+            .code,
+            Code::NotFound
+        );
 
         // Importing under the name stored in the file collides with Gaming...
-        assert_eq!(s.import(&out_str, None, false).unwrap_err().code, Code::AlreadyExists);
+        assert_eq!(
+            s.import(&out_str, None, false).unwrap_err().code,
+            Code::AlreadyExists
+        );
         // ...so give it another name, or replace.
-        assert_eq!(s.import(&out_str, Some("Gaming 2"), false).unwrap(), "Gaming 2");
+        assert_eq!(
+            s.import(&out_str, Some("Gaming 2"), false).unwrap(),
+            "Gaming 2"
+        );
         assert_eq!(s.import(&out_str, None, true).unwrap(), "Gaming");
         assert_eq!(s.read("Gaming 2").unwrap().1, s.read("Gaming").unwrap().1);
         let _ = std::fs::remove_dir_all(&root);
@@ -491,22 +736,60 @@ mod tests {
             p.to_string_lossy().into_owned()
         };
         let code = |path: &str| s.import(path, Some("X"), false).unwrap_err().code;
-        assert_eq!(code(&write("a.json", "{\"Latency\": 1}")), Code::InvalidArgument, "missing kind");
+        assert_eq!(
+            code(&write("a.json", "{\"Latency\": 1}")),
+            Code::InvalidArgument,
+            "missing kind"
+        );
         assert_eq!(code(&write("b.json", "not json")), Code::InvalidArgument);
-        assert_eq!(code(&write("c.json", "{\"Kind\":\"SoundstageProfile\",\"SchemaVersion\":99,\"Settings\":{}}")), Code::Unsupported);
-        assert_eq!(code(&write("d.json", "{\"Kind\":\"SoundstageProfile\",\"Settings\":{}}")), Code::InvalidArgument, "no version");
+        assert_eq!(
+            code(&write(
+                "c.json",
+                "{\"Kind\":\"SoundstageProfile\",\"SchemaVersion\":99,\"Settings\":{}}"
+            )),
+            Code::Unsupported
+        );
+        assert_eq!(
+            code(&write(
+                "d.json",
+                "{\"Kind\":\"SoundstageProfile\",\"Settings\":{}}"
+            )),
+            Code::InvalidArgument,
+            "no version"
+        );
         assert_eq!(code(&write("e.json", "{\"Kind\":\"SoundstageProfile\",\"SchemaVersion\":2,\"Settings\":{\"Latency\":\"fast\"}}")), Code::InvalidArgument, "wrong type");
-        assert_eq!(code(&write("f.json", "{\"Kind\":\"SoundstageProfile\",\"SchemaVersion\":2}")), Code::InvalidArgument, "no settings");
-        let deep = format!("{{\"Kind\":\"SoundstageProfile\",\"SchemaVersion\":2,\"Settings\":{{\"X\":{}{}}}}}", "[".repeat(40), "]".repeat(40));
-        assert_eq!(code(&write("g.json", &deep)), Code::InvalidArgument, "too deep");
-        let big = format!("{{\"Kind\":\"SoundstageProfile\",\"SchemaVersion\":2,\"Settings\":{{\"X\":\"{}\"}}}}", "y".repeat(MAX_PROFILE_BYTES as usize));
+        assert_eq!(
+            code(&write(
+                "f.json",
+                "{\"Kind\":\"SoundstageProfile\",\"SchemaVersion\":2}"
+            )),
+            Code::InvalidArgument,
+            "no settings"
+        );
+        let deep = format!(
+            "{{\"Kind\":\"SoundstageProfile\",\"SchemaVersion\":2,\"Settings\":{{\"X\":{}{}}}}}",
+            "[".repeat(40),
+            "]".repeat(40)
+        );
+        assert_eq!(
+            code(&write("g.json", &deep)),
+            Code::InvalidArgument,
+            "too deep"
+        );
+        let big = format!(
+            "{{\"Kind\":\"SoundstageProfile\",\"SchemaVersion\":2,\"Settings\":{{\"X\":\"{}\"}}}}",
+            "y".repeat(MAX_PROFILE_BYTES as usize)
+        );
         assert_eq!(code(&write("h.json", &big)), Code::Io, "too large");
         assert_eq!(code(&root.join("missing.json").to_string_lossy()), Code::Io);
         assert_eq!(code("relative.json"), Code::InvalidArgument);
 
         // The name inside a file is checked, and app-only keys in it are dropped.
         let p = write("ok.json", "{\"Kind\":\"SoundstageProfile\",\"SchemaVersion\":2,\"Name\":\"../../evil\",\"Settings\":{\"Latency\":2,\"CloseToTray\":false,\"SpatialOn\":true}}");
-        assert_eq!(s.import(&p, None, false).unwrap_err().code, Code::InvalidArgument);
+        assert_eq!(
+            s.import(&p, None, false).unwrap_err().code,
+            Code::InvalidArgument
+        );
         assert_eq!(s.import(&p, Some("Imported"), false).unwrap(), "Imported");
         let (_, settings) = s.read("Imported").unwrap();
         assert_eq!(settings.get("Latency"), Some(&json!(2)));
@@ -516,20 +799,38 @@ mod tests {
 
     #[test]
     fn applying_a_profile_keeps_saved_eq_presets() {
-        let preset = |name: &str| crate::dsp::fx::eq::EqPreset { name: name.into(), ..Default::default() };
+        let preset = |name: &str| crate::dsp::fx::eq::EqPreset {
+            name: name.into(),
+            ..Default::default()
+        };
         let mut current = AppSettings::default();
         current.processing.user_presets = vec![preset("Before")];
         let mut profile = snapshot(&current);
-        assert!(profile["Processing"].get("UserPresets").is_none(), "presets are not part of a profile");
+        assert!(
+            profile["Processing"].get("UserPresets").is_none(),
+            "presets are not part of a profile"
+        );
         current.processing.user_presets.push(preset("After"));
         current.processing.width_percent = 150.0;
-        let names = |s: &AppSettings| s.processing.user_presets.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+        let names = |s: &AppSettings| {
+            s.processing
+                .user_presets
+                .iter()
+                .map(|p| p.name.clone())
+                .collect::<Vec<_>>()
+        };
         let next = merged(&current, &profile).unwrap();
         assert_eq!(names(&next), ["Before", "After"]);
-        assert_eq!(next.processing.width_percent, 100.0, "the rest of the processing comes from the profile");
+        assert_eq!(
+            next.processing.width_percent, 100.0,
+            "the rest of the processing comes from the profile"
+        );
         // A profile file written by an earlier version still carries a list.
         profile["Processing"]["UserPresets"] = json!([]);
-        assert_eq!(names(&merged(&current, &profile).unwrap()), ["Before", "After"]);
+        assert_eq!(
+            names(&merged(&current, &profile).unwrap()),
+            ["Before", "After"]
+        );
     }
 
     #[test]
@@ -541,12 +842,24 @@ mod tests {
         let next = merged(&current, profile.as_object().unwrap()).unwrap();
         assert_eq!(next.latency, 2);
         assert_eq!(next.room_percent, 30.0);
-        assert!(!next.close_to_tray, "app-only keys never come from a profile");
+        assert!(
+            !next.close_to_tray,
+            "app-only keys never come from a profile"
+        );
         assert_eq!(next.active_profile.as_deref(), Some("Old"));
-        assert_eq!(next.extra.get("FutureFeature"), Some(&json!({ "Width": 1 })));
-        assert_eq!(changed_keys(&current, &next), vec!["FutureFeature", "Latency", "RoomPercent"]);
+        assert_eq!(
+            next.extra.get("FutureFeature"),
+            Some(&json!({ "Width": 1 }))
+        );
+        assert_eq!(
+            changed_keys(&current, &next),
+            vec!["FutureFeature", "Latency", "RoomPercent"]
+        );
         let bad = json!({ "Latency": "x" });
-        assert_eq!(merged(&current, bad.as_object().unwrap()).unwrap_err().code, Code::InvalidArgument);
+        assert_eq!(
+            merged(&current, bad.as_object().unwrap()).unwrap_err().code,
+            Code::InvalidArgument
+        );
         // Automatic switching rules belong to the app: a profile never brings or changes them.
         current.auto_profiles.enabled = true;
         let sneaky = json!({ "AutoProfiles": { "Enabled": false, "Rules": [{ "App": "x.exe", "Profile": "Y" }] } });

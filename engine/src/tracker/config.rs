@@ -78,7 +78,11 @@ impl TrackingConfig {
         let mut c = self.clone();
         c.sensitivity = clamp_or(c.sensitivity, SENSITIVITY_RANGE, d.sensitivity);
         c.smoothing = clamp_or(c.smoothing, SMOOTHING_RANGE, d.smoothing);
-        c.prediction_strength = clamp_or(c.prediction_strength, PREDICTION_RANGE, d.prediction_strength);
+        c.prediction_strength = clamp_or(
+            c.prediction_strength,
+            PREDICTION_RANGE,
+            d.prediction_strength,
+        );
         c.mode = c.matching_mode().to_string();
         c
     }
@@ -87,7 +91,8 @@ impl TrackingConfig {
     pub fn matching_mode(&self) -> &'static str {
         for m in [MODE_RELAXED, MODE_DEFAULT, MODE_FAST] {
             if let Some((s, p)) = preset(m) {
-                if (self.smoothing - s).abs() < 1e-6 && (self.prediction_strength - p).abs() < 1e-6 {
+                if (self.smoothing - s).abs() < 1e-6 && (self.prediction_strength - p).abs() < 1e-6
+                {
                     return m;
                 }
             }
@@ -135,7 +140,10 @@ impl TrackingConfig {
 /// rollEnabled. A preset named in "mode" is applied first, so explicit numbers in the same
 /// command win. Nothing changes if any argument is invalid. Returns whether anything
 /// changed.
-pub fn apply_command(config: &mut TrackingConfig, args: &serde_json::Value) -> Result<bool, String> {
+pub fn apply_command(
+    config: &mut TrackingConfig,
+    args: &serde_json::Value,
+) -> Result<bool, String> {
     let mut next = config.sanitized();
     if let Some(v) = args.get("mode") {
         let mode = v.as_str().ok_or("mode must be text")?;
@@ -155,7 +163,10 @@ pub fn apply_command(config: &mut TrackingConfig, args: &serde_json::Value) -> R
     let flag = |name: &str| -> Result<Option<bool>, String> {
         match args.get(name) {
             None => Ok(None),
-            Some(v) => v.as_bool().map(Some).ok_or_else(|| format!("{} must be true or false", name)),
+            Some(v) => v
+                .as_bool()
+                .map(Some)
+                .ok_or_else(|| format!("{} must be true or false", name)),
         }
     };
     if let Some(x) = number("sensitivity", SENSITIVITY_RANGE)? {
@@ -269,7 +280,13 @@ mod tests {
 
     #[test]
     fn sanitize_clamps_and_rejects_nan() {
-        let c = TrackingConfig { sensitivity: f64::NAN, smoothing: 7.0, prediction_strength: -1.0, mode: "nonsense".into(), ..Default::default() };
+        let c = TrackingConfig {
+            sensitivity: f64::NAN,
+            smoothing: 7.0,
+            prediction_strength: -1.0,
+            mode: "nonsense".into(),
+            ..Default::default()
+        };
         let s = c.sanitized();
         assert_eq!(s.sensitivity, 1.0);
         assert_eq!(s.smoothing, 1.0);
@@ -280,21 +297,43 @@ mod tests {
     #[test]
     fn set_config_command_applies_presets_values_and_rejects_garbage() {
         let mut c = TrackingConfig::default();
-        assert_eq!(apply_command(&mut c, &serde_json::json!({ "mode": "Fast" })), Ok(true));
+        assert_eq!(
+            apply_command(&mut c, &serde_json::json!({ "mode": "Fast" })),
+            Ok(true)
+        );
         assert_eq!(c.mode, MODE_FAST);
-        assert_eq!(apply_command(&mut c, &serde_json::json!({ "mode": "Fast" })), Ok(false));
-        assert_eq!(apply_command(&mut c, &serde_json::json!({ "sensitivity": 9.0, "invertYaw": true, "rollEnabled": false })), Ok(true));
+        assert_eq!(
+            apply_command(&mut c, &serde_json::json!({ "mode": "Fast" })),
+            Ok(false)
+        );
+        assert_eq!(
+            apply_command(
+                &mut c,
+                &serde_json::json!({ "sensitivity": 9.0, "invertYaw": true, "rollEnabled": false })
+            ),
+            Ok(true)
+        );
         assert_eq!(c.sensitivity, SENSITIVITY_RANGE.1);
         assert!(c.invert_yaw && !c.roll_enabled);
         // Preset plus explicit value: the value wins and the mode becomes Custom.
-        assert_eq!(apply_command(&mut c, &serde_json::json!({ "mode": "Relaxed", "smoothing": 0.4 })), Ok(true));
+        assert_eq!(
+            apply_command(
+                &mut c,
+                &serde_json::json!({ "mode": "Relaxed", "smoothing": 0.4 })
+            ),
+            Ok(true)
+        );
         assert_eq!(c.smoothing, 0.4);
         assert_eq!(c.prediction_strength, 0.6);
         assert_eq!(c.mode, MODE_CUSTOM);
         let before = c.clone();
         assert!(apply_command(&mut c, &serde_json::json!({ "mode": "Turbo" })).is_err());
         assert!(apply_command(&mut c, &serde_json::json!({ "smoothing": "lots" })).is_err());
-        assert!(apply_command(&mut c, &serde_json::json!({ "sensitivity": 1.2, "pitchEnabled": 1 })).is_err());
+        assert!(apply_command(
+            &mut c,
+            &serde_json::json!({ "sensitivity": 1.2, "pitchEnabled": 1 })
+        )
+        .is_err());
         assert_eq!(c, before);
         let j = c.to_json();
         assert_eq!(j["predictionStrength"], 0.6);
@@ -303,7 +342,8 @@ mod tests {
 
     #[test]
     fn json_uses_pascal_case_and_fills_missing_keys() {
-        let c: TrackingConfig = serde_json::from_str(r#"{"Sensitivity":1.5,"InvertYaw":true}"#).unwrap();
+        let c: TrackingConfig =
+            serde_json::from_str(r#"{"Sensitivity":1.5,"InvertYaw":true}"#).unwrap();
         assert_eq!(c.sensitivity, 1.5);
         assert!(c.invert_yaw);
         assert!(c.pitch_enabled);

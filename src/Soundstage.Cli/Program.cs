@@ -72,7 +72,7 @@ namespace Soundstage.Cli
             if (room >= 0) host.Render.Room = (float)room;
             string fault = null;
             host.Log += Console.WriteLine;
-            host.Faulted += delegate(string m) { fault = m; _quit = true; };
+            host.Faulted += delegate (string m) { fault = m; _quit = true; };
             host.Start(opt);
 
             Console.WriteLine("Commands: c=recenter  t=tracking on/off  a=auto-center on/off  y/p/r=flip axis  +/-=prediction  q=quit");
@@ -101,7 +101,7 @@ namespace Soundstage.Cli
             ulong address = ulong.Parse(addressHex.Replace(":", "").Replace("-", ""), NumberStyles.HexNumber, Inv);
             using (SonyLink link = new SonyLink())
             {
-                link.Received += delegate(SonyMessage m) { Console.WriteLine("    <- " + m); };
+                link.Received += delegate (SonyMessage m) { Console.WriteLine("    <- " + m); };
                 link.Closed += delegate { Console.WriteLine("    (connection closed by the headphones)"); };
                 string error = link.Open(address, SonyLink.ServiceV2);
                 if (error != null)
@@ -143,7 +143,7 @@ namespace Soundstage.Cli
             Console.WriteLine("  noise: " + (s.NoiseControlSupported ? s.Noise + "  ambient level " + s.AmbientLevel + "  voice " + s.FocusOnVoice + "  auto " + s.AutoAmbient + "  sensitivity " + s.AmbientSensitivity : "not supported"));
             Console.WriteLine("  eq: preset 0x" + s.EqPreset.ToString("X2") + "  bands [" + string.Join(" ", s.EqBands) + "]");
             Console.WriteLine("  speak-to-chat " + s.SpeakToChat + " (sensitivity " + s.SpeakToChatSensitivity + ", timeout " + s.SpeakToChatTimeout + ")  dsee " + s.Dsee + "  pause-when-removed " + s.PauseWhenRemoved);
-            Console.WriteLine("  auto power off 0x" + s.AutoPowerOff.ToString("X2") + " (accepts: " + string.Join(" ", Array.ConvertAll(s.AutoPowerOffOptions, delegate(int v) { return "0x" + v.ToString("X2"); })) + ")  connection priority " + s.ConnectionPriority);
+            Console.WriteLine("  auto power off 0x" + s.AutoPowerOff.ToString("X2") + " (accepts: " + string.Join(" ", Array.ConvertAll(s.AutoPowerOffOptions, delegate (int v) { return "0x" + v.ToString("X2"); })) + ")  connection priority " + s.ConnectionPriority);
             foreach (SonySwitch sw in s.Switches) Console.WriteLine("  switch " + sw.Slot.ToString("X2") + " \"" + sw.Name + "\" = " + sw.On);
         }
 
@@ -161,7 +161,7 @@ namespace Soundstage.Cli
             using (SonyHeadphones hp = new SonyHeadphones())
             {
                 int k = 0;
-                if (a.Length > 0 && a[0] == "trace") { hp.Trace += delegate(string s) { Console.WriteLine("    " + s); }; k = 1; }
+                if (a.Length > 0 && a[0] == "trace") { hp.Trace += delegate (string s) { Console.WriteLine("    " + s); }; k = 1; }
                 string error = hp.Connect(dev.Address);
                 if (error != null) { Console.WriteLine(error); return 1; }
                 PrintState(hp.State);
@@ -177,7 +177,7 @@ namespace Soundstage.Cli
                         case "voice": ok = hp.SetNoise(NoiseMode.Ambient, s.AmbientLevel, val == "on", s.AutoAmbient); break;
                         case "auto": ok = hp.SetNoise(NoiseMode.Ambient, s.AmbientLevel, s.FocusOnVoice, val == "on"); break;
                         case "eq": ok = hp.SetEqPreset(int.Parse(val, NumberStyles.HexNumber, Inv)); break;
-                        case "bands": ok = hp.SetEqBands(Array.ConvertAll(val.Split(new char[] { ',' }), delegate(string x) { return int.Parse(x, Inv); })); break;
+                        case "bands": ok = hp.SetEqBands(Array.ConvertAll(val.Split(new char[] { ',' }), delegate (string x) { return int.Parse(x, Inv); })); break;
                         case "stc": ok = hp.SetSpeakToChat(val == "on"); break;
                         case "dsee": ok = hp.SetDsee(val == "on"); break;
                         case "pause": ok = hp.SetPauseWhenRemoved(val == "on"); break;
@@ -220,7 +220,7 @@ namespace Soundstage.Cli
 
         static void StartCommandReader(HeadPose pose)
         {
-            Thread t = new Thread(delegate()
+            Thread t = new Thread(delegate ()
             {
                 bool redirected = Console.IsInputRedirected;
                 while (!_quit)
@@ -244,11 +244,14 @@ namespace Soundstage.Cli
                         case 'c': pose.Recenter(); Console.WriteLine("> recentered"); break;
                         case 't': pose.Enabled = !pose.Enabled; Console.WriteLine("> tracking " + (pose.Enabled ? "on" : "off")); break;
                         case 'a': pose.AutoCenter = !pose.AutoCenter; Console.WriteLine("> auto-center " + (pose.AutoCenter ? "on" : "off")); break;
-                        case 'y': case 'p': case 'r':
+                        case 'y':
+                        case 'p':
+                        case 'r':
                             pose.FlipSign(cmd[0]);
                             Console.WriteLine("> signs: yaw " + pose.YawSign + "  pitch " + pose.PitchSign + "  roll " + pose.RollSign);
                             break;
-                        case '+': case '=':
+                        case '+':
+                        case '=':
                             pose.PredictSeconds = Math.Min(0.25, pose.PredictSeconds + 0.02);
                             Console.WriteLine("> prediction " + (pose.PredictSeconds * 1000).ToString("0", Inv) + " ms");
                             break;

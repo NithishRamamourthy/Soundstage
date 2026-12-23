@@ -18,7 +18,12 @@ pub struct DeviceInfo {
 
 /// Names that mark a virtual playback device (nothing plays it out loud by itself). A guess
 /// from the name only: Windows does not say whether a device is virtual.
-pub const VIRTUAL_NAMES: [&str; 4] = ["Steam Streaming Speakers", "Virtual Audio Driver", "Voicemeeter", "Virtual"];
+pub const VIRTUAL_NAMES: [&str; 4] = [
+    "Steam Streaming Speakers",
+    "Virtual Audio Driver",
+    "Voicemeeter",
+    "Virtual",
+];
 
 /// True when the device's name looks like one of `VIRTUAL_NAMES` (any case).
 pub fn looks_virtual_name(name: &str) -> bool {
@@ -50,7 +55,11 @@ pub struct AudioError {
 
 impl AudioError {
     pub fn msg(message: impl Into<String>) -> AudioError {
-        AudioError { hresult: None, reason: None, message: message.into() }
+        AudioError {
+            hresult: None,
+            reason: None,
+            message: message.into(),
+        }
     }
 
     pub fn fault(&self, side: crate::fault::Side) -> crate::fault::Fault {
@@ -88,7 +97,9 @@ const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
 const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
 /// The part every KSDATAFORMAT_SUBTYPE_* GUID shares after its first four bytes
 /// (xxxxxxxx-0000-0010-8000-00aa00389b71), in memory order.
-const SUBTYPE_TAIL: [u8; 12] = [0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71];
+const SUBTYPE_TAIL: [u8; 12] = [
+    0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71,
+];
 
 fn u16_at(b: &[u8], o: usize) -> u16 {
     u16::from_le_bytes([b[o], b[o + 1]])
@@ -118,7 +129,11 @@ impl WaveFormat {
             WAVE_FORMAT_PCM => {}
             WAVE_FORMAT_IEEE_FLOAT => f.is_float = true,
             WAVE_FORMAT_EXTENSIBLE => {
-                let cb = if b.len() >= 18 { u16_at(b, 16) as usize } else { 0 };
+                let cb = if b.len() >= 18 {
+                    u16_at(b, 16) as usize
+                } else {
+                    0
+                };
                 if cb < 22 || b.len() < 40 {
                     return Err("extensible format record too short".into());
                 }
@@ -142,7 +157,10 @@ impl WaveFormat {
             return Err("format has no channels, rate or sample size".into());
         }
         if f.block_align as usize != f.channels * f.bits as usize / 8 {
-            return Err(format!("frame size {} does not match {} channels of {} bits", f.block_align, f.channels, f.bits));
+            return Err(format!(
+                "frame size {} does not match {} channels of {} bits",
+                f.block_align, f.channels, f.bits
+            ));
         }
         Ok(f)
     }
@@ -176,9 +194,17 @@ impl std::fmt::Display for WaveFormat {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let kind = match self.sample_format() {
             Some(s) => s.name().to_string(),
-            None => format!("{}-bit {} (unsupported)", self.bits, if self.is_float { "float" } else { "pcm" }),
+            None => format!(
+                "{}-bit {} (unsupported)",
+                self.bits,
+                if self.is_float { "float" } else { "pcm" }
+            ),
         };
-        write!(f, "{} ch, {} Hz, {}, mask 0x{:X}", self.channels, self.sample_rate, kind, self.channel_mask)
+        write!(
+            f,
+            "{} ch, {} Hz, {}, mask 0x{:X}",
+            self.channels, self.sample_rate, kind, self.channel_mask
+        )
     }
 }
 
@@ -197,7 +223,9 @@ mod imp {
     use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
     use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
     use windows::Win32::System::Com::*;
-    use windows::Win32::System::Threading::{AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW};
+    use windows::Win32::System::Threading::{
+        AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
+    };
     use windows::Win32::System::Variant::{VT_LPWSTR, VT_UI4};
 
     /// Lets a COM object move to another thread. Every thread in this engine joins the
@@ -223,8 +251,14 @@ mod imp {
         }
     }
 
-    const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 14 };
-    const PKEY_PHYSICAL_SPEAKERS: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x1da5d803_d492_4edd_8c23_e0c0ffee7f0e), pid: 3 };
+    const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+        pid: 14,
+    };
+    const PKEY_PHYSICAL_SPEAKERS: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0x1da5d803_d492_4edd_8c23_e0c0ffee7f0e),
+        pid: 3,
+    };
     const PCM_SUBFORMAT: GUID = GUID::from_u128(0x00000001_0000_0010_8000_00aa00389b71);
 
     pub struct Endpoint {
@@ -252,8 +286,12 @@ mod imp {
 
     fn friendly_name(dev: &IMMDevice) -> String {
         unsafe {
-            let Ok(store) = dev.OpenPropertyStore(STGM_READ) else { return "(unknown)".into() };
-            let Ok(mut pv) = store.GetValue(&PKEY_DEVICE_FRIENDLY_NAME) else { return "(unknown)".into() };
+            let Ok(store) = dev.OpenPropertyStore(STGM_READ) else {
+                return "(unknown)".into();
+            };
+            let Ok(mut pv) = store.GetValue(&PKEY_DEVICE_FRIENDLY_NAME) else {
+                return "(unknown)".into();
+            };
             let inner = &pv.Anonymous.Anonymous;
             let name = if inner.vt == VT_LPWSTR && !inner.Anonymous.pwszVal.is_null() {
                 inner.Anonymous.pwszVal.to_string().unwrap_or_default()
@@ -267,20 +305,33 @@ mod imp {
 
     pub fn render_endpoints() -> Result<Vec<Endpoint>, AudioError> {
         unsafe {
-            let en = enumerator().map_err(|e| AudioError { reason: Some(crate::fault::FaultReason::AudioUnavailable), ..werr("Windows audio is not available", e) })?;
-            let col = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE).map_err(|e| werr("Could not list playback devices", e))?;
+            let en = enumerator().map_err(|e| AudioError {
+                reason: Some(crate::fault::FaultReason::AudioUnavailable),
+                ..werr("Windows audio is not available", e)
+            })?;
+            let col = en
+                .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
+                .map_err(|e| werr("Could not list playback devices", e))?;
             let count = col.GetCount().unwrap_or(0);
             let mut list = Vec::new();
             for i in 0..count {
                 let Ok(dev) = col.Item(i) else { continue };
-                list.push(Endpoint { id: device_id(&dev), name: friendly_name(&dev), device: dev });
+                list.push(Endpoint {
+                    id: device_id(&dev),
+                    name: friendly_name(&dev),
+                    device: dev,
+                });
             }
             Ok(list)
         }
     }
 
     fn werr(context: &str, e: windows::core::Error) -> AudioError {
-        AudioError { hresult: Some(e.code().0), reason: None, message: format!("{} ({})", context, e.message()) }
+        AudioError {
+            hresult: Some(e.code().0),
+            reason: None,
+            message: format!("{} ({})", context, e.message()),
+        }
     }
 
     /// Reads the format Windows handed over, by its size as the record itself states.
@@ -290,20 +341,31 @@ mod imp {
         }
         unsafe {
             let head = std::ptr::read_unaligned(p);
-            let extra = if head.wFormatTag == 0xFFFE { (head.cbSize as usize).min(22) } else { 0 };
+            let extra = if head.wFormatTag == 0xFFFE {
+                (head.cbSize as usize).min(22)
+            } else {
+                0
+            };
             let bytes = std::slice::from_raw_parts(p as *const u8, 18 + extra);
-            WaveFormat::parse(bytes).map_err(|e| AudioError { hresult: None, reason: Some(crate::fault::FaultReason::UnsupportedFormat), message: e })
+            WaveFormat::parse(bytes).map_err(|e| AudioError {
+                hresult: None,
+                reason: Some(crate::fault::FaultReason::UnsupportedFormat),
+                message: e,
+            })
         }
     }
 
     pub fn activate(ep: &Endpoint) -> Result<IAudioClient, AudioError> {
-        unsafe { ep.device.Activate::<IAudioClient>(CLSCTX_ALL, None) }.map_err(|e| werr(&format!("Could not open {}", ep.name), e))
+        unsafe { ep.device.Activate::<IAudioClient>(CLSCTX_ALL, None) }
+            .map_err(|e| werr(&format!("Could not open {}", ep.name), e))
     }
 
     pub fn mix_format(ep: &Endpoint) -> Result<WaveFormat, AudioError> {
         let c = activate(ep)?;
         unsafe {
-            let p = c.GetMixFormat().map_err(|e| werr("GetMixFormat failed", e))?;
+            let p = c
+                .GetMixFormat()
+                .map_err(|e| werr("GetMixFormat failed", e))?;
             let f = parse_format(p);
             CoTaskMemFree(Some(p as *const c_void));
             f
@@ -313,21 +375,36 @@ mod imp {
     /// Initializes a shared-mode stream in the device's own mix format. With an event,
     /// Windows signals it each time audio is ready. Formats the engine cannot convert are
     /// refused before the stream is opened.
-    pub fn init_shared(client: &IAudioClient, loopback: bool, buffer_hns: i64, event: Option<HANDLE>) -> Result<WaveFormat, AudioError> {
+    pub fn init_shared(
+        client: &IAudioClient,
+        loopback: bool,
+        buffer_hns: i64,
+        event: Option<HANDLE>,
+    ) -> Result<WaveFormat, AudioError> {
         unsafe {
-            let p = client.GetMixFormat().map_err(|e| werr("GetMixFormat failed", e))?;
+            let p = client
+                .GetMixFormat()
+                .map_err(|e| werr("GetMixFormat failed", e))?;
             let fmt = match parse_format(p) {
                 Ok(f) if f.sample_format().is_some() => f,
                 Ok(f) => {
                     CoTaskMemFree(Some(p as *const c_void));
-                    return Err(AudioError { hresult: None, reason: Some(crate::fault::FaultReason::UnsupportedFormat), message: f.to_string() });
+                    return Err(AudioError {
+                        hresult: None,
+                        reason: Some(crate::fault::FaultReason::UnsupportedFormat),
+                        message: f.to_string(),
+                    });
                 }
                 Err(e) => {
                     CoTaskMemFree(Some(p as *const c_void));
                     return Err(e);
                 }
             };
-            let mut flags = if loopback { AUDCLNT_STREAMFLAGS_LOOPBACK } else { 0 };
+            let mut flags = if loopback {
+                AUDCLNT_STREAMFLAGS_LOOPBACK
+            } else {
+                0
+            };
             if event.is_some() {
                 flags |= AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
             }
@@ -335,7 +412,9 @@ mod imp {
             CoTaskMemFree(Some(p as *const c_void));
             result.map_err(|e| werr("The device would not start", e))?;
             if let Some(h) = event {
-                client.SetEventHandle(h).map_err(|e| werr("SetEventHandle failed", e))?;
+                client
+                    .SetEventHandle(h)
+                    .map_err(|e| werr("SetEventHandle failed", e))?;
             }
             Ok(fmt)
         }
@@ -343,7 +422,9 @@ mod imp {
 
     /// The stream's buffer size in frames: the most one capture packet can hold.
     pub fn buffer_frames(client: &IAudioClient) -> Result<usize, AudioError> {
-        unsafe { client.GetBufferSize() }.map(|n| n as usize).map_err(|e| werr("GetBufferSize failed", e))
+        unsafe { client.GetBufferSize() }
+            .map(|n| n as usize)
+            .map_err(|e| werr("GetBufferSize failed", e))
     }
 
     fn device_by_id(id: &str) -> Option<IMMDevice> {
@@ -358,7 +439,11 @@ mod imp {
     /// it).
     pub fn device_state(id: &str) -> Option<crate::devices::DeviceState> {
         let dev = device_by_id(id)?;
-        unsafe { dev.GetState().ok().map(|s| crate::devices::DeviceState::from_raw(s.0)) }
+        unsafe {
+            dev.GetState()
+                .ok()
+                .map(|s| crate::devices::DeviceState::from_raw(s.0))
+        }
     }
 
     /// A device's name, whether or not it is active.
@@ -378,12 +463,20 @@ mod imp {
                 wBitsPerSample: bits,
                 cbSize: 22,
             },
-            Samples: WAVEFORMATEXTENSIBLE_0 { wValidBitsPerSample: bits },
+            Samples: WAVEFORMATEXTENSIBLE_0 {
+                wValidBitsPerSample: bits,
+            },
             dwChannelMask: mask,
             SubFormat: PCM_SUBFORMAT,
         };
         // Exclusive mode gives an exact yes or no.
-        unsafe { client.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &fmt as *const _ as *const WAVEFORMATEX, None) == HRESULT(0) }
+        unsafe {
+            client.IsFormatSupported(
+                AUDCLNT_SHAREMODE_EXCLUSIVE,
+                &fmt as *const _ as *const WAVEFORMATEX,
+                None,
+            ) == HRESULT(0)
+        }
     }
 
     /// The most channels (8, 6 or 2) the driver accepts: what the device could be set to,
@@ -406,10 +499,18 @@ mod imp {
     #[allow(dead_code)]
     pub fn physical_speakers(ep: &Endpoint) -> u32 {
         unsafe {
-            let Ok(store) = ep.device.OpenPropertyStore(STGM_READ) else { return 0 };
-            let Ok(mut pv) = store.GetValue(&PKEY_PHYSICAL_SPEAKERS) else { return 0 };
+            let Ok(store) = ep.device.OpenPropertyStore(STGM_READ) else {
+                return 0;
+            };
+            let Ok(mut pv) = store.GetValue(&PKEY_PHYSICAL_SPEAKERS) else {
+                return 0;
+            };
             let inner = &pv.Anonymous.Anonymous;
-            let mask = if inner.vt == VT_UI4 { inner.Anonymous.ulVal } else { 0 };
+            let mask = if inner.vt == VT_UI4 {
+                inner.Anonymous.ulVal
+            } else {
+                0
+            };
             let _ = PropVariantClear(&mut pv);
             mask
         }
@@ -419,9 +520,15 @@ mod imp {
     /// cache (endpoint id to channel count) to ask each device only once.
     pub fn list_outputs(cache: &mut HashMap<String, usize>) -> Vec<DeviceInfo> {
         let mut out = Vec::new();
-        let Ok(list) = render_endpoints() else { return out };
+        let Ok(list) = render_endpoints() else {
+            return out;
+        };
         for ep in list {
-            let mut info = DeviceInfo { id: ep.id.clone(), name: ep.name.clone(), ..Default::default() };
+            let mut info = DeviceInfo {
+                id: ep.id.clone(),
+                name: ep.name.clone(),
+                ..Default::default()
+            };
             if let Ok(f) = mix_format(&ep) {
                 info.channels = f.channels;
                 info.sample_rate = f.sample_rate;
@@ -459,9 +566,11 @@ mod imp {
     // Windows has no documented way to change the default playback device; this is the
     // interface the Sound control panel itself uses. SetDefaultEndpoint is the 14th entry
     // of its table (IUnknown's three, then ten others).
-    const CLSID_POLICY_CONFIG_CLIENT: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+    const CLSID_POLICY_CONFIG_CLIENT: GUID =
+        GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
     const IID_IPOLICY_CONFIG: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
-    type SetDefaultEndpointFn = unsafe extern "system" fn(this: *mut c_void, id: PCWSTR, role: ERole) -> HRESULT;
+    type SetDefaultEndpointFn =
+        unsafe extern "system" fn(this: *mut c_void, id: PCWSTR, role: ERole) -> HRESULT;
 
     /// Makes a device the Windows default for media and system sounds (calls keep their
     /// own communications device). False if Windows refused.
@@ -470,7 +579,11 @@ mod imp {
             return false;
         }
         unsafe {
-            let Ok(unknown) = CoCreateInstance::<_, windows::core::IUnknown>(&CLSID_POLICY_CONFIG_CLIENT, None, CLSCTX_ALL) else {
+            let Ok(unknown) = CoCreateInstance::<_, windows::core::IUnknown>(
+                &CLSID_POLICY_CONFIG_CLIENT,
+                None,
+                CLSCTX_ALL,
+            ) else {
                 return false;
             };
             let mut config: *mut c_void = std::ptr::null_mut();
@@ -496,7 +609,8 @@ mod imp {
         pub fn enter() -> ProAudio {
             let mut index = 0u32;
             let name = wide("Pro Audio");
-            let h = unsafe { AvSetMmThreadCharacteristicsW(PCWSTR(name.as_ptr()), &mut index) }.ok();
+            let h =
+                unsafe { AvSetMmThreadCharacteristicsW(PCWSTR(name.as_ptr()), &mut index) }.ok();
             ProAudio(h)
         }
     }
@@ -512,11 +626,13 @@ mod imp {
     }
 
     pub fn render_client(c: &IAudioClient) -> Result<IAudioRenderClient, AudioError> {
-        unsafe { c.GetService::<IAudioRenderClient>() }.map_err(|e| werr("GetService(render) failed", e))
+        unsafe { c.GetService::<IAudioRenderClient>() }
+            .map_err(|e| werr("GetService(render) failed", e))
     }
 
     pub fn capture_client(c: &IAudioClient) -> Result<IAudioCaptureClient, AudioError> {
-        unsafe { c.GetService::<IAudioCaptureClient>() }.map_err(|e| werr("GetService(capture) failed", e))
+        unsafe { c.GetService::<IAudioCaptureClient>() }
+            .map_err(|e| werr("GetService(capture) failed", e))
     }
 
     pub const BUFFERFLAGS_SILENT: u32 = AUDCLNT_BUFFERFLAGS_SILENT.0 as u32;
@@ -555,8 +671,23 @@ pub use stub::*;
 mod tests {
     use super::*;
 
-    fn ext(channels: usize, rate: u32, bits: u16, valid: u16, mask: u32, float: bool) -> WaveFormat {
-        WaveFormat { channels, sample_rate: rate, bits, valid_bits: valid, block_align: (channels * bits as usize / 8) as u16, channel_mask: mask, is_float: float }
+    fn ext(
+        channels: usize,
+        rate: u32,
+        bits: u16,
+        valid: u16,
+        mask: u32,
+        float: bool,
+    ) -> WaveFormat {
+        WaveFormat {
+            channels,
+            sample_rate: rate,
+            bits,
+            valid_bits: valid,
+            block_align: (channels * bits as usize / 8) as u16,
+            channel_mask: mask,
+            is_float: float,
+        }
     }
 
     #[test]
@@ -571,8 +702,18 @@ mod tests {
             let parsed = WaveFormat::parse(&f.to_extensible_bytes()).unwrap();
             assert_eq!(parsed, f);
         }
-        assert_eq!(WaveFormat::parse(&ext(2, 48000, 32, 24, 3, false).to_extensible_bytes()).unwrap().sample_format(), Some(SampleFormat::I24In32));
-        assert_eq!(WaveFormat::parse(&ext(2, 48000, 24, 24, 3, false).to_extensible_bytes()).unwrap().sample_format(), Some(SampleFormat::I24));
+        assert_eq!(
+            WaveFormat::parse(&ext(2, 48000, 32, 24, 3, false).to_extensible_bytes())
+                .unwrap()
+                .sample_format(),
+            Some(SampleFormat::I24In32)
+        );
+        assert_eq!(
+            WaveFormat::parse(&ext(2, 48000, 24, 24, 3, false).to_extensible_bytes())
+                .unwrap()
+                .sample_format(),
+            Some(SampleFormat::I24)
+        );
     }
 
     fn plain(tag: u16, channels: u16, rate: u32, bits: u16) -> Vec<u8> {
@@ -591,7 +732,17 @@ mod tests {
     #[test]
     fn parses_plain_waveformatex() {
         let f = WaveFormat::parse(&plain(1, 2, 44100, 16)).unwrap();
-        assert_eq!((f.channels, f.sample_rate, f.bits, f.valid_bits, f.is_float, f.channel_mask), (2, 44100, 16, 16, false, 0));
+        assert_eq!(
+            (
+                f.channels,
+                f.sample_rate,
+                f.bits,
+                f.valid_bits,
+                f.is_float,
+                f.channel_mask
+            ),
+            (2, 44100, 16, 16, false, 0)
+        );
         assert_eq!(f.sample_format(), Some(SampleFormat::I16));
         let f = WaveFormat::parse(&plain(3, 2, 48000, 32)).unwrap();
         assert!(f.is_float);

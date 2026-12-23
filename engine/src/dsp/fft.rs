@@ -17,7 +17,10 @@ impl Complex {
         Complex { re, im }
     }
     pub fn polar(r: f64, theta: f64) -> Self {
-        Complex { re: r * theta.cos(), im: r * theta.sin() }
+        Complex {
+            re: r * theta.cos(),
+            im: r * theta.sin(),
+        }
     }
     pub fn norm_sqr(self) -> f64 {
         self.re * self.re + self.im * self.im
@@ -45,7 +48,10 @@ impl Sub for Complex {
 impl Mul for Complex {
     type Output = Complex;
     fn mul(self, o: Complex) -> Complex {
-        Complex::new(self.re * o.re - self.im * o.im, self.re * o.im + self.im * o.re)
+        Complex::new(
+            self.re * o.re - self.im * o.im,
+            self.re * o.im + self.im * o.re,
+        )
     }
 }
 
@@ -105,7 +111,10 @@ impl C32 {
     }
     #[inline]
     fn mul(self, o: C32) -> C32 {
-        C32::new(self.re * o.re - self.im * o.im, self.re * o.im + self.im * o.re)
+        C32::new(
+            self.re * o.re - self.im * o.im,
+            self.re * o.im + self.im * o.re,
+        )
     }
     #[inline]
     fn conj(self) -> C32 {
@@ -124,7 +133,10 @@ pub struct FftPlan {
 impl FftPlan {
     /// `n` must be a power of two, at least 2.
     pub fn new(n: usize) -> FftPlan {
-        assert!(n >= 2 && n.is_power_of_two(), "FFT size must be a power of two");
+        assert!(
+            n >= 2 && n.is_power_of_two(),
+            "FFT size must be a power of two"
+        );
         let twiddles = (0..n / 2)
             .map(|k| {
                 let a = -2.0 * PI * k as f64 / n as f64;
@@ -132,8 +144,14 @@ impl FftPlan {
             })
             .collect();
         let bits = n.trailing_zeros();
-        let bitrev = (0..n as u32).map(|i| i.reverse_bits() >> (32 - bits)).collect();
-        FftPlan { n, twiddles, bitrev }
+        let bitrev = (0..n as u32)
+            .map(|i| i.reverse_bits() >> (32 - bits))
+            .collect();
+        FftPlan {
+            n,
+            twiddles,
+            bitrev,
+        }
     }
 
     /// In-place transform of `a` (length `n`). The inverse is not scaled.
@@ -182,14 +200,22 @@ pub struct RealFft {
 impl RealFft {
     /// `n` must be a power of two, at least 4.
     pub fn new(n: usize) -> RealFft {
-        assert!(n >= 4 && n.is_power_of_two(), "real FFT size must be a power of two >= 4");
+        assert!(
+            n >= 4 && n.is_power_of_two(),
+            "real FFT size must be a power of two >= 4"
+        );
         let post = (0..=n / 2)
             .map(|k| {
                 let a = -2.0 * PI * k as f64 / n as f64;
                 C32::new(a.cos() as f32, a.sin() as f32)
             })
             .collect();
-        RealFft { n, half: FftPlan::new(n / 2), post, scratch: vec![C32::default(); n / 2] }
+        RealFft {
+            n,
+            half: FftPlan::new(n / 2),
+            post,
+            scratch: vec![C32::default(); n / 2],
+        }
     }
 
     /// `input` has `n` samples; `out` receives `n/2 + 1` bins.
@@ -293,8 +319,18 @@ mod tests {
             let mut spec = vec![C32::default(); n / 2 + 1];
             r.forward(&x, &mut spec);
             for k in 0..=n / 2 {
-                assert!((spec[k].re as f64 - want[k].re).abs() < 1e-4 * n as f64, "n {} bin {}", n, k);
-                assert!((spec[k].im as f64 - want[k].im).abs() < 1e-4 * n as f64, "n {} bin {}", n, k);
+                assert!(
+                    (spec[k].re as f64 - want[k].re).abs() < 1e-4 * n as f64,
+                    "n {} bin {}",
+                    n,
+                    k
+                );
+                assert!(
+                    (spec[k].im as f64 - want[k].im).abs() < 1e-4 * n as f64,
+                    "n {} bin {}",
+                    n,
+                    k
+                );
             }
             let mut back = vec![0f32; n];
             r.inverse(&spec, &mut back);

@@ -18,7 +18,12 @@ use super::model::SessionInfo;
 /// or a stand-in in tests.
 pub trait Backend {
     /// Lists the sessions on every active playback device.
-    fn scan(&mut self, capture_id: Option<&str>, headphones_id: Option<&str>, own_pid: u32) -> Vec<SessionInfo>;
+    fn scan(
+        &mut self,
+        capture_id: Option<&str>,
+        headphones_id: Option<&str>,
+        own_pid: u32,
+    ) -> Vec<SessionInfo>;
     /// Re-reads state, peak, volume and mute of the sessions from the last scan.
     fn refresh(&self, sessions: &mut [SessionInfo]);
     fn set_volume(&self, key: &str, volume: f32) -> Result<(), String>;
@@ -26,7 +31,12 @@ pub trait Backend {
 }
 
 impl Backend for Scanner {
-    fn scan(&mut self, capture_id: Option<&str>, headphones_id: Option<&str>, own_pid: u32) -> Vec<SessionInfo> {
+    fn scan(
+        &mut self,
+        capture_id: Option<&str>,
+        headphones_id: Option<&str>,
+        own_pid: u32,
+    ) -> Vec<SessionInfo> {
         Scanner::scan(self, capture_id, headphones_id, own_pid)
     }
     fn refresh(&self, sessions: &mut [SessionInfo]) {
@@ -50,7 +60,7 @@ pub use imp::*;
 #[cfg(windows)]
 mod imp {
     use super::SessionInfo;
-    use crate::mixer::model::{DeviceRole, exe_stem, icon_name, session_key, SessionState};
+    use crate::mixer::model::{exe_stem, icon_name, session_key, DeviceRole, SessionState};
     use crate::wasapi::{self, Mta};
     use crate::win::{from_wide, OwnedHandle};
     use std::collections::HashMap;
@@ -61,7 +71,10 @@ mod imp {
     use windows::Win32::Media::Audio::*;
     use windows::Win32::System::Com::{CoTaskMemFree, CLSCTX_ALL};
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
-    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
 
     struct Handles {
         control: IAudioSessionControl2,
@@ -93,25 +106,44 @@ mod imp {
             return String::new();
         }
         unsafe {
-            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
+            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return String::new();
+            };
             let h = OwnedHandle(h);
             let mut buf = [0u16; 1024];
             let mut size = buf.len() as u32;
-            if QueryFullProcessImageNameW(h.0, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut size).is_err() {
+            if QueryFullProcessImageNameW(
+                h.0,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut size,
+            )
+            .is_err()
+            {
                 return String::new();
             }
-            exe_stem(&String::from_utf16_lossy(&buf[..(size as usize).min(buf.len())]))
+            exe_stem(&String::from_utf16_lossy(
+                &buf[..(size as usize).min(buf.len())],
+            ))
         }
     }
 
     impl Scanner {
         pub fn new() -> Scanner {
-            Scanner { handles: HashMap::new(), exe_cache: HashMap::new() }
+            Scanner {
+                handles: HashMap::new(),
+                exe_cache: HashMap::new(),
+            }
         }
 
         /// Lists the sessions on every active playback device. Devices or sessions that
         /// fail to answer are skipped (and logged by the caller through the count).
-        pub fn scan(&mut self, capture_id: Option<&str>, headphones_id: Option<&str>, own_pid: u32) -> Vec<SessionInfo> {
+        pub fn scan(
+            &mut self,
+            capture_id: Option<&str>,
+            headphones_id: Option<&str>,
+            own_pid: u32,
+        ) -> Vec<SessionInfo> {
             let mut out = Vec::new();
             let mut handles = HashMap::new();
             let mut seen_pids: Vec<u32> = Vec::new();
@@ -128,18 +160,43 @@ mod imp {
                     DeviceRole::Other
                 };
                 unsafe {
-                    let Ok(manager) = ep.device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
-                    let Ok(list) = manager.GetSessionEnumerator() else { continue };
+                    let Ok(manager) = ep
+                        .device
+                        .Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)
+                    else {
+                        continue;
+                    };
+                    let Ok(list) = manager.GetSessionEnumerator() else {
+                        continue;
+                    };
                     let count = list.GetCount().unwrap_or(0);
                     for i in 0..count {
-                        let Ok(control) = list.GetSession(i) else { continue };
-                        let Ok(c2) = control.cast::<IAudioSessionControl2>() else { continue };
-                        let Ok(instance) = c2.GetSessionInstanceIdentifier().map(|p| take_string(p)) else { continue };
+                        let Ok(control) = list.GetSession(i) else {
+                            continue;
+                        };
+                        let Ok(c2) = control.cast::<IAudioSessionControl2>() else {
+                            continue;
+                        };
+                        let Ok(instance) =
+                            c2.GetSessionInstanceIdentifier().map(|p| take_string(p))
+                        else {
+                            continue;
+                        };
                         let pid = c2.GetProcessId().unwrap_or(0);
                         let system = c2.IsSystemSoundsSession() == S_OK;
-                        let state = c2.GetState().map(|s| SessionState::from_raw(s.0)).unwrap_or(SessionState::Inactive);
-                        let display = c2.GetDisplayName().map(|p| take_string(p)).unwrap_or_default();
-                        let icon = c2.GetIconPath().map(|p| take_string(p)).ok().and_then(|p| icon_name(&p));
+                        let state = c2
+                            .GetState()
+                            .map(|s| SessionState::from_raw(s.0))
+                            .unwrap_or(SessionState::Inactive);
+                        let display = c2
+                            .GetDisplayName()
+                            .map(|p| take_string(p))
+                            .unwrap_or_default();
+                        let icon = c2
+                            .GetIconPath()
+                            .map(|p| take_string(p))
+                            .ok()
+                            .and_then(|p| icon_name(&p));
                         if !seen_pids.contains(&pid) {
                             seen_pids.push(pid);
                         }
@@ -170,7 +227,11 @@ mod imp {
                             system,
                             own: pid != 0 && pid == own_pid,
                         };
-                        let h = Handles { control: c2, volume, meter };
+                        let h = Handles {
+                            control: c2,
+                            volume,
+                            meter,
+                        };
                         read_levels(&h, &mut info);
                         handles.insert(key, Mta(h));
                         out.push(info);
@@ -198,21 +259,40 @@ mod imp {
         }
 
         pub fn set_volume(&self, key: &str, volume: f32) -> Result<(), String> {
-            let h = self.handles.get(key).ok_or("that audio session has ended")?;
-            let v = h.0.volume.as_ref().ok_or("that audio session has no volume control")?;
-            unsafe { v.SetMasterVolume(volume.clamp(0.0, 1.0), std::ptr::null()) }.map_err(|e| format!("Windows refused the volume change ({})", e.message()))
+            let h = self
+                .handles
+                .get(key)
+                .ok_or("that audio session has ended")?;
+            let v =
+                h.0.volume
+                    .as_ref()
+                    .ok_or("that audio session has no volume control")?;
+            unsafe { v.SetMasterVolume(volume.clamp(0.0, 1.0), std::ptr::null()) }
+                .map_err(|e| format!("Windows refused the volume change ({})", e.message()))
         }
 
         pub fn set_mute(&self, key: &str, mute: bool) -> Result<(), String> {
-            let h = self.handles.get(key).ok_or("that audio session has ended")?;
-            let v = h.0.volume.as_ref().ok_or("that audio session has no mute control")?;
-            unsafe { v.SetMute(mute, std::ptr::null()) }.map_err(|e| format!("Windows refused to change the mute ({})", e.message()))
+            let h = self
+                .handles
+                .get(key)
+                .ok_or("that audio session has ended")?;
+            let v =
+                h.0.volume
+                    .as_ref()
+                    .ok_or("that audio session has no mute control")?;
+            unsafe { v.SetMute(mute, std::ptr::null()) }
+                .map_err(|e| format!("Windows refused to change the mute ({})", e.message()))
         }
     }
 
     fn read_levels(h: &Handles, s: &mut SessionInfo) {
         unsafe {
-            s.peak = h.meter.as_ref().and_then(|m| m.GetPeakValue().ok()).filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 1.0));
+            s.peak = h
+                .meter
+                .as_ref()
+                .and_then(|m| m.GetPeakValue().ok())
+                .filter(|p| p.is_finite())
+                .map(|p| p.clamp(0.0, 1.0));
             if let Some(v) = &h.volume {
                 s.volume = v.GetMasterVolume().ok().filter(|p| p.is_finite());
                 s.muted = v.GetMute().ok().map(|b| b.as_bool());
@@ -256,7 +336,12 @@ mod stub {
         pub fn new() -> Scanner {
             Scanner
         }
-        pub fn scan(&mut self, _capture_id: Option<&str>, _headphones_id: Option<&str>, _own_pid: u32) -> Vec<SessionInfo> {
+        pub fn scan(
+            &mut self,
+            _capture_id: Option<&str>,
+            _headphones_id: Option<&str>,
+            _own_pid: u32,
+        ) -> Vec<SessionInfo> {
             Vec::new()
         }
         pub fn refresh(&self, _sessions: &mut [SessionInfo]) {}
@@ -299,6 +384,8 @@ mod tests {
         let e = process_loopback_support(Some(19045), true).unwrap_err();
         assert!(e.contains("19045") && e.contains("20348"));
         assert!(process_loopback_support(None, true).is_err());
-        assert!(process_loopback_support(Some(22631), false).unwrap_err().contains("only on Windows"));
+        assert!(process_loopback_support(Some(22631), false)
+            .unwrap_err()
+            .contains("only on Windows"));
     }
 }

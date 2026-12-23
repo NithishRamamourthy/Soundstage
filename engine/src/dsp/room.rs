@@ -17,7 +17,17 @@
 use crate::dsp::ir::IrEngine;
 use serde::{Deserialize, Serialize};
 
-pub const PRESETS: [&str; 9] = ["Neutral", "Classic", "Studio", "Living room", "Cinema", "Concert hall", "Small room", "Large room", "Custom"];
+pub const PRESETS: [&str; 9] = [
+    "Neutral",
+    "Classic",
+    "Studio",
+    "Living room",
+    "Cinema",
+    "Concert hall",
+    "Small room",
+    "Large room",
+    "Custom",
+];
 pub const NEUTRAL: &str = "Neutral";
 pub const CLASSIC: &str = "Classic";
 
@@ -64,7 +74,17 @@ struct Values {
 
 /// Wet levels stay low so speech stays clear ("dialogue-safe").
 fn preset_values(name: &str) -> Option<Values> {
-    let v = |size, er_db, intensity, rt60, wet, damping, absorption, width, distance| Values { size, er_db, intensity, rt60, wet, damping, absorption, width, distance };
+    let v = |size, er_db, intensity, rt60, wet, damping, absorption, width, distance| Values {
+        size,
+        er_db,
+        intensity,
+        rt60,
+        wet,
+        damping,
+        absorption,
+        width,
+        distance,
+    };
     Some(match name {
         "Studio" => v(6.0, -3.0, 0.5, 0.30, 0.12, 0.5, 0.6, 0.8, 1.0),
         "Living room" => v(7.0, -2.0, 0.6, 0.50, 0.15, 0.6, 0.4, 0.9, 1.3),
@@ -93,7 +113,17 @@ impl Default for RoomConfig {
             ir_path: None,
         };
         // parameters ready for when the user switches to "Custom"
-        c.set_values(preset_values("Studio").unwrap_or(Values { size: 6.0, er_db: -3.0, intensity: 0.5, rt60: 0.3, wet: 0.12, damping: 0.5, absorption: 0.6, width: 0.8, distance: 1.0 }));
+        c.set_values(preset_values("Studio").unwrap_or(Values {
+            size: 6.0,
+            er_db: -3.0,
+            intensity: 0.5,
+            rt60: 0.3,
+            wet: 0.12,
+            damping: 0.5,
+            absorption: 0.6,
+            width: 0.8,
+            distance: 1.0,
+        }));
         c
     }
 }
@@ -143,18 +173,28 @@ impl RoomConfig {
     pub fn sanitize(&mut self) {
         let d = RoomConfig::default();
         if !PRESETS.contains(&self.preset.as_str()) {
-            self.preset = PRESETS.iter().find(|p| p.eq_ignore_ascii_case(self.preset.trim())).map(|p| p.to_string()).unwrap_or_else(|| CLASSIC.into());
+            self.preset = PRESETS
+                .iter()
+                .find(|p| p.eq_ignore_ascii_case(self.preset.trim()))
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| CLASSIC.into());
         }
         self.size_m = fin(self.size_m, d.size_m, 3.0, 40.0);
         self.early_level_db = fin(self.early_level_db, d.early_level_db, -24.0, 6.0);
-        self.reflection_intensity = fin(self.reflection_intensity, d.reflection_intensity, 0.0, 1.0);
+        self.reflection_intensity =
+            fin(self.reflection_intensity, d.reflection_intensity, 0.0, 1.0);
         self.rt60_s = fin(self.rt60_s, d.rt60_s, 0.1, 8.0);
         self.wet = fin(self.wet, d.wet, 0.0, 1.0);
         self.damping = fin(self.damping, d.damping, 0.0, 1.0);
         self.absorption = fin(self.absorption, d.absorption, 0.0, 1.0);
         self.stereo_width = fin(self.stereo_width, d.stereo_width, 0.0, 1.0);
         self.distance_m = fin(self.distance_m, d.distance_m, 1.0, 10.0);
-        if self.ir_path.as_deref().map(|p| p.trim().is_empty()).unwrap_or(false) {
+        if self
+            .ir_path
+            .as_deref()
+            .map(|p| p.trim().is_empty())
+            .unwrap_or(false)
+        {
             self.ir_path = None;
         }
     }
@@ -188,7 +228,16 @@ impl RoomConfig {
         let mode = self.mode(ir_loaded);
         let mut structure = Structure::EMPTY;
         structure.mode = mode;
-        let mut p = RoomParams { structure, order_gain: [0.0; 2], fdn_g: [0.0; LINES], fdn_b: [0.0; LINES], late_gain: 0.0, dry: 1.0, wet: 0.0, compare };
+        let mut p = RoomParams {
+            structure,
+            order_gain: [0.0; 2],
+            fdn_g: [0.0; LINES],
+            fdn_b: [0.0; LINES],
+            late_gain: 0.0,
+            dry: 1.0,
+            wet: 0.0,
+            compare,
+        };
         if mode == RoomMode::Off {
             return p;
         }
@@ -198,10 +247,19 @@ impl RoomConfig {
         if mode == RoomMode::Ir {
             return p;
         }
-        image_taps(&mut p.structure, fs, self.size_m, self.stereo_width, self.rt60_s);
+        image_taps(
+            &mut p.structure,
+            fs,
+            self.size_m,
+            self.stereo_width,
+            self.rt60_s,
+        );
         let er = 10f64.powf(self.early_level_db / 20.0);
         let refl = (1.0 - self.absorption).max(0.0).sqrt();
-        p.order_gain = [(er * refl) as f32, (er * refl * refl * self.reflection_intensity) as f32];
+        p.order_gain = [
+            (er * refl) as f32,
+            (er * refl * refl * self.reflection_intensity) as f32,
+        ];
         // late reverb: per-line loop gain for the RT60, Jot's absorption filter for the
         // high-frequency decay ratio
         let alpha = 1.0 - 0.85 * self.damping; // RT60 at Nyquist / RT60 at DC
@@ -209,7 +267,8 @@ impl RoomConfig {
         for i in 0..LINES {
             let len = p.structure.fdn_len[i] as f64;
             let g = 10f64.powf(-3.0 * len / (self.rt60_s * fs));
-            let b = (std::f64::consts::LN_10 / 4.0 * g.log10() * (1.0 - 1.0 / (alpha * alpha))).clamp(0.0, 0.99);
+            let b = (std::f64::consts::LN_10 / 4.0 * g.log10() * (1.0 - 1.0 / (alpha * alpha)))
+                .clamp(0.0, 0.99);
             p.fdn_g[i] = g;
             p.fdn_b[i] = b;
             energy += 1.0 / (1.0 - g * g);
@@ -260,7 +319,13 @@ pub struct Structure {
 impl Structure {
     const EMPTY: Structure = Structure {
         mode: RoomMode::Off,
-        taps: [[Tap { dl: 0, dr: 0, gl: 0.0, gr: 0.0, order: 1 }; TAPS]; 2],
+        taps: [[Tap {
+            dl: 0,
+            dr: 0,
+            gl: 0.0,
+            gr: 0.0,
+            order: 1,
+        }; TAPS]; 2],
         predelay: 0,
         fdn_len: [1; LINES],
         late_width: 1.0,
@@ -326,7 +391,11 @@ fn image_taps(s: &mut Structure, fs: f64, size: f64, width: f64, rt60: f64) {
     let mut first_order_n = 0.0f64;
     for (c, side) in [-1.0f64, 1.0].into_iter().enumerate() {
         let az = side * 30f64.to_radians();
-        let src = [listener[0] + dist_src * az.sin(), listener[1] + dist_src * az.cos(), 1.2];
+        let src = [
+            listener[0] + dist_src * az.sin(),
+            listener[1] + dist_src * az.cos(),
+            1.2,
+        ];
         let direct = dist_src;
         let mut k = 0;
         // image coordinate along one axis for 0, 1 or 2 reflections (two variants each)
@@ -354,7 +423,8 @@ fn image_taps(s: &mut Structure, fs: f64, size: f64, width: f64, rt60: f64) {
                         for b in 0..vy {
                             for cz in 0..vz {
                                 let p = [image(0, ox, a), image(1, oy, b), image(2, oz, cz)];
-                                let v = [p[0] - listener[0], p[1] - listener[1], p[2] - listener[2]];
+                                let v =
+                                    [p[0] - listener[0], p[1] - listener[1], p[2] - listener[2]];
                                 let dist = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
                                 let delay = (dist - direct).max(0.0) / SPEED_OF_SOUND;
                                 let pan = (v[0].atan2(v[1]).sin() * width).clamp(-1.0, 1.0);
@@ -382,7 +452,9 @@ fn image_taps(s: &mut Structure, fs: f64, size: f64, width: f64, rt60: f64) {
         debug_assert_eq!(k, TAPS);
     }
     // the late reverb starts around the first reflections
-    s.predelay = ((first_order_sum / first_order_n.max(1.0)) * fs).round().clamp(fs * 0.001, fs * 0.08) as usize;
+    s.predelay = ((first_order_sum / first_order_n.max(1.0)) * fs)
+        .round()
+        .clamp(fs * 0.001, fs * 0.08) as usize;
     // Line lengths grow with the room, but stay short enough against the decay time that
     // each pass loses at most about 5 dB (otherwise a short RT60 in a big room turns into
     // separate echoes). Quantised to quarter octaves so small RT60 moves keep the lines.
@@ -534,7 +606,10 @@ impl RoomProc {
         let s = &p.structure;
         let want_on = s.mode != RoomMode::Off;
         // a new impulse response swaps in at once unless it is playing
-        if self.ir_next.is_some() && (!self.active || self.applied.mode != RoomMode::Ir) && self.retired.is_none() {
+        if self.ir_next.is_some()
+            && (!self.active || self.applied.mode != RoomMode::Ir)
+            && self.retired.is_none()
+        {
             let next = self.ir_next.take();
             if let Some(old) = std::mem::replace(&mut self.ir, next) {
                 self.retired = Some(old);
@@ -553,10 +628,17 @@ impl RoomProc {
             self.xf = 1.0;
             self.dry = 1.0;
             self.wet = 0.0;
-        } else if self.fade == Fade::Steady && want_on && (*s != self.applied || self.ir_next.is_some()) {
+        } else if self.fade == Fade::Steady
+            && want_on
+            && (*s != self.applied || self.ir_next.is_some())
+        {
             self.fade = Fade::Out;
         }
-        let (dry_t, wet_t) = if !want_on || p.compare { (1.0, 0.0) } else { (p.dry, p.wet) };
+        let (dry_t, wet_t) = if !want_on || p.compare {
+            (1.0, 0.0)
+        } else {
+            (p.dry, p.wet)
+        };
         let k = self.k;
         for i in 0..frames {
             if self.fade == Fade::Out {
@@ -653,7 +735,10 @@ impl RoomProc {
         self.fdn_w = (fw + 1) & fm;
         // narrow the late field toward the centre with less width
         let wd = s.late_width;
-        let (late_l, late_r) = (0.5 * (1.0 + wd) * ll + 0.5 * (1.0 - wd) * lr, 0.5 * (1.0 + wd) * lr + 0.5 * (1.0 - wd) * ll);
+        let (late_l, late_r) = (
+            0.5 * (1.0 + wd) * ll + 0.5 * (1.0 - wd) * lr,
+            0.5 * (1.0 + wd) * lr + 0.5 * (1.0 - wd) * ll,
+        );
         (el + late_l, er + late_r)
     }
 }
@@ -727,7 +812,9 @@ mod tests {
                 }
             }
             // left source's reflections lean left overall
-            let (sl, sr): (f32, f32) = s.taps[0].iter().fold((0.0, 0.0), |a, t| (a.0 + t.gl, a.1 + t.gr));
+            let (sl, sr): (f32, f32) = s.taps[0]
+                .iter()
+                .fold((0.0, 0.0), |a, t| (a.0 + t.gl, a.1 + t.gr));
             assert!(sl > sr);
             let mut lens = s.fdn_len.to_vec();
             lens.sort();
@@ -806,7 +893,8 @@ mod tests {
             c.damping = 1.0;
             let ir = impulse_response(&c, fs, 3.0, false);
             assert!(ir.iter().all(|v| v.is_finite()), "{}", name);
-            let energy = |a: usize, b: usize| ir[a..b].iter().map(|v| (*v as f64).powi(2)).sum::<f64>();
+            let energy =
+                |a: usize, b: usize| ir[a..b].iter().map(|v| (*v as f64).powi(2)).sum::<f64>();
             let sec = fs as usize;
             assert!(energy(sec, 2 * sec) < energy(0, sec), "{}", name);
             assert!(energy(2 * sec, 3 * sec) < energy(sec, 2 * sec), "{}", name);
@@ -833,7 +921,9 @@ mod tests {
     fn off_is_bit_exact_and_compare_plays_dry() {
         let fs = 48000.0;
         let mut room = RoomProc::new(fs);
-        let orig: Vec<f32> = (0..2048).map(|i| ((i * 37 % 101) as f32 / 101.0) - 0.5).collect();
+        let orig: Vec<f32> = (0..2048)
+            .map(|i| ((i * 37 % 101) as f32 / 101.0) - 0.5)
+            .collect();
         let mut buf = orig.clone();
         room.process(&RoomParams::OFF, &mut buf, 1024);
         assert_eq!(buf, orig);

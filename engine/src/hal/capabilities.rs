@@ -59,7 +59,13 @@ pub fn reported(feature: Feature, s: &DeviceSnapshot, head_tracking: Option<bool
 }
 
 /// Resolves one feature. `snapshot` is None when no headset is connected.
-pub fn resolve_one(model: &Model, feature: Feature, snapshot: Option<&DeviceSnapshot>, head_tracking: Option<bool>, allow_unverified: bool) -> Capability {
+pub fn resolve_one(
+    model: &Model,
+    feature: Feature,
+    snapshot: Option<&DeviceSnapshot>,
+    head_tracking: Option<bool>,
+    allow_unverified: bool,
+) -> Capability {
     let (status, why) = table(model, feature);
     let reported = snapshot.and_then(|s| reported(feature, s, head_tracking));
     let connected = snapshot.is_some();
@@ -84,12 +90,26 @@ pub fn resolve_one(model: &Model, feature: Feature, snapshot: Option<&DeviceSnap
             (usable, format!("{}{}{}", base, evidence, suffix))
         }
     };
-    Capability { feature, status, enabled, reported, reason }
+    Capability {
+        feature,
+        status,
+        enabled,
+        reported,
+        reason,
+    }
 }
 
 /// The whole capability table for a model and (optionally) a connected headset.
-pub fn resolve(model: &Model, snapshot: Option<&DeviceSnapshot>, head_tracking: Option<bool>, allow_unverified: bool) -> Vec<Capability> {
-    ALL_FEATURES.iter().map(|&f| resolve_one(model, f, snapshot, head_tracking, allow_unverified)).collect()
+pub fn resolve(
+    model: &Model,
+    snapshot: Option<&DeviceSnapshot>,
+    head_tracking: Option<bool>,
+    allow_unverified: bool,
+) -> Vec<Capability> {
+    ALL_FEATURES
+        .iter()
+        .map(|&f| resolve_one(model, f, snapshot, head_tracking, allow_unverified))
+        .collect()
 }
 
 /// Error code of the `error` event for a control refused because it is not verified on
@@ -115,9 +135,16 @@ pub fn check(model: &Model, feature: Feature, allow_unverified: bool) -> Result<
         (CapStatus::Unverified, _) if allow_unverified => Ok(()),
         (CapStatus::Unverified, why) => Err(Refusal {
             code: UNVERIFIED_CONTROL,
-            message: format!("{} ({}). Allow unverified controls on the Devices page to try it anyway.", why.trim_end_matches('.'), model),
+            message: format!(
+                "{} ({}). Allow unverified controls on the Devices page to try it anyway.",
+                why.trim_end_matches('.'),
+                model
+            ),
         }),
-        (CapStatus::Unsupported, why) => Err(Refusal { code: UNSUPPORTED_CONTROL, message: why.to_string() }),
+        (CapStatus::Unsupported, why) => Err(Refusal {
+            code: UNSUPPORTED_CONTROL,
+            message: why.to_string(),
+        }),
     }
 }
 
@@ -175,15 +202,30 @@ mod tests {
             battery: Some(80),
             codec_reported: true,
             codec: Some("LDAC".into()),
-            noise: NoiseState { supported: true, auto_ambient_supported: true, ambient_level: 10, ..Default::default() },
-            eq: EqState { supported: true, bands: vec![6; 10], centre: 6, ..Default::default() },
+            noise: NoiseState {
+                supported: true,
+                auto_ambient_supported: true,
+                ambient_level: 10,
+                ..Default::default()
+            },
+            eq: EqState {
+                supported: true,
+                bands: vec![6; 10],
+                centre: 6,
+                ..Default::default()
+            },
             speak_to_chat: Some(false),
             dsee: Some(true),
             pause_when_removed: Some(true),
             auto_power_off: Some(0x11),
             connection_priority: Some(0),
             volume: Some(15),
-            switches: vec![DeviceSwitch { slot: 0xD1, raw_name: Some("MULTIPOINT_SETTING".into()), name: None, on: Some(true) }],
+            switches: vec![DeviceSwitch {
+                slot: 0xD1,
+                raw_name: Some("MULTIPOINT_SETTING".into()),
+                name: None,
+                on: Some(true),
+            }],
             ..Default::default()
         }
     }
@@ -197,7 +239,13 @@ mod tests {
         let s = xm6_snapshot();
         let caps = resolve(&Model::Wh1000Xm6, Some(&s), None, false);
         assert_eq!(caps.len(), ALL_FEATURES.len());
-        for f in [Feature::Battery, Feature::NoiseControl, Feature::Equalizer, Feature::Multipoint, Feature::Volume] {
+        for f in [
+            Feature::Battery,
+            Feature::NoiseControl,
+            Feature::Equalizer,
+            Feature::Multipoint,
+            Feature::Volume,
+        ] {
             let c = find(&caps, f);
             assert_eq!(c.status, CapStatus::Supported);
             assert!(c.enabled, "{:?}", f);
@@ -218,15 +266,57 @@ mod tests {
     #[test]
     fn head_tracking_needs_the_sensor_streaming() {
         let s = xm6_snapshot();
-        assert!(!resolve_one(&Model::Wh1000Xm6, Feature::HeadTracking, Some(&s), None, false).enabled);
-        assert!(!resolve_one(&Model::Wh1000Xm6, Feature::HeadTracking, Some(&s), Some(false), false).enabled);
-        let on = resolve_one(&Model::Wh1000Xm6, Feature::HeadTracking, Some(&s), Some(true), false);
+        assert!(
+            !resolve_one(
+                &Model::Wh1000Xm6,
+                Feature::HeadTracking,
+                Some(&s),
+                None,
+                false
+            )
+            .enabled
+        );
+        assert!(
+            !resolve_one(
+                &Model::Wh1000Xm6,
+                Feature::HeadTracking,
+                Some(&s),
+                Some(false),
+                false
+            )
+            .enabled
+        );
+        let on = resolve_one(
+            &Model::Wh1000Xm6,
+            Feature::HeadTracking,
+            Some(&s),
+            Some(true),
+            false,
+        );
         assert!(on.enabled);
         assert_eq!(on.reported, Some(true));
         // XM4: unverified, and stays off even with unverified controls allowed unless the
         // sensor actually streams.
-        assert!(!resolve_one(&Model::Wh1000Xm4, Feature::HeadTracking, Some(&s), None, true).enabled);
-        assert!(resolve_one(&Model::Wh1000Xm4, Feature::HeadTracking, Some(&s), Some(true), true).enabled);
+        assert!(
+            !resolve_one(
+                &Model::Wh1000Xm4,
+                Feature::HeadTracking,
+                Some(&s),
+                None,
+                true
+            )
+            .enabled
+        );
+        assert!(
+            resolve_one(
+                &Model::Wh1000Xm4,
+                Feature::HeadTracking,
+                Some(&s),
+                Some(true),
+                true
+            )
+            .enabled
+        );
     }
 
     #[test]
@@ -254,7 +344,10 @@ mod tests {
                 assert_eq!(c.reported, None);
             }
         }
-        assert_eq!(resolve_one(&Model::Wh1000Xm6, Feature::Battery, None, None, false).status, CapStatus::Supported);
+        assert_eq!(
+            resolve_one(&Model::Wh1000Xm6, Feature::Battery, None, None, false).status,
+            CapStatus::Supported
+        );
     }
 
     #[test]
@@ -281,12 +374,28 @@ mod tests {
         let r = check(&Model::Wh1000Xm4, Feature::Volume, false).unwrap_err();
         assert_eq!(r.code, UNVERIFIED_CONTROL);
         assert!(r.message.contains("WH-1000XM4"));
-        assert_eq!(check(&Model::Wh1000Xm6, Feature::FirmwareUpdate, true).unwrap_err().code, UNSUPPORTED_CONTROL);
+        assert_eq!(
+            check(&Model::Wh1000Xm6, Feature::FirmwareUpdate, true)
+                .unwrap_err()
+                .code,
+            UNSUPPORTED_CONTROL
+        );
         // Every control command on an unverified model is refused with the same code.
-        for m in [Model::Wh1000Xm5, Model::Wh1000Xm4, Model::OtherSony("WF-1000XM5".into()), Model::Unknown] {
+        for m in [
+            Model::Wh1000Xm5,
+            Model::Wh1000Xm4,
+            Model::OtherSony("WF-1000XM5".into()),
+            Model::Unknown,
+        ] {
             for cmd in CONTROL_COMMANDS {
                 let f = feature_of_command(cmd).unwrap();
-                assert_eq!(check(&m, f, false).unwrap_err().code, UNVERIFIED_CONTROL, "{} {}", m, cmd);
+                assert_eq!(
+                    check(&m, f, false).unwrap_err().code,
+                    UNVERIFIED_CONTROL,
+                    "{} {}",
+                    m,
+                    cmd
+                );
                 assert!(check(&m, f, true).is_ok());
                 assert!(check(&Model::Wh1000Xm6, f, false).is_ok());
             }

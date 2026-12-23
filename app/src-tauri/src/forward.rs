@@ -24,13 +24,18 @@ pub struct Route {
     pub generic: bool,
 }
 
-const NOTHING: Route = Route { specific: None, generic: false };
+const NOTHING: Route = Route {
+    specific: None,
+    generic: false,
+};
 
 /// A plausible event type: letters, digits, `.`, `_` and `-`, at most 64 characters.
 pub fn valid_type(kind: &str) -> bool {
     !kind.is_empty()
         && kind.chars().count() <= MAX_TYPE_CHARS
-        && kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+        && kind
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
 }
 
 /// The route for an engine message of type `kind`, `line_len` bytes long.
@@ -50,11 +55,19 @@ pub fn route(kind: &str, line_len: usize) -> Route {
         "health" => Some("engine://health"),
         "profiles" => Some("engine://profiles"),
         "protocolError" => Some("engine://protocol-error"),
-        "reply" => return Route { specific: Some("engine://reply"), generic: false },
+        "reply" => {
+            return Route {
+                specific: Some("engine://reply"),
+                generic: false,
+            }
+        }
         "bye" => return NOTHING,
         _ => None,
     };
-    Route { specific, generic: true }
+    Route {
+        specific,
+        generic: true,
+    }
 }
 
 #[cfg(test)]
@@ -63,24 +76,59 @@ mod tests {
 
     #[test]
     fn known_events_keep_their_names_and_go_out_generically() {
-        assert_eq!(route("state", 10), Route { specific: Some("engine://state"), generic: true });
+        assert_eq!(
+            route("state", 10),
+            Route {
+                specific: Some("engine://state"),
+                generic: true
+            }
+        );
         assert_eq!(route("status", 10).specific, Some("engine://status"));
         assert_eq!(route("fatal", 10).specific, Some("engine://error"));
         assert_eq!(route("engineInfo", 10).specific, Some("engine://info"));
-        assert_eq!(route("protocolError", 10).specific, Some("engine://protocol-error"));
+        assert_eq!(
+            route("protocolError", 10).specific,
+            Some("engine://protocol-error")
+        );
         assert!(route("health", 10).generic);
     }
 
     #[test]
     fn new_event_types_are_forwarded() {
-        for kind in ["diagnostics", "tracking", "fx", "fxPresets", "spectrum", "spatial.layout", "spatial.error", "hrtf.list", "mixer", "devices", "calibration"] {
-            assert_eq!(route(kind, 100), Route { specific: None, generic: true }, "{}", kind);
+        for kind in [
+            "diagnostics",
+            "tracking",
+            "fx",
+            "fxPresets",
+            "spectrum",
+            "spatial.layout",
+            "spatial.error",
+            "hrtf.list",
+            "mixer",
+            "devices",
+            "calibration",
+        ] {
+            assert_eq!(
+                route(kind, 100),
+                Route {
+                    specific: None,
+                    generic: true
+                },
+                "{}",
+                kind
+            );
         }
     }
 
     #[test]
     fn replies_and_bye_are_not_generic() {
-        assert_eq!(route("reply", 10), Route { specific: Some("engine://reply"), generic: false });
+        assert_eq!(
+            route("reply", 10),
+            Route {
+                specific: Some("engine://reply"),
+                generic: false
+            }
+        );
         assert_eq!(route("bye", 10), NOTHING);
     }
 

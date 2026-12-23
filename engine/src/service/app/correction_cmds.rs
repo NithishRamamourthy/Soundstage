@@ -11,7 +11,13 @@ use crate::service::protocol::{emit, Args, CmdError, Code};
 use serde_json::{json, Value};
 
 /// Every `correction.` command this engine knows.
-pub(super) const CORRECTION_COMMANDS: &[&str] = &["correction.get", "correction.set", "correction.import", "correction.clear", "correction.compare"];
+pub(super) const CORRECTION_COMMANDS: &[&str] = &[
+    "correction.get",
+    "correction.set",
+    "correction.import",
+    "correction.clear",
+    "correction.compare",
+];
 
 /// A change to one model's stored correction.
 type Edit = Box<dyn FnOnce(&mut correction::Correction)>;
@@ -26,7 +32,10 @@ pub(super) struct HpcState {
 }
 
 fn now_secs() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 impl AppService {
@@ -41,7 +50,11 @@ impl AppService {
     /// Hands the processing chain the correction for the model in use (or none).
     /// None while "Use Soundstage defaults" is on; the correction stays stored.
     fn correction_apply(&self) {
-        let applied = self.settings.headphone_correction.applied(self.hpc.detected.as_ref().map(|d| d.model.as_str())).filter(|_| self.sound().correction);
+        let applied = self
+            .settings
+            .headphone_correction
+            .applied(self.hpc.detected.as_ref().map(|d| d.model.as_str()))
+            .filter(|_| self.sound().correction);
         self.fx.set_correction(applied);
     }
 
@@ -50,9 +63,18 @@ impl AppService {
     /// always, with `force`). Once a second from `diagnostics_tick`, and after commands.
     pub(super) fn correction_refresh(&mut self, force: bool) {
         let active = self.headphones.active();
-        let headset = active.as_ref().map(|(cand, s, m)| (m.clone(), s.model.clone().unwrap_or_else(|| cand.name.clone()), hp_correction::headset_sound(m, s, self.settings.devices.allow_unverified)));
+        let headset = active.as_ref().map(|(cand, s, m)| {
+            (
+                m.clone(),
+                s.model.clone().unwrap_or_else(|| cand.name.clone()),
+                hp_correction::headset_sound(m, s, self.settings.devices.allow_unverified),
+            )
+        });
         let output_name = self.output.as_ref().map(|d| d.name.clone());
-        let detected = hp_correction::detect(output_name.as_deref(), headset.as_ref().map(|(m, n, _)| (m, n.as_str())));
+        let detected = hp_correction::detect(
+            output_name.as_deref(),
+            headset.as_ref().map(|(m, n, _)| (m, n.as_str())),
+        );
         self.hpc.detected = detected;
         self.hpc.headset = headset.map(|(_, _, h)| h).unwrap_or_default();
         self.correction_apply();
@@ -77,7 +99,11 @@ impl AppService {
     }
 
     /// The model a command means: its `model` argument, else the model `cfg` puts in use.
-    fn correction_target(&self, a: &Args, cfg: &hp_correction::HeadphoneCorrectionConfig) -> Result<String, CmdError> {
+    fn correction_target(
+        &self,
+        a: &Args,
+        cfg: &hp_correction::HeadphoneCorrectionConfig,
+    ) -> Result<String, CmdError> {
         match a.str("model") {
             Some(m) => match check_choice(&m).map_err(CmdError::invalid)? {
                 c if c == hp_correction::AUTO || c == hp_correction::NONE => Err(CmdError::invalid("Name a headphone model here, not auto or none.")),
@@ -109,20 +135,32 @@ impl AppService {
                 // the rest acts on the named model, or the one in use after the choice above
                 let mut edits: Vec<Edit> = Vec::new();
                 if let Some(on) = a.0.get("enabled") {
-                    let on = on.as_bool().ok_or_else(|| CmdError::invalid("\"enabled\" must be true or false."))?;
+                    let on = on
+                        .as_bool()
+                        .ok_or_else(|| CmdError::invalid("\"enabled\" must be true or false."))?;
                     edits.push(Box::new(move |c| c.enabled = on));
                 }
                 if let Some(mode) = a.str("measuredMode") {
-                    let mode = MeasuredMode::from_code(&mode).ok_or_else(|| CmdError::invalid("\"measuredMode\" must be unknown, nc, ambient, off or wired."))?;
+                    let mode = MeasuredMode::from_code(&mode).ok_or_else(|| {
+                        CmdError::invalid(
+                            "\"measuredMode\" must be unknown, nc, ambient, off or wired.",
+                        )
+                    })?;
                     edits.push(Box::new(move |c| c.measured_mode = mode));
                 }
                 if let Some(source) = a.str("source") {
-                    let source = clean_label(&source, true).map_err(|e| CmdError::invalid(format!("Source: {}.", e)))?;
+                    let source = clean_label(&source, true)
+                        .map_err(|e| CmdError::invalid(format!("Source: {}.", e)))?;
                     edits.push(Box::new(move |c| c.source = source));
                 }
                 if !edits.is_empty() {
                     let id = self.correction_target(a, &next)?;
-                    let c = next.models.get_mut(&id).ok_or_else(|| CmdError::new(Code::NotFound, format!("There is no correction for the {}. Import one first.", id)))?;
+                    let c = next.models.get_mut(&id).ok_or_else(|| {
+                        CmdError::new(
+                            Code::NotFound,
+                            format!("There is no correction for the {}. Import one first.", id),
+                        )
+                    })?;
                     for edit in edits {
                         edit(c);
                     }
@@ -133,38 +171,74 @@ impl AppService {
             "correction.import" => {
                 let target = self.correction_target(a, &self.settings.headphone_correction)?;
                 let path = a.str("path").unwrap_or_default();
-                let p = check_user_path(&path, "txt", true, correction::MAX_FILE_BYTES).map_err(|e| CmdError::invalid(format!("Cannot import that file: {}.", e)))?;
-                let bytes = std::fs::read(&p).map_err(|e| CmdError::new(Code::Io, format!("Cannot read the file: {}.", e)))?;
-                let text = String::from_utf8(bytes).map_err(|_| CmdError::new(Code::Unsupported, "The file is not UTF-8 text."))?;
-                let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
-                let mut c = correction::parse(&text, &stem).map_err(|e| CmdError::new(Code::Unsupported, format!("Not a correction file Soundstage can use: {}.", e)))?;
+                let p = check_user_path(&path, "txt", true, correction::MAX_FILE_BYTES)
+                    .map_err(|e| CmdError::invalid(format!("Cannot import that file: {}.", e)))?;
+                let bytes = std::fs::read(&p).map_err(|e| {
+                    CmdError::new(Code::Io, format!("Cannot read the file: {}.", e))
+                })?;
+                let text = String::from_utf8(bytes)
+                    .map_err(|_| CmdError::new(Code::Unsupported, "The file is not UTF-8 text."))?;
+                let stem = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let mut c = correction::parse(&text, &stem).map_err(|e| {
+                    CmdError::new(
+                        Code::Unsupported,
+                        format!("Not a correction file Soundstage can use: {}.", e),
+                    )
+                })?;
                 if let Some(mode) = a.str("measuredMode") {
-                    c.measured_mode = MeasuredMode::from_code(&mode).ok_or_else(|| CmdError::invalid("\"measuredMode\" must be unknown, nc, ambient, off or wired."))?;
+                    c.measured_mode = MeasuredMode::from_code(&mode).ok_or_else(|| {
+                        CmdError::invalid(
+                            "\"measuredMode\" must be unknown, nc, ambient, off or wired.",
+                        )
+                    })?;
                 }
                 if let Some(source) = a.str("source") {
-                    c.source = clean_label(&source, true).map_err(|e| CmdError::invalid(format!("Source: {}.", e)))?;
+                    c.source = clean_label(&source, true)
+                        .map_err(|e| CmdError::invalid(format!("Source: {}.", e)))?;
                 }
                 c.enabled = true;
                 c.imported_at = now_secs();
-                self.settings.headphone_correction.models.insert(target.clone(), c);
+                self.settings
+                    .headphone_correction
+                    .models
+                    .insert(target.clone(), c);
                 let mut state = self.correction_changed();
                 state["imported"] = json!(target);
                 Ok(state)
             }
             "correction.clear" => {
                 let target = self.correction_target(a, &self.settings.headphone_correction)?;
-                if self.settings.headphone_correction.models.remove(&target).is_none() {
-                    return Err(CmdError::new(Code::NotFound, format!("There is no correction for the {}.", target)));
+                if self
+                    .settings
+                    .headphone_correction
+                    .models
+                    .remove(&target)
+                    .is_none()
+                {
+                    return Err(CmdError::new(
+                        Code::NotFound,
+                        format!("There is no correction for the {}.", target),
+                    ));
                 }
                 Ok(self.correction_changed())
             }
             "correction.compare" => {
-                let on = a.0.get("on").and_then(Value::as_bool).ok_or_else(|| CmdError::invalid("\"on\" must be true or false."))?;
+                let on =
+                    a.0.get("on")
+                        .and_then(Value::as_bool)
+                        .ok_or_else(|| CmdError::invalid("\"on\" must be true or false."))?;
                 self.fx.set_correction_compare(on);
                 self.correction_refresh(true);
                 Ok(self.correction_state())
             }
-            other => Err(CmdError::new(Code::UnknownCommand, format!("unknown command: {}", other))),
+            other => Err(CmdError::new(
+                Code::UnknownCommand,
+                format!("unknown command: {}", other),
+            )),
         }
     }
 }

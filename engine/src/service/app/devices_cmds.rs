@@ -23,7 +23,10 @@ pub(super) const DEVICES_COMMANDS: &[&str] = &[
 ];
 
 fn now_secs() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 impl AppService {
@@ -54,7 +57,10 @@ impl AppService {
                 if let Selection::Device(want) = &selection {
                     let known = self.headphones.discover().iter().any(|c| &c.id == want);
                     if !known {
-                        return Err(CmdError::new(Code::DeviceNotFound, "No paired headphones with that id."));
+                        return Err(CmdError::new(
+                            Code::DeviceNotFound,
+                            "No paired headphones with that id.",
+                        ));
                     }
                 }
                 self.settings.devices.selected = selection.to_setting();
@@ -75,7 +81,9 @@ impl AppService {
                     self.settings.devices.battery_thresholds = clean;
                 }
                 self.devices_changed();
-                Ok(json!({ "enabled": self.settings.devices.battery_alerts, "thresholds": self.settings.devices.battery_thresholds }))
+                Ok(
+                    json!({ "enabled": self.settings.devices.battery_alerts, "thresholds": self.settings.devices.battery_thresholds }),
+                )
             }
             "devices.setAllowUnverified" => {
                 self.settings.devices.allow_unverified = a.bool_or("on", false);
@@ -85,39 +93,83 @@ impl AppService {
             "devices.savePreset" => {
                 let name = a.str("name").unwrap_or_default();
                 let Some((candidate, snapshot, model)) = self.headphones.active() else {
-                    return Err(CmdError::new(Code::DeviceNotFound, "Connect the headphones to save their settings."));
+                    return Err(CmdError::new(
+                        Code::DeviceNotFound,
+                        "Connect the headphones to save their settings.",
+                    ));
                 };
                 let (_, caps) = self.headphones.capabilities();
                 let values = presets::capture(&snapshot, &caps);
                 if values == PresetValues::default() {
-                    return Err(CmdError::new(Code::Unsupported, "These headphones reported no settings that can be saved on this model."));
+                    return Err(CmdError::new(
+                        Code::Unsupported,
+                        "These headphones reported no settings that can be saved on this model.",
+                    ));
                 }
                 let now = now_secs();
-                let (stored, created) = self.settings.devices.save_preset(&candidate.id, &name, model.id(), values.clone(), now).map_err(CmdError::invalid)?;
-                self.settings.devices.touch(&candidate.id, &candidate.name, model.id(), now);
+                let (stored, created) = self
+                    .settings
+                    .devices
+                    .save_preset(&candidate.id, &name, model.id(), values.clone(), now)
+                    .map_err(CmdError::invalid)?;
+                self.settings
+                    .devices
+                    .touch(&candidate.id, &candidate.name, model.id(), now);
                 self.devices_changed();
-                Ok(json!({ "name": stored, "created": created, "deviceId": candidate.id, "values": serde_json::to_value(&values).unwrap_or(Value::Null) }))
+                Ok(
+                    json!({ "name": stored, "created": created, "deviceId": candidate.id, "values": serde_json::to_value(&values).unwrap_or(Value::Null) }),
+                )
             }
             "devices.applyPreset" => {
                 let name = a.str("name").unwrap_or_default();
                 let Some((candidate, _, _)) = self.headphones.active() else {
-                    return Err(CmdError::new(Code::DeviceNotFound, "Connect the headphones to apply a preset."));
+                    return Err(CmdError::new(
+                        Code::DeviceNotFound,
+                        "Connect the headphones to apply a preset.",
+                    ));
                 };
-                let preset = self.settings.devices.find_preset(&candidate.id, &name).cloned().ok_or_else(|| CmdError::new(Code::NotFound, format!("No preset named \"{}\" for these headphones.", name.trim())))?;
-                let (sent, skipped) = self.headphones.apply_preset(&preset.values).map_err(|e| CmdError::new(Code::DeviceNotFound, e))?;
+                let preset = self
+                    .settings
+                    .devices
+                    .find_preset(&candidate.id, &name)
+                    .cloned()
+                    .ok_or_else(|| {
+                        CmdError::new(
+                            Code::NotFound,
+                            format!("No preset named \"{}\" for these headphones.", name.trim()),
+                        )
+                    })?;
+                let (sent, skipped) = self
+                    .headphones
+                    .apply_preset(&preset.values)
+                    .map_err(|e| CmdError::new(Code::DeviceNotFound, e))?;
                 Ok(json!({ "name": preset.name, "commands": sent, "skipped": skipped }))
             }
             "devices.deletePreset" => {
                 let name = a.str("name").unwrap_or_default();
-                let owner = self.headphones.active().map(|(c, _, _)| c.id).or_else(|| self.settings.devices.selected.clone());
+                let owner = self
+                    .headphones
+                    .active()
+                    .map(|(c, _, _)| c.id)
+                    .or_else(|| self.settings.devices.selected.clone());
                 let Some(owner) = owner else {
-                    return Err(CmdError::new(Code::DeviceNotFound, "Connect or choose the headphones whose preset to delete."));
+                    return Err(CmdError::new(
+                        Code::DeviceNotFound,
+                        "Connect or choose the headphones whose preset to delete.",
+                    ));
                 };
-                let stored = self.settings.devices.delete_preset(&owner, &name).map_err(|e| CmdError::new(Code::NotFound, e))?;
+                let stored = self
+                    .settings
+                    .devices
+                    .delete_preset(&owner, &name)
+                    .map_err(|e| CmdError::new(Code::NotFound, e))?;
                 self.devices_changed();
                 Ok(json!({ "name": stored }))
             }
-            other => Err(CmdError::new(Code::UnknownCommand, format!("unknown command: {}", other))),
+            other => Err(CmdError::new(
+                Code::UnknownCommand,
+                format!("unknown command: {}", other),
+            )),
         }
     }
 }

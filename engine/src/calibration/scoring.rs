@@ -62,7 +62,10 @@ impl Dir {
     fn from_vector(v: (f64, f64, f64)) -> Dir {
         let el = v.1.clamp(-1.0, 1.0).asin().to_degrees();
         let az = v.0.atan2(v.2).to_degrees();
-        Dir { azimuth: az, elevation: el }
+        Dir {
+            azimuth: az,
+            elevation: el,
+        }
     }
 
     /// The front/back mirror (same lateral angle and elevation, other hemisphere).
@@ -85,7 +88,10 @@ impl Dir {
 /// Great-circle angle between two directions, degrees 0..180.
 pub fn angle_between(a: Dir, b: Dir) -> f64 {
     let (p, q) = (a.vector(), b.vector());
-    (p.0 * q.0 + p.1 * q.1 + p.2 * q.2).clamp(-1.0, 1.0).acos().to_degrees()
+    (p.0 * q.0 + p.1 * q.1 + p.2 * q.2)
+        .clamp(-1.0, 1.0)
+        .acos()
+        .to_degrees()
 }
 
 /// Whether an answer is a front/back confusion of a target; None when the target is not
@@ -97,7 +103,11 @@ pub fn front_back_confusion(target: Dir, answer: Dir) -> Option<bool> {
     }
     let az = answer.vector().2;
     let same_side = (answer.lateral() - target.lateral()).abs() <= REVERSAL_LATERAL_TOLERANCE_DEG;
-    Some(tz * az < 0.0 && same_side && angle_between(answer, target.front_back_mirror()) < angle_between(answer, target))
+    Some(
+        tz * az < 0.0
+            && same_side
+            && angle_between(answer, target.front_back_mirror()) < angle_between(answer, target),
+    )
 }
 
 /// Whether an answer is an up/down confusion; None for targets near the horizon.
@@ -106,7 +116,10 @@ pub fn up_down_confusion(target: Dir, answer: Dir) -> Option<bool> {
         return None;
     }
     let (ty, ay) = (target.vector().1, answer.vector().1);
-    Some(ty * ay < 0.0 && angle_between(answer, target.up_down_mirror()) < angle_between(answer, target))
+    Some(
+        ty * ay < 0.0
+            && angle_between(answer, target.up_down_mirror()) < angle_between(answer, target),
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,7 +163,15 @@ impl TrialRecord {
         let dir = 1.0 - angle_between(self.target, answer) / 180.0;
         Some(match self.target_distance {
             None => dir,
-            Some(t) => 0.75 * dir + 0.25 * if self.answer_distance == Some(t) { 1.0 } else { 0.0 },
+            Some(t) => {
+                0.75 * dir
+                    + 0.25
+                        * if self.answer_distance == Some(t) {
+                            1.0
+                        } else {
+                            0.0
+                        }
+            }
         })
     }
 }
@@ -254,7 +275,11 @@ fn median(v: &[f64]) -> Option<f64> {
     let mut s = v.to_vec();
     s.sort_by(|a, b| a.total_cmp(b));
     let m = s.len() / 2;
-    Some(if s.len() % 2 == 0 { (s[m - 1] + s[m]) / 2.0 } else { s[m] })
+    Some(if s.len() % 2 == 0 {
+        (s[m - 1] + s[m]) / 2.0
+    } else {
+        s[m]
+    })
 }
 
 /// Bootstrap means of `v` (resampled with replacement), deterministic for a seed.
@@ -283,8 +308,14 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 /// Scores one profile's trials.
 pub fn score_profile(profile: &str, trials: &[&TrialRecord], seed: u64) -> ProfileScore {
     let answered: Vec<&&TrialRecord> = trials.iter().filter(|t| t.answer.is_some()).collect();
-    let errors: Vec<f64> = answered.iter().map(|t| angle_between(t.target, t.answer.unwrap_or(t.target))).collect();
-    let laterals: Vec<f64> = answered.iter().map(|t| (t.target.lateral() - t.answer.unwrap_or(t.target).lateral()).abs()).collect();
+    let errors: Vec<f64> = answered
+        .iter()
+        .map(|t| angle_between(t.target, t.answer.unwrap_or(t.target)))
+        .collect();
+    let laterals: Vec<f64> = answered
+        .iter()
+        .map(|t| (t.target.lateral() - t.answer.unwrap_or(t.target).lateral()).abs())
+        .collect();
     let mut fb = Rate { count: 0, total: 0 };
     let mut ud = Rate { count: 0, total: 0 };
     let mut dist = Rate { count: 0, total: 0 };
@@ -309,7 +340,11 @@ pub fn score_profile(profile: &str, trials: &[&TrialRecord], seed: u64) -> Profi
     keys.dedup();
     let mut spreads = Vec::new();
     for k in keys {
-        let group: Vec<Dir> = answered.iter().filter(|t| t.target_key == k).filter_map(|t| t.answer).collect();
+        let group: Vec<Dir> = answered
+            .iter()
+            .filter(|t| t.target_key == k)
+            .filter_map(|t| t.answer)
+            .collect();
         let mut pairs = Vec::new();
         for i in 0..group.len() {
             for j in i + 1..group.len() {
@@ -347,7 +382,11 @@ pub fn score_profile(profile: &str, trials: &[&TrialRecord], seed: u64) -> Profi
 }
 
 /// Scores every profile (in the order given) and decides whether to recommend one.
-pub fn evaluate(profiles: &[String], records: &[TrialRecord], seed: u64) -> (Vec<ProfileScore>, Recommendation) {
+pub fn evaluate(
+    profiles: &[String],
+    records: &[TrialRecord],
+    seed: u64,
+) -> (Vec<ProfileScore>, Recommendation) {
     let scores: Vec<ProfileScore> = profiles
         .iter()
         .enumerate()
@@ -362,15 +401,33 @@ pub fn evaluate(profiles: &[String], records: &[TrialRecord], seed: u64) -> (Vec
 
 /// The recommendation rule (see the module notes).
 pub fn recommend(scores: &[ProfileScore], seed: u64) -> Recommendation {
-    let insufficient = |leader: Option<String>, probability: Option<f64>, message: String| Recommendation { profile: None, leader, probability, evidence: "insufficient", message };
+    let insufficient =
+        |leader: Option<String>, probability: Option<f64>, message: String| Recommendation {
+            profile: None,
+            leader,
+            probability,
+            evidence: "insufficient",
+            message,
+        };
     let scored: Vec<&ProfileScore> = scores.iter().filter(|s| s.score.is_some()).collect();
     if scores.len() < 2 {
-        return insufficient(scored.first().map(|s| s.profile.clone()), None, "Compare at least two ear profiles to get a recommendation.".into());
+        return insufficient(
+            scored.first().map(|s| s.profile.clone()),
+            None,
+            "Compare at least two ear profiles to get a recommendation.".into(),
+        );
     }
-    let Some(best) = scored.iter().copied().max_by(|a, b| a.score.unwrap_or(0.0).total_cmp(&b.score.unwrap_or(0.0))) else {
+    let Some(best) = scored
+        .iter()
+        .copied()
+        .max_by(|a, b| a.score.unwrap_or(0.0).total_cmp(&b.score.unwrap_or(0.0)))
+    else {
         return insufficient(None, None, "No answers yet.".into());
     };
-    let short: Vec<&ProfileScore> = scores.iter().filter(|s| s.answered < MIN_TRIALS_PER_PROFILE).collect();
+    let short: Vec<&ProfileScore> = scores
+        .iter()
+        .filter(|s| s.answered < MIN_TRIALS_PER_PROFILE)
+        .collect();
     let rounds = BOOTSTRAP_ROUNDS;
     let best_b = bootstrap_means(&best.qualities, rounds, seed ^ 0xB0B);
     let mut worst_p = 1.0f64;
@@ -419,11 +476,31 @@ mod tests {
 
     #[test]
     fn great_circle_angles() {
-        assert!(close(angle_between(Dir::new(0.0, 0.0), Dir::new(90.0, 0.0)), 90.0, 1e-9));
-        assert!(close(angle_between(Dir::new(0.0, 0.0), Dir::new(180.0, 0.0)), 180.0, 1e-9));
-        assert!(close(angle_between(Dir::new(-170.0, 0.0), Dir::new(170.0, 0.0)), 20.0, 1e-9));
-        assert!(close(angle_between(Dir::new(0.0, 90.0), Dir::new(123.0, 90.0)), 0.0, 1e-6));
-        assert!(close(angle_between(Dir::new(30.0, 0.0), Dir::new(30.0, 40.0)), 40.0, 1e-9));
+        assert!(close(
+            angle_between(Dir::new(0.0, 0.0), Dir::new(90.0, 0.0)),
+            90.0,
+            1e-9
+        ));
+        assert!(close(
+            angle_between(Dir::new(0.0, 0.0), Dir::new(180.0, 0.0)),
+            180.0,
+            1e-9
+        ));
+        assert!(close(
+            angle_between(Dir::new(-170.0, 0.0), Dir::new(170.0, 0.0)),
+            20.0,
+            1e-9
+        ));
+        assert!(close(
+            angle_between(Dir::new(0.0, 90.0), Dir::new(123.0, 90.0)),
+            0.0,
+            1e-6
+        ));
+        assert!(close(
+            angle_between(Dir::new(30.0, 0.0), Dir::new(30.0, 40.0)),
+            40.0,
+            1e-9
+        ));
     }
 
     #[test]
@@ -442,25 +519,52 @@ mod tests {
     #[test]
     fn confusions_are_classified() {
         // Front target answered at its mirror: confusion.
-        assert_eq!(front_back_confusion(Dir::new(30.0, 0.0), Dir::new(150.0, 0.0)), Some(true));
+        assert_eq!(
+            front_back_confusion(Dir::new(30.0, 0.0), Dir::new(150.0, 0.0)),
+            Some(true)
+        );
         // Answered close to the target: no confusion.
-        assert_eq!(front_back_confusion(Dir::new(30.0, 0.0), Dir::new(40.0, 0.0)), Some(false));
+        assert_eq!(
+            front_back_confusion(Dir::new(30.0, 0.0), Dir::new(40.0, 0.0)),
+            Some(false)
+        );
         // Behind but far from the mirror (other side): not a front/back confusion.
-        assert_eq!(front_back_confusion(Dir::new(30.0, 0.0), Dir::new(-150.0, 0.0)), Some(false));
+        assert_eq!(
+            front_back_confusion(Dir::new(30.0, 0.0), Dir::new(-150.0, 0.0)),
+            Some(false)
+        );
         // On the ear axis: not eligible.
-        assert_eq!(front_back_confusion(Dir::new(90.0, 0.0), Dir::new(100.0, 0.0)), None);
-        assert_eq!(up_down_confusion(Dir::new(0.0, 30.0), Dir::new(0.0, -25.0)), Some(true));
-        assert_eq!(up_down_confusion(Dir::new(0.0, 30.0), Dir::new(0.0, 20.0)), Some(false));
-        assert_eq!(up_down_confusion(Dir::new(0.0, 5.0), Dir::new(0.0, -5.0)), None);
+        assert_eq!(
+            front_back_confusion(Dir::new(90.0, 0.0), Dir::new(100.0, 0.0)),
+            None
+        );
+        assert_eq!(
+            up_down_confusion(Dir::new(0.0, 30.0), Dir::new(0.0, -25.0)),
+            Some(true)
+        );
+        assert_eq!(
+            up_down_confusion(Dir::new(0.0, 30.0), Dir::new(0.0, 20.0)),
+            Some(false)
+        );
+        assert_eq!(
+            up_down_confusion(Dir::new(0.0, 5.0), Dir::new(0.0, -5.0)),
+            None
+        );
     }
 
     #[test]
     fn wilson_interval() {
-        let r = Rate { count: 0, total: 10 };
+        let r = Rate {
+            count: 0,
+            total: 10,
+        };
         let (lo, hi) = r.wilson().unwrap();
         assert_eq!(lo, 0.0);
         assert!(hi > 0.1 && hi < 0.3);
-        let r = Rate { count: 5, total: 10 };
+        let r = Rate {
+            count: 5,
+            total: 10,
+        };
         let (lo, hi) = r.wilson().unwrap();
         assert!(lo < 0.5 && hi > 0.5);
         assert!(close(lo + hi, 1.0, 1e-9));
@@ -468,19 +572,39 @@ mod tests {
     }
 
     fn rec(profile: &str, key: usize, target: Dir, answer: Option<Dir>) -> TrialRecord {
-        TrialRecord { profile: profile.into(), target_key: key, target, target_distance: None, answer, answer_distance: None }
+        TrialRecord {
+            profile: profile.into(),
+            target_key: key,
+            target,
+            target_distance: None,
+            answer,
+            answer_distance: None,
+        }
     }
 
     /// `n` trials for a profile whose answers are off by `err` degrees in azimuth, with
     /// every `fb_every`-th answer a front/back reversal (0 = none).
     fn run(profile: &str, n: usize, err: f64, fb_every: usize) -> Vec<TrialRecord> {
-        let targets = [Dir::new(30.0, 0.0), Dir::new(-30.0, 0.0), Dir::new(150.0, 0.0), Dir::new(0.0, 30.0)];
+        let targets = [
+            Dir::new(30.0, 0.0),
+            Dir::new(-30.0, 0.0),
+            Dir::new(150.0, 0.0),
+            Dir::new(0.0, 30.0),
+        ];
         (0..n)
             .map(|i| {
                 let t = targets[i % targets.len()];
                 // Repeats of a target alternate sides, so they are 2 x err apart.
-                let jitter = if (i / targets.len()) % 2 == 0 { err } else { -err };
-                let a = if fb_every > 0 && i % fb_every == 0 { t.front_back_mirror() } else { Dir::new(t.azimuth + jitter, t.elevation) };
+                let jitter = if (i / targets.len()) % 2 == 0 {
+                    err
+                } else {
+                    -err
+                };
+                let a = if fb_every > 0 && i % fb_every == 0 {
+                    t.front_back_mirror()
+                } else {
+                    Dir::new(t.azimuth + jitter, t.elevation)
+                };
                 rec(profile, i % targets.len(), t, Some(a))
             })
             .collect()
@@ -514,7 +638,10 @@ mod tests {
 
     #[test]
     fn unanswered_trials_do_not_count() {
-        let trials = vec![rec("a", 0, Dir::new(0.0, 0.0), None), rec("a", 1, Dir::new(30.0, 0.0), Some(Dir::new(30.0, 0.0)))];
+        let trials = vec![
+            rec("a", 0, Dir::new(0.0, 0.0), None),
+            rec("a", 1, Dir::new(30.0, 0.0), Some(Dir::new(30.0, 0.0))),
+        ];
         let refs: Vec<&TrialRecord> = trials.iter().collect();
         let s = score_profile("a", &refs, 1);
         assert_eq!((s.trials, s.answered), (2, 1));

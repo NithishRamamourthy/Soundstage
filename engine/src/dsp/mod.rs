@@ -9,8 +9,8 @@ pub mod hrtf;
 pub mod hrtf_library;
 pub mod hrtf_set;
 pub mod ir;
-pub mod room;
 pub mod layouts;
+pub mod room;
 pub mod sha256;
 pub mod simple;
 pub mod sofa;
@@ -60,7 +60,11 @@ pub struct RenderSettings {
 
 impl Default for RenderSettings {
     fn default() -> Self {
-        RenderSettings { room: AtomicU32::new(0.15f32.to_bits()), match_direct: AtomicBool::new(true), spatial: layouts::SpatialLive::default() }
+        RenderSettings {
+            room: AtomicU32::new(0.15f32.to_bits()),
+            match_direct: AtomicBool::new(true),
+            spatial: layouts::SpatialLive::default(),
+        }
     }
 }
 
@@ -104,7 +108,12 @@ impl SpeakerLayout {
     }
 
     pub fn single(azimuth: f64) -> Self {
-        SpeakerLayout { azimuth: vec![azimuth], elevation: vec![0.0], is_lfe: vec![false], names: vec!["SRC".into()] }
+        SpeakerLayout {
+            azimuth: vec![azimuth],
+            elevation: vec![0.0],
+            is_lfe: vec![false],
+            names: vec!["SRC".into()],
+        }
     }
 
     /// Builds a layout from a Windows channel count and channel mask.
@@ -188,7 +197,11 @@ impl SpeakerLayout {
 pub fn to_head_frame(az_deg: f64, el_deg: f64, yaw: f64, pitch: f64, roll: f64) -> (f64, f64, f64) {
     const D: f64 = PI / 180.0;
     let ce = (el_deg * D).cos();
-    let (x, y, z) = ((az_deg * D).sin() * ce, (el_deg * D).sin(), (az_deg * D).cos() * ce);
+    let (x, y, z) = (
+        (az_deg * D).sin() * ce,
+        (el_deg * D).sin(),
+        (az_deg * D).cos() * ce,
+    );
 
     let (c, s) = ((yaw * D).cos(), (yaw * D).sin());
     let (x1, y1, z1) = (c * x - s * z, y, s * x + c * z);

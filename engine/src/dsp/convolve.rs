@@ -125,7 +125,8 @@ impl PartitionedConvolver {
                 self.time[..end - start].copy_from_slice(&tail[start..end]);
             }
             let bins = self.bins;
-            self.fft.forward(&self.time, &mut self.parts[p * bins..(p + 1) * bins]);
+            self.fft
+                .forward(&self.time, &mut self.parts[p * bins..(p + 1) * bins]);
         }
         true
     }
@@ -139,7 +140,10 @@ impl PartitionedConvolver {
     /// freshly built convolver can take over mid-stream and be crossfaded in at once.
     /// Returns false and changes nothing if the shapes differ.
     pub fn copy_state_from(&mut self, other: &PartitionedConvolver) -> bool {
-        if other.block != self.block || other.part_count != self.part_count || other.head.len() != self.head.len() {
+        if other.block != self.block
+            || other.part_count != self.part_count
+            || other.head.len() != self.head.len()
+        {
             return false;
         }
         self.fdl.copy_from_slice(&other.fdl);
@@ -241,9 +245,14 @@ impl PartitionedConvolver {
     fn run_block(&mut self) {
         let (b, bins, pc) = (self.block, self.bins, self.part_count);
         // Newest input spectrum into the delay line.
-        self.fdl_pos = if self.fdl_pos == 0 { pc - 1 } else { self.fdl_pos - 1 };
+        self.fdl_pos = if self.fdl_pos == 0 {
+            pc - 1
+        } else {
+            self.fdl_pos - 1
+        };
         let slot = self.fdl_pos * bins;
-        self.fft.forward(&self.window, &mut self.fdl[slot..slot + bins]);
+        self.fft
+            .forward(&self.window, &mut self.fdl[slot..slot + bins]);
         self.window.copy_within(b.., 0);
         // Y = sum_p H[p] X[t - p]; overlap-save keeps the second half of the inverse.
         self.recompute_out_block();
@@ -314,13 +323,25 @@ mod tests {
         let peak = want.iter().fold(0f64, |m, v| m.max(v.abs())).max(1e-9);
         for n in 0..got.len() {
             let w = if n >= delay { want[n - delay] } else { 0.0 };
-            assert!((got[n] as f64 - w).abs() < 1e-4 * peak, "sample {}: got {} want {}", n, got[n], w);
+            assert!(
+                (got[n] as f64 - w).abs() < 1e-4 * peak,
+                "sample {}: got {} want {}",
+                n,
+                got[n],
+                w
+            );
         }
     }
 
     #[test]
     fn matches_direct_convolution_with_block_latency() {
-        for &(len, block) in &[(1usize, 16usize), (100, 32), (1000, 64), (4096, 256), (300, 128)] {
+        for &(len, block) in &[
+            (1usize, 16usize),
+            (100, 32),
+            (1000, 64),
+            (4096, 256),
+            (300, 128),
+        ] {
             let h = noise(1 + len as u64, len, 0.5);
             let x = noise(2, 3000, 0.8);
             let mut c = PartitionedConvolver::new(&h, block);
@@ -361,7 +382,13 @@ mod tests {
         let h2 = noise(12, 280, 0.5);
         let x = noise(13, 2000, 0.8);
         for zero in [false, true] {
-            let make = |h: &[f32]| if zero { PartitionedConvolver::zero_latency(h, 64) } else { PartitionedConvolver::new(h, 64) };
+            let make = |h: &[f32]| {
+                if zero {
+                    PartitionedConvolver::zero_latency(h, 64)
+                } else {
+                    PartitionedConvolver::new(h, 64)
+                }
+            };
             // Reference: a convolver that always had h2.
             let mut reference = make(&h2);
             let want = run(&mut reference, &x);

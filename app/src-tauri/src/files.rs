@@ -37,8 +37,21 @@ pub fn report_file_name(unix_secs: u64, n: u32) -> String {
     let secs = unix_secs as i64;
     let (y, mo, d) = civil_from_days(secs.div_euclid(86_400));
     let t = secs.rem_euclid(86_400);
-    let suffix = if n > 0 { format!("-{}", n) } else { String::new() };
-    format!("soundstage-report-{:04}{:02}{:02}-{:02}{:02}{:02}{}.json", y, mo, d, t / 3600, (t / 60) % 60, t % 60, suffix)
+    let suffix = if n > 0 {
+        format!("-{}", n)
+    } else {
+        String::new()
+    };
+    format!(
+        "soundstage-report-{:04}{:02}{:02}-{:02}{:02}{:02}{}.json",
+        y,
+        mo,
+        d,
+        t / 3600,
+        (t / 60) % 60,
+        t % 60,
+        suffix
+    )
 }
 
 #[cfg(test)]
@@ -47,10 +60,22 @@ mod tests {
 
     #[test]
     fn names_reports_by_utc_time() {
-        assert_eq!(report_file_name(0, 0), "soundstage-report-19700101-000000.json");
-        assert_eq!(report_file_name(951_782_400, 0), "soundstage-report-20000229-000000.json");
-        assert_eq!(report_file_name(1_797_674_166, 0), "soundstage-report-20261219-095606.json");
-        assert_eq!(report_file_name(1_797_674_166, 3), "soundstage-report-20261219-095606-3.json");
+        assert_eq!(
+            report_file_name(0, 0),
+            "soundstage-report-19700101-000000.json"
+        );
+        assert_eq!(
+            report_file_name(951_782_400, 0),
+            "soundstage-report-20000229-000000.json"
+        );
+        assert_eq!(
+            report_file_name(1_797_674_166, 0),
+            "soundstage-report-20261219-095606.json"
+        );
+        assert_eq!(
+            report_file_name(1_797_674_166, 3),
+            "soundstage-report-20261219-095606-3.json"
+        );
     }
 
     #[test]

@@ -47,7 +47,12 @@ pub enum TestKind {
     Distance,
 }
 
-pub const ALL_TESTS: [TestKind; 4] = [TestKind::FrontBack, TestKind::Elevation, TestKind::Lateral, TestKind::Distance];
+pub const ALL_TESTS: [TestKind; 4] = [
+    TestKind::FrontBack,
+    TestKind::Elevation,
+    TestKind::Lateral,
+    TestKind::Distance,
+];
 
 impl TestKind {
     pub fn code(self) -> &'static str {
@@ -71,7 +76,10 @@ impl TestKind {
             // Above and below ahead, and raised to the side.
             TestKind::Elevation => vec![d(0.0, 30.0), d(0.0, -30.0), d(60.0, 40.0)],
             TestKind::Lateral => vec![d(90.0, 0.0), d(-90.0, 0.0), d(-60.0, 0.0)],
-            TestKind::Distance => vec![(Dir::new(-20.0, 0.0), Some(DistanceBin::Near)), (Dir::new(-20.0, 0.0), Some(DistanceBin::Far))],
+            TestKind::Distance => vec![
+                (Dir::new(-20.0, 0.0), Some(DistanceBin::Near)),
+                (Dir::new(-20.0, 0.0), Some(DistanceBin::Far)),
+            ],
         }
     }
 }
@@ -89,14 +97,20 @@ pub struct Target {
 /// The targets of the chosen tests, interleaved (one of each test in turn) so a short run
 /// still covers every test.
 pub fn target_set(tests: &[TestKind]) -> Vec<Target> {
-    let lists: Vec<(TestKind, Vec<(Dir, Option<DistanceBin>)>)> = tests.iter().map(|&t| (t, t.targets())).collect();
+    let lists: Vec<(TestKind, Vec<(Dir, Option<DistanceBin>)>)> =
+        tests.iter().map(|&t| (t, t.targets())).collect();
     let longest = lists.iter().map(|(_, l)| l.len()).max().unwrap_or(0);
     let mut out = Vec::new();
     for i in 0..longest {
         for (test, list) in &lists {
             if let Some(&(dir, distance)) = list.get(i) {
                 let key = out.len();
-                out.push(Target { test: *test, dir, distance, key });
+                out.push(Target {
+                    test: *test,
+                    dir,
+                    distance,
+                    key,
+                });
             }
         }
     }
@@ -121,7 +135,11 @@ impl Trial {
             Some(DistanceBin::Far) => FAR_M,
             None => crate::dsp::layouts::REFERENCE_DISTANCE,
         };
-        CalibSignal { distance_m, gain_db: 0.0, seed: self.seed }
+        CalibSignal {
+            distance_m,
+            gain_db: 0.0,
+            seed: self.seed,
+        }
     }
 }
 
@@ -148,7 +166,10 @@ impl Plan {
             return Err("Choose at least one ear profile to test.".into());
         }
         if self.profiles.len() > MAX_PROFILES {
-            return Err(format!("Compare at most {} ear profiles at once.", MAX_PROFILES));
+            return Err(format!(
+                "Compare at most {} ear profiles at once.",
+                MAX_PROFILES
+            ));
         }
         for (i, p) in self.profiles.iter().enumerate() {
             if !installed.contains(p) {
@@ -159,7 +180,10 @@ impl Plan {
             }
         }
         if !(MIN_TRIALS..=MAX_TRIALS).contains(&self.trials_per_profile) {
-            return Err(format!("\"trials\" must be {} to {} per profile.", MIN_TRIALS, MAX_TRIALS));
+            return Err(format!(
+                "\"trials\" must be {} to {} per profile.",
+                MIN_TRIALS, MAX_TRIALS
+            ));
         }
         if self.tests.is_empty() {
             return Err("Choose at least one test.".into());
@@ -172,11 +196,23 @@ impl Plan {
 /// dummy-head model, built-in first) in list order, then the built-in one, then the others
 /// in list order, up to `count`. With a long list this compares distinct heads instead of
 /// whatever happens to follow the built-in profile.
-pub fn default_profiles(current: &str, installed: &[String], recommended: &[String], count: usize) -> Vec<String> {
+pub fn default_profiles(
+    current: &str,
+    installed: &[String],
+    recommended: &[String],
+    count: usize,
+) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let builtin = crate::dsp::hrtf_set::BUILT_IN.to_string();
-    let starters = installed.iter().filter(|p| recommended.contains(p)).cloned();
-    for p in std::iter::once(current.to_string()).chain(starters).chain(std::iter::once(builtin)).chain(installed.iter().cloned()) {
+    let starters = installed
+        .iter()
+        .filter(|p| recommended.contains(p))
+        .cloned();
+    for p in std::iter::once(current.to_string())
+        .chain(starters)
+        .chain(std::iter::once(builtin))
+        .chain(installed.iter().cloned())
+    {
         if out.len() >= count {
             break;
         }
@@ -208,15 +244,37 @@ impl Session {
         let mut trials = Vec::new();
         for (block, &p) in blocks.iter().enumerate() {
             // Every profile hears the same targets, in its own random order.
-            let mut chosen: Vec<Target> = (0..plan.trials_per_profile).map(|i| targets[i % targets.len()]).collect();
+            let mut chosen: Vec<Target> = (0..plan.trials_per_profile)
+                .map(|i| targets[i % targets.len()])
+                .collect();
             shuffle(&mut chosen, &mut rng);
             for target in chosen {
                 let index = trials.len();
-                trials.push(Trial { index, block, profile: plan.profiles[p].clone(), target, seed: seed ^ ((index as u64 + 1) * 0x9E37_79B9), answer: None, answer_distance: None });
+                trials.push(Trial {
+                    index,
+                    block,
+                    profile: plan.profiles[p].clone(),
+                    target,
+                    seed: seed ^ ((index as u64 + 1) * 0x9E37_79B9),
+                    answer: None,
+                    answer_distance: None,
+                });
             }
         }
-        let id = format!("{}-{:04x}", crate::service::settings::utc_stamp(now), seed & 0xFFFF);
-        Session { id, started_at: now, plan, seed, trials, current: 0, finished: false }
+        let id = format!(
+            "{}-{:04x}",
+            crate::service::settings::utc_stamp(now),
+            seed & 0xFFFF
+        );
+        Session {
+            id,
+            started_at: now,
+            plan,
+            seed,
+            trials,
+            current: 0,
+            finished: false,
+        }
     }
 
     pub fn current_trial(&self) -> Option<&Trial> {
@@ -232,23 +290,40 @@ impl Session {
     }
 
     /// Records the answer for the current trial (it may be changed until `next`).
-    pub fn answer(&mut self, trial: usize, dir: Dir, distance: Option<DistanceBin>) -> Result<(), String> {
+    pub fn answer(
+        &mut self,
+        trial: usize,
+        dir: Dir,
+        distance: Option<DistanceBin>,
+    ) -> Result<(), String> {
         if self.finished {
             return Err("The calibration has finished.".into());
         }
         if trial != self.current {
-            return Err(format!("Trial {} is not the current one (that is {}).", trial, self.current));
+            return Err(format!(
+                "Trial {} is not the current one (that is {}).",
+                trial, self.current
+            ));
         }
-        if !dir.azimuth.is_finite() || !dir.elevation.is_finite() || !(-90.0..=90.0).contains(&dir.elevation) {
+        if !dir.azimuth.is_finite()
+            || !dir.elevation.is_finite()
+            || !(-90.0..=90.0).contains(&dir.elevation)
+        {
             return Err("\"elevation\" must be -90 to 90 degrees.".into());
         }
         let t = &mut self.trials[trial];
         let az = ((dir.azimuth + 180.0).rem_euclid(360.0)) - 180.0;
         if t.target.distance.is_some() && distance.is_none() {
-            return Err("This trial also asks whether the sound was near or far (\"distanceBin\").".into());
+            return Err(
+                "This trial also asks whether the sound was near or far (\"distanceBin\").".into(),
+            );
         }
         t.answer = Some(Dir::new(az, dir.elevation));
-        t.answer_distance = if t.target.distance.is_some() { distance } else { None };
+        t.answer_distance = if t.target.distance.is_some() {
+            distance
+        } else {
+            None
+        };
         Ok(())
     }
 
@@ -269,7 +344,14 @@ impl Session {
     pub fn records(&self) -> Vec<TrialRecord> {
         self.trials
             .iter()
-            .map(|t| TrialRecord { profile: t.profile.clone(), target_key: t.target.key, target: t.target.dir, target_distance: t.target.distance, answer: t.answer, answer_distance: t.answer_distance })
+            .map(|t| TrialRecord {
+                profile: t.profile.clone(),
+                target_key: t.target.key,
+                target: t.target.dir,
+                target_distance: t.target.distance,
+                answer: t.answer,
+                answer_distance: t.answer_distance,
+            })
             .collect()
     }
 
@@ -354,13 +436,23 @@ pub fn history_dir() -> Option<PathBuf> {
 }
 
 fn is_history_name(name: &str) -> bool {
-    name.starts_with("calib-") && name.ends_with(".json") && name.len() < 80 && name[6..name.len() - 5].chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    name.starts_with("calib-")
+        && name.ends_with(".json")
+        && name.len() < 80
+        && name[6..name.len() - 5]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 /// History file names in `dir`, oldest first (names start with a UTC time stamp).
 pub fn history_files(dir: &Path) -> Vec<PathBuf> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
-        .map(|rd| rd.filter_map(|e| e.ok()).filter_map(|e| e.file_name().to_str().map(str::to_string)).filter(|n| is_history_name(n)).collect())
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter_map(|e| e.file_name().to_str().map(str::to_string))
+                .filter(|n| is_history_name(n))
+                .collect()
+        })
         .unwrap_or_default();
     names.sort();
     names.into_iter().map(|n| dir.join(n)).collect()
@@ -371,17 +463,24 @@ pub fn save_history(dir: &Path, id: &str, doc: &Value) -> Result<PathBuf, String
     if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err("bad calibration id".into());
     }
-    std::fs::create_dir_all(dir).map_err(|e| format!("Could not create the calibration folder: {}", e))?;
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("Could not create the calibration folder: {}", e))?;
     let path = dir.join(format!("calib-{}.json", id));
     let text = serde_json::to_string_pretty(doc).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("Could not save the calibration result: {}", e))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("Could not save the calibration result: {}", e))?;
+    std::fs::write(&tmp, text)
+        .map_err(|e| format!("Could not save the calibration result: {}", e))?;
+    std::fs::rename(&tmp, &path)
+        .map_err(|e| format!("Could not save the calibration result: {}", e))?;
     let files = history_files(dir);
     if files.len() > MAX_HISTORY {
         for old in &files[..files.len() - MAX_HISTORY] {
             if let Err(e) = std::fs::remove_file(old) {
-                crate::service::protocol::log(&format!("could not remove old calibration result {}: {}", old.display(), e));
+                crate::service::protocol::log(&format!(
+                    "could not remove old calibration result {}: {}",
+                    old.display(),
+                    e
+                ));
             }
         }
     }
@@ -394,12 +493,15 @@ pub fn read_history(dir: &Path, id: &str) -> Result<Value, String> {
         return Err(format!("No saved calibration with id \"{}\".", id));
     }
     let path = dir.join(format!("calib-{}.json", id));
-    let meta = std::fs::metadata(&path).map_err(|_| format!("No saved calibration with id \"{}\".", id))?;
+    let meta = std::fs::metadata(&path)
+        .map_err(|_| format!("No saved calibration with id \"{}\".", id))?;
     if meta.len() > MAX_FILE_BYTES {
         return Err("The saved calibration file is too large.".into());
     }
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("Could not read the saved calibration: {}", e))?;
-    let doc: Value = serde_json::from_str(&text).map_err(|_| "The saved calibration file is damaged.".to_string())?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("Could not read the saved calibration: {}", e))?;
+    let doc: Value = serde_json::from_str(&text)
+        .map_err(|_| "The saved calibration file is damaged.".to_string())?;
     if doc.get("kind").and_then(Value::as_str) != Some(FILE_KIND) {
         return Err("That file is not a Soundstage calibration.".into());
     }
@@ -410,7 +512,13 @@ pub fn read_history(dir: &Path, id: &str) -> Result<Value, String> {
 pub fn history_summaries(dir: &Path) -> Vec<Value> {
     let mut out = Vec::new();
     for path in history_files(dir).iter().rev() {
-        let Some(id) = path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.strip_prefix("calib-")) else { continue };
+        let Some(id) = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_prefix("calib-"))
+        else {
+            continue;
+        };
         match read_history(dir, id) {
             Ok(doc) => out.push(json!({
                 "id": id,
@@ -430,7 +538,15 @@ pub fn history_summaries(dir: &Path) -> Vec<Value> {
 
 /// The profiles a saved run compared (for applying its recommendation).
 pub fn history_profiles(doc: &Value) -> Vec<String> {
-    doc.get("profiles").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+    doc.get("profiles")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -438,7 +554,11 @@ mod tests {
     use super::*;
 
     fn plan(profiles: &[&str], n: usize, tests: &[TestKind]) -> Plan {
-        Plan { profiles: profiles.iter().map(|s| s.to_string()).collect(), trials_per_profile: n, tests: tests.to_vec() }
+        Plan {
+            profiles: profiles.iter().map(|s| s.to_string()).collect(),
+            trials_per_profile: n,
+            tests: tests.to_vec(),
+        }
     }
 
     #[test]
@@ -452,7 +572,10 @@ mod tests {
         for (i, x) in t.iter().enumerate() {
             assert_eq!(x.key, i);
         }
-        assert!(t.iter().filter(|x| x.test == TestKind::Distance).all(|x| x.distance.is_some()));
+        assert!(t
+            .iter()
+            .filter(|x| x.test == TestKind::Distance)
+            .all(|x| x.distance.is_some()));
         assert_eq!(target_set(&[TestKind::Lateral]).len(), 3);
     }
 
@@ -468,7 +591,12 @@ mod tests {
         }
         // Every profile gets the same multiset of targets.
         let keys = |p: &str| {
-            let mut k: Vec<usize> = s.trials.iter().filter(|t| t.profile == p).map(|t| t.target.key).collect();
+            let mut k: Vec<usize> = s
+                .trials
+                .iter()
+                .filter(|t| t.profile == p)
+                .map(|t| t.target.key)
+                .collect();
             k.sort();
             k
         };
@@ -478,8 +606,14 @@ mod tests {
         let ka = keys("a");
         assert_eq!(ka.windows(2).filter(|w| w[0] == w[1]).count(), 4);
         // Deterministic for a seed, different for another.
-        assert_eq!(Session::new(plan(&["a", "b", "c"], 16, &ALL_TESTS), 99, 1_766_000_000), s);
-        assert_ne!(Session::new(plan(&["a", "b", "c"], 16, &ALL_TESTS), 98, 1_766_000_000).trials, s.trials);
+        assert_eq!(
+            Session::new(plan(&["a", "b", "c"], 16, &ALL_TESTS), 99, 1_766_000_000),
+            s
+        );
+        assert_ne!(
+            Session::new(plan(&["a", "b", "c"], 16, &ALL_TESTS), 98, 1_766_000_000).trials,
+            s.trials
+        );
         // Progress never reveals the target or the profile.
         let p = s.progress_json().to_string();
         assert!(!p.contains("\"a\"") && !p.contains("azimuth"));
@@ -487,14 +621,19 @@ mod tests {
 
     #[test]
     fn answering_and_advancing() {
-        let mut s = Session::new(plan(&["a", "b"], 4, &[TestKind::Distance, TestKind::Lateral]), 5, 0);
+        let mut s = Session::new(
+            plan(&["a", "b"], 4, &[TestKind::Distance, TestKind::Lateral]),
+            5,
+            0,
+        );
         assert!(s.answer(1, Dir::new(0.0, 0.0), None).is_err());
         assert!(s.answer(0, Dir::new(0.0, 120.0), None).is_err());
         let asks_distance = s.current_trial().unwrap().target.distance.is_some();
         if asks_distance {
             assert!(s.answer(0, Dir::new(10.0, 0.0), None).is_err());
         }
-        s.answer(0, Dir::new(190.0, 5.0), Some(DistanceBin::Near)).unwrap();
+        s.answer(0, Dir::new(190.0, 5.0), Some(DistanceBin::Near))
+            .unwrap();
         let a = s.trials[0].answer.unwrap();
         assert!((a.azimuth - -170.0).abs() < 1e-9);
         assert_eq!(s.trials[0].answer_distance.is_some(), asks_distance);
@@ -516,35 +655,66 @@ mod tests {
     #[test]
     fn plans_are_validated() {
         let installed = vec!["a".to_string(), "b".to_string()];
-        assert!(plan(&["a", "b"], 16, &ALL_TESTS).validate(&installed).is_ok());
+        assert!(plan(&["a", "b"], 16, &ALL_TESTS)
+            .validate(&installed)
+            .is_ok());
         assert!(plan(&[], 16, &ALL_TESTS).validate(&installed).is_err());
-        assert!(plan(&["a", "z"], 16, &ALL_TESTS).validate(&installed).unwrap_err().contains("unknown ear profile"));
-        assert!(plan(&["a", "a"], 16, &ALL_TESTS).validate(&installed).is_err());
+        assert!(plan(&["a", "z"], 16, &ALL_TESTS)
+            .validate(&installed)
+            .unwrap_err()
+            .contains("unknown ear profile"));
+        assert!(plan(&["a", "a"], 16, &ALL_TESTS)
+            .validate(&installed)
+            .is_err());
         assert!(plan(&["a"], 3, &ALL_TESTS).validate(&installed).is_err());
         assert!(plan(&["a"], 61, &ALL_TESTS).validate(&installed).is_err());
         assert!(plan(&["a"], 16, &[]).validate(&installed).is_err());
         let many: Vec<String> = (0..7).map(|i| format!("p{}", i)).collect();
-        let p = Plan { profiles: many.clone(), trials_per_profile: 8, tests: ALL_TESTS.to_vec() };
+        let p = Plan {
+            profiles: many.clone(),
+            trials_per_profile: 8,
+            tests: ALL_TESTS.to_vec(),
+        };
         assert!(p.validate(&many).is_err());
     }
 
     #[test]
     fn default_profiles_start_with_the_current_one() {
         let builtin = crate::dsp::hrtf_set::BUILT_IN.to_string();
-        let installed = vec![builtin.clone(), "x".into(), "y".into(), "z".into(), "w".into()];
+        let installed = vec![
+            builtin.clone(),
+            "x".into(),
+            "y".into(),
+            "z".into(),
+            "w".into(),
+        ];
         // Nothing marked recommended: current, built-in, then list order.
         let d = default_profiles("y", &installed, &[], 4);
-        assert_eq!(d, vec!["y".to_string(), builtin.clone(), "x".into(), "z".into()]);
+        assert_eq!(
+            d,
+            vec!["y".to_string(), builtin.clone(), "x".into(), "z".into()]
+        );
         let d = default_profiles("gone", &installed, &[], 2);
         assert_eq!(d, vec![builtin.clone(), "x".to_string()]);
         // Recommended ones come right after the current one, in list order.
         let rec = vec![builtin.clone(), "w".to_string(), "z".to_string()];
         let d = default_profiles("x", &installed, &rec, 4);
-        assert_eq!(d, vec!["x".to_string(), builtin.clone(), "z".into(), "w".into()]);
+        assert_eq!(
+            d,
+            vec!["x".to_string(), builtin.clone(), "z".into(), "w".into()]
+        );
         let d = default_profiles("w", &installed, &rec, 4);
-        assert_eq!(d, vec!["w".to_string(), builtin.clone(), "z".into(), "x".into()]);
+        assert_eq!(
+            d,
+            vec!["w".to_string(), builtin.clone(), "z".into(), "x".into()]
+        );
         // An uninstalled recommendation is skipped.
-        let d = default_profiles("gone", &installed, &["nope".to_string(), "y".to_string()], 3);
+        let d = default_profiles(
+            "gone",
+            &installed,
+            &["nope".to_string(), "y".to_string()],
+            3,
+        );
         assert_eq!(d, vec!["y".to_string(), builtin, "x".into()]);
     }
 
@@ -563,17 +733,25 @@ mod tests {
 
     #[test]
     fn history_is_saved_bounded_and_read_back() {
-        let dir = std::env::temp_dir().join(format!("soundstage-calib-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("soundstage-calib-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let name = |id: &str| id.to_string();
-        let mut s = Session::new(plan(&["a", "b"], 4, &[TestKind::Lateral]), 11, 1_766_000_000);
+        let mut s = Session::new(
+            plan(&["a", "b"], 4, &[TestKind::Lateral]),
+            11,
+            1_766_000_000,
+        );
         s.answer(0, Dir::new(90.0, 0.0), None).unwrap();
         let doc = s.to_file_json(1_766_000_100, &name);
         let path = save_history(&dir, &s.id, &doc).unwrap();
         assert!(path.exists());
         let back = read_history(&dir, &s.id).unwrap();
         assert_eq!(back["trials"].as_array().unwrap().len(), 8);
-        assert_eq!(history_profiles(&back), vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(
+            history_profiles(&back),
+            vec!["a".to_string(), "b".to_string()]
+        );
         assert!(read_history(&dir, "../settings").is_err());
         assert!(read_history(&dir, "nope").is_err());
         for i in 0..MAX_HISTORY + 3 {
@@ -581,7 +759,9 @@ mod tests {
         }
         assert_eq!(history_files(&dir).len(), MAX_HISTORY);
         // The newest (the session saved first has a 2025 stamp) survives.
-        assert!(history_files(&dir).iter().any(|p| p.to_string_lossy().contains(&s.id)));
+        assert!(history_files(&dir)
+            .iter()
+            .any(|p| p.to_string_lossy().contains(&s.id)));
         let summaries = history_summaries(&dir);
         assert_eq!(summaries.len(), MAX_HISTORY);
         assert_eq!(summaries[0]["id"], json!(s.id));
