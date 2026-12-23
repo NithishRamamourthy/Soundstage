@@ -139,7 +139,7 @@ impl AppService {
     /// The reply to both commands: the rules, what the switcher is doing, the apps with
     /// an audio session now (to pick from) and which rule names a missing profile.
     fn auto_json(&mut self, store: &profiles::Store) -> Value {
-        let ctx = super::mixer_cmds::context(&self.source, &self.output, &self.engine, self.is_on, self.testing);
+        let ctx = super::mixer_cmds::context(&self.source, &self.output, &self.devices, &self.engine, self.is_on, self.testing);
         self.mixer.scan_if_stale(&ctx);
         let names = store.list().unwrap_or_default();
         let exists = |n: &str| names.iter().any(|x| x.eq_ignore_ascii_case(n));

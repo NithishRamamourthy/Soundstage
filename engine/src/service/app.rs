@@ -1463,10 +1463,8 @@ fn source_layout_text(s: Option<&DeviceInfo>) -> String {
     }
 }
 
-const VIRTUAL_NAMES: [&str; 4] = ["Steam Streaming Speakers", "Virtual Audio Driver", "Voicemeeter", "Virtual"];
-
 fn looks_virtual(s: Option<&DeviceInfo>) -> bool {
-    s.map(|s| VIRTUAL_NAMES.iter().any(|n| contains_ci(&s.name, n))).unwrap_or(false)
+    s.map(|s| wasapi::looks_virtual_name(&s.name)).unwrap_or(false)
 }
 
 fn emit_status(engine: &EngineHost, tracking: &AtomicBool) {

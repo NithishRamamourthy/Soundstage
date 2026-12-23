@@ -19,7 +19,7 @@ inline scripts and no `eval`).
 | `calibration` | `calibration.js`, `calibration.css` | Headphone correction per model, ear profile listening test |
 | `diagnostics` | `diagnostics.js`, `diagnostics.css` | Diagnostics, troubleshooting assistant, report |
 | `profiles` | `profiles.js`, `profiles.css` | Configuration profiles |
-| (preview) | `preview-data.js` | Made-up engine answers for the `speakers`, `eq`, `room`, `hrtf` and `devices` pages, the Calibration page's headphone correction (`?hpc=1` preloads a made-up correction), the Headphones page's capability states and the `fx`/`correction` answers while *Use Soundstage defaults* is on, browser preview only |
+| (preview) | `preview-data.js` | Made-up engine answers for the `speakers`, `eq`, `room`, `hrtf`, `devices` and `mixer` pages (the mixer's placement steps in both states; `?routes=none` for no spare device), the Calibration page's headphone correction (`?hpc=1` preloads a made-up correction), the Headphones page's capability states and the `fx`/`correction` answers while *Use Soundstage defaults* is on, browser preview only |
 
 The `spatial`, `headphones` and `settings` pages stay in `index.html` / `app.js`. Shared helpers loaded by `index.html` before the pages: `ear-groups.js` (`window.EarGroups`), `hp-access.js` (`window.HpAccess`) and `use-defaults.js` (`window.UseDefaults`: the *Use Soundstage defaults* summary, page notes and a `banner(api, page)` the EQ, Room and HRTF pages show while the defaults play). A page
 whose files are missing from the build is left out of the sidebar

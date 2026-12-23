@@ -4,7 +4,8 @@
 // Headphones page's control states (hp-access.js) with the browser preview's devices data
 // (pages/preview-data.js) for each previewed model, automatic switching rule edits, and the
 // Calibration page's headphone correction helpers and preview answers, and "Use Soundstage
-// defaults" (use-defaults.js) with the preview's state and answers for it.
+// defaults" (use-defaults.js) with the preview's state and answers for it, and the App
+// mixer's placement guide (device suggestion, live states) with the preview's mixer data.
 // Node only, no packages: node tools/test-ui-pages.js [path/to/app/ui]
 "use strict";
 const fs = require("fs");
@@ -202,5 +203,92 @@ vm.runInContext(fs.readFileSync(path.join(ui, "pages", "preview-data.js"), "utf8
 ok(pdB.previewResponders["fx.get"]().defaults === false && pdB.previewResponders["correction.get"]().defaultsOn === false, "preview fx and correction: defaults off");
 (pdSubs.state || []).forEach((fn) => fn({ useDefaults: { enabled: true } }));
 ok(pdB.previewResponders["fx.get"]().defaults === true && pdB.previewResponders["correction.get"]().defaultsOn === true && pdB.previewResponders["correction.get"]().active === false, "preview fx and correction: defaults on, no correction plays");
+// App mixer: the placement guide's pure parts (pages/mixer.js) and the preview's mixer data.
+vm.runInContext(fs.readFileSync(path.join(ui, "pages", "mixer.js"), "utf8"), ctxv);
+const MX = win.SoundstagePages.mixer._test;
+const outs = [
+  { name: "Speakers (Virtual Audio Driver)", role: "capture", virtual: true, playing: [{ pid: 1, name: "Game" }] },
+  { name: "Headphones (WH-1000XM5 Stereo)", role: "headphones", virtual: false, playing: [] },
+  { name: "Speakers (Realtek(R) Audio)", role: "other", virtual: false, playing: [] },
+  { name: "CABLE Input (VB-Audio Virtual Cable)", role: "other", virtual: true, playing: [{ pid: 9, name: "OBS" }] },
+  { name: "Speakers (Steam Streaming Speakers)", role: "other", virtual: true, playing: [{ pid: 1, name: "Game" }] },
+];
+let sg = MX.suggestTarget(outs, 1, "Speakers (Virtual Audio Driver)");
+ok(sg.kind === "virtual" && sg.pick.name === "Speakers (Steam Streaming Speakers)", "guide suggests a free virtual device (the app's own session there does not count)");
+ok(sg.otherVirtual.length === 1 && sg.realOutputs[0] === "Speakers (Realtek(R) Audio)" && /no other app plays to/.test(MX.suggestionText(sg)), "guide keeps the others for reference");
+sg = MX.suggestTarget(outs.slice(0, 4), 1, "Speakers (Virtual Audio Driver)");
+ok(sg.kind === "virtualBusy" && sg.pick.name.startsWith("CABLE") && sg.pick.busy[0] === "OBS" && /OBS plays there too/.test(MX.suggestionText(sg)), "a virtual device another app uses is suggested with a warning");
+ok(MX.suggestTarget(outs.slice(0, 4), 1, "", [9]).kind === "virtual", "other separated apps on that device do not make it busy");
+sg = MX.suggestTarget(outs.slice(0, 3), 1, "Speakers (Virtual Audio Driver)");
+ok(sg.kind === "none" && sg.pick === null && !sg.install.some((x) => /Virtual Audio Driver/.test(x)) && sg.install.some((x) => /Steam Streaming/.test(x)), "no spare device: suggests installing another kind than the one captured");
+const noneText = MX.suggestionText(sg);
+ok(/No spare virtual playback device/.test(noneText) && /Realtek/.test(noneText) && /nothing plugged in/.test(noneText), "no spare device: real outputs only with a caveat");
+ok(!MX.suggestTarget(outs, 1, "").pick.name.includes("Headphones") && outs.filter((o) => o.role !== "other").every((o) => o.name !== MX.suggestTarget(outs, 1, "").pick.name), "never the capture device or the headphones");
+ok(MX.suggestTarget(null, 1, null).kind === "none" && MX.suggestTarget([null, { role: "other" }, 5], 1).kind === "none", "malformed outputs do not throw");
+ok(/Add a second virtual playback device/.test(MX.suggestionText(MX.suggestTarget([], 1, ""))), "nothing at all: still says what to do");
+const appWith = (spatialise, mainMix, extra) => Object.assign({ pid: 1, name: "Game", canSeparate: true, placement: { spatialise }, mainMix, routing: { code: "separate" }, separate: { state: "running" } }, extra || {});
+ok(MX.guideStatus(appWith(false, { state: "heard" })) === "off" && MX.guideStatus(null) === "off", "guide status: off when not separated");
+ok(MX.guideStatus(appWith(true, { state: "heard", via: "capture" })) === "heard" && MX.guideStatus(appWith(true, { state: "clear" })) === "clear" && MX.guideStatus(appWith(true, { state: "unknown" })) === "unknown", "guide status from mainMix");
+ok(MX.guideStatus(appWith(true, undefined, { routing: { code: "separateDouble" } })) === "heard" && MX.guideStatus(appWith(true, undefined)) === "clear" && MX.guideStatus(appWith(true, undefined, { routing: { code: "separateWaiting" } })) === "unknown", "guide status from the routing code of an engine without mainMix");
+const D0 = MX.GUIDE_DONE_MS;
+let g = MX.guideOpen("heard", "auto", 1000);
+ok(g.open && !g.holdOpen && g.doneAt === null, "turning separation on opens the guide");
+g = MX.guideNext(g, "heard", 2000);
+ok(g.open && g.doneAt === null, "stays open while still heard");
+g = MX.guideNext(g, "unknown", 2500);
+ok(g.open, "stays open while the app is silent");
+g = MX.guideNext(g, "clear", 3000);
+ok(g.open && g.doneAt === 3000, "done: shown, timer starts");
+g = MX.guideNext(g, "heard", 3500);
+ok(g.open && g.doneAt === null, "heard again: timer reset");
+g = MX.guideNext(MX.guideNext(g, "clear", 4000), "clear", 4000 + D0 - 1);
+ok(g.open, "done stays visible for a moment");
+g = MX.guideNext(g, "clear", 4000 + D0);
+ok(!g.open && g.confirmed, "closes by itself once confirmed");
+ok(!MX.guideNext(g, "heard", 9000).open, "a closed guide stays closed (reopen from the row)");
+g = MX.guideOpen("clear", "manual", 0);
+ok(g.open && g.holdOpen && MX.guideNext(g, "clear", 60000).open, "opened by hand while already done: stays until closed");
+ok(MX.guideNext(MX.guideNext(g, "heard", 1), "clear", 2).holdOpen === false, "after a change it closes by itself again");
+ok(!MX.guideNext(MX.guideOpen("heard", "manual", 0), "off", 1).open && !MX.guideOpen("off", "auto", 0).open, "separation off closes it");
+let ln = MX.guideLine(appWith(true, { state: "heard", via: "capture" }), "heard", "Speakers (Virtual Audio Driver)");
+ok(ln[0] === "warn" && /Still heard in the main mix/.test(ln[1]) && /Virtual Audio Driver/.test(ln[1]), "live line: still heard");
+ok(/straight to the headphones/.test(MX.guideLine(appWith(true, { state: "heard", via: "headphones" }), "heard", "x")[1]), "live line: heard through the headphones");
+ln = MX.guideLine(appWith(true, { state: "clear" }), "clear", "x");
+ok(ln[0] === "ok" && ln[1] === "Done: only heard at its own position.", "live line: done");
+ok(/while spatial audio is on/.test(MX.guideLine(appWith(true, { state: "clear" }, { separate: { state: "waiting" } }), "clear", "x")[1]), "live line: done while spatial audio is off");
+ok(/confirms by itself once it plays/.test(MX.guideLine(appWith(true, { state: "unknown" }), "unknown", "x")[1]), "live line: silent app");
+// The preview's mixer data (pages/preview-data.js), with and without a spare device.
+function mixerPreview(withSpare) {
+  const R = {}, events = [];
+  let hook = null;
+  const devs = [{ id: "hp", name: "Headphones (WH-1000XM6 Stereo)" }, { id: "steam", name: "Speakers (Steam Streaming Speakers)" }, { id: "spk", name: "Speakers (Realtek(R) Audio)" }]
+    .concat(withSpare ? [{ id: "vad", name: "Speakers (Virtual Audio Driver)" }] : []);
+  const B = { preview: true, previewResponders: R, previewModel: "WH-1000XM6", previewEmit: (t, d) => events.push([t, d]), on: () => () => {}, setPreviewHpGate: () => {},
+    previewDevices: devs, previewDeviceIds: { output: "hp", source: "steam" }, setPreviewSettingsHook: (fn) => { hook = fn; } };
+  const c = vm.createContext({ window: { Bridge: B, HpAccess: HA }, console, JSON, Math, Object, Array, String, Number, setTimeout: (fn) => fn(), clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {}, performance: { now: () => 0 }, Promise, Error, URLSearchParams, Float32Array, Float64Array, Map, Set, Date, RegExp });
+  vm.runInContext(fs.readFileSync(path.join(ui, "pages", "preview-data.js"), "utf8"), c);
+  return { R, events, open: (w) => hook && hook(w) };
+}
+const mp = mixerPreview(true);
+let md = mp.R["mixer.list"]();
+const byName = (d, n) => d.apps.find((a) => a.name === n);
+ok(MX.guideStatus(byName(md, "Forza Horizon 5")) === "heard" && byName(md, "Forza Horizon 5").routing.code !== "separate", "preview: one separated app still heard in the main mix");
+ok(MX.guideStatus(byName(md, "Spotify")) === "clear" && byName(md, "Spotify").mainMix.device === "Speakers (Virtual Audio Driver)", "preview: one separated app done");
+ok(md.outputs.length === 4 && md.outputs.find((o) => o.role === "capture").name.includes("Steam") && md.outputs.every((o) => !("id" in o)), "preview: outputs as the engine sends them");
+const sepPids = md.apps.filter((a) => a.placement.spatialise).map((a) => a.pid);
+sg = MX.suggestTarget(md.outputs, byName(md, "Discord").pid, md.captureDevice, sepPids);
+ok(sg.kind === "virtual" && sg.pick.name === "Speakers (Virtual Audio Driver)", "preview: suggests the spare virtual device");
+const rep2 = mp.R["mixer.setApp"]({ exe: "discord.exe", spatialise: true });
+ok(rep2.placement.spatialise === true && MX.guideStatus(byName(mp.R["mixer.list"](), "Discord")) === "heard", "preview: separating Discord starts out heard twice");
+mp.open("sound");
+ok(MX.guideStatus(byName(mp.R["mixer.list"](), "Discord")) === "heard", "preview: other settings pages change nothing");
+mp.open("appsVolume");
+md = mp.R["mixer.list"]();
+ok(MX.guideStatus(byName(md, "Discord")) === "clear" && MX.guideStatus(byName(md, "Forza Horizon 5")) === "clear" && mp.events.some((e) => e[0] === "mixer"), "preview: after the volume mixer both are done");
+const mp2 = mixerPreview(false);
+md = mp2.R["mixer.list"]();
+ok(MX.suggestTarget(md.outputs, 5120, md.captureDevice, []).kind === "none" && MX.guideStatus(byName(md, "Spotify")) === "off", "preview without a spare device: nothing to suggest");
+mp2.open("appsVolume");
+ok(MX.guideStatus(byName(mp2.R["mixer.list"](), "Forza Horizon 5")) === "heard", "preview without a spare device: nothing moves");
 console.log(fails ? "test-ui-pages: FAIL (" + fails + ")" : "test-ui-pages: PASS");
 process.exit(fails ? 1 : 0);

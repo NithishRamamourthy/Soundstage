@@ -48,6 +48,38 @@ not report it." With an engine that sends only `latencyMs` the tooltip says what
 covers without the parts. The Diagnostics page's Latency card lists every part with its
 measured / estimated / computed label.
 
+### App mixer placement steps
+
+When **Spatialise separately** is turned on for an app on the App mixer page, a panel opens
+under the app's row: **Hear it only at its own position**. The app is now captured on its
+own but still plays to the capture device, so it would be heard twice; the panel says so in
+two sentences, then:
+
+- **Which device**: the device to pick, from the engine's `outputs` list: a virtual device
+  that is neither the capture device nor the headphones, preferably one no other app plays
+  to (other separated apps don't count). One that other apps use is suggested with a
+  warning. With none, the panel says so and names virtual devices to add (not the kind
+  already captured), and lists real outputs only "if nothing is plugged in". Real outputs
+  are never suggested: they may be speakers someone hears.
+- **Open Windows volume mixer** (Settings, System, Sound, Volume mixer; the shell's
+  `open_sound_settings("appsVolume")`) and four numbered steps: open it, find the app under
+  Apps, set its Output device to the suggested device, come back.
+- A live line from the app's `mainMix` field: "Still heard in the main mix" (or "Still heard
+  twice" when it plays straight to the headphones), "Done: only heard at its own position"
+  (or, with spatial audio off, that it no longer plays into the main mix), or, when the app
+  is silent, that it confirms once the app plays. After "Done" has shown for three seconds
+  the panel closes by itself. Opened by hand while it is already done, it stays open.
+- A tip for apps that switch only after playback restarts, and how to undo (Output device
+  back to Default).
+
+**Close** hides the panel; nothing is blocked. The row's **Placement steps** button reopens
+it while the app is separated, and the row's warning ("…heard twice…") offers **Show me
+how** while the app is still heard in the main mix. With an engine that sends no `mainMix`,
+the panel reads the routing code instead. The browser preview shows both states (Forza
+Horizon 5 still heard, Spotify done); turning separation on for Discord and pressing **Open
+Windows volume mixer** pretends that the app was moved four seconds later. `?routes=none`
+previews the case with no spare device.
+
 ## Keyboard
 
 | Keys | Where | Does |
