@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 mod auto_cmds;
 mod calib_cmds;
 mod correction_cmds;
+mod defaults_cmds;
 mod devices_cmds;
 mod mixer_cmds;
 mod spatial_cmds;
@@ -119,6 +120,7 @@ impl AppService {
         let mut settings = AppSettings::load();
         settings.mixer.sanitize();
         settings.auto_profiles.sanitize();
+        settings.use_defaults.sanitize();
         let mixer = crate::mixer::Mixer::new(engine.app_sources.clone(), &settings.mixer);
         let fx = crate::dsp::fx::FxHandle::new(&settings.processing, &settings.room);
         let app = AppService {
@@ -160,10 +162,9 @@ impl AppService {
             auto: Default::default(),
             hpc: Default::default(),
         };
-        app.engine.render.set_room((app.settings.room_percent.clamp(0.0, 100.0) / 100.0) as f32);
-        app.engine.render.set_match_direct(app.settings.match_direct);
         app.engine.set_fx(app.fx.clone());
-        app.apply_builtin_room();
+        // Processing overlay, room and match direct, from the settings in effect.
+        app.apply_sound();
         app.engine.render.spatial.publish_layout(app.settings.spatial.clone().validated().unwrap_or_default().resolve());
         app.apply_pose_settings();
         (app, rx)
@@ -364,7 +365,7 @@ impl AppService {
                 poster.post(move |s| s.set_buffering(queue, max_queue, output, adaptive));
             }
             "shutdown" => poster.post(|s| s.shutdown()),
-            c if c.starts_with("devices.") || c.starts_with("calib.") || c.starts_with("correction.") => {
+            c if c.starts_with("devices.") || c.starts_with("calib.") || c.starts_with("correction.") || c.starts_with("defaults.") => {
                 if !Self::is_feature_command(c) {
                     log(&format!("unknown command: {}", c));
                     protocol::mark_unknown_command();
@@ -418,8 +419,9 @@ impl AppService {
                 let result = s.profile_command(&a);
                 r.finish(result);
             }),
-            // Device management, calibration and headphone correction answer with their own results.
-            c if c.starts_with("devices.") || c.starts_with("calib.") || c.starts_with("correction.") => {
+            // Device management, calibration, headphone correction and the defaults switch
+            // answer with their own results.
+            c if c.starts_with("devices.") || c.starts_with("calib.") || c.starts_with("correction.") || c.starts_with("defaults.") => {
                 if !Self::is_feature_command(c) {
                     log(&format!("unknown command: {}", c));
                     if r.has_id() {
@@ -495,17 +497,19 @@ impl AppService {
     }
 
     fn is_feature_command(c: &str) -> bool {
-        devices_cmds::DEVICES_COMMANDS.contains(&c) || calib_cmds::CALIB_COMMANDS.contains(&c) || correction_cmds::CORRECTION_COMMANDS.contains(&c)
+        devices_cmds::DEVICES_COMMANDS.contains(&c) || calib_cmds::CALIB_COMMANDS.contains(&c) || correction_cmds::CORRECTION_COMMANDS.contains(&c) || defaults_cmds::DEFAULTS_COMMANDS.contains(&c)
     }
 
-    /// A `devices.`, `calib.` or `correction.` command (see app/devices_cmds.rs,
-    /// app/calib_cmds.rs and app/correction_cmds.rs).
+    /// A `devices.`, `calib.`, `correction.` or `defaults.` command (see app/devices_cmds.rs,
+    /// app/calib_cmds.rs, app/correction_cmds.rs and app/defaults_cmds.rs).
     fn feature_command(&mut self, a: &Args) -> Result<Value, CmdError> {
         let cmd = a.cmd();
         if cmd.starts_with("devices.") {
             self.devices_command(a)
         } else if cmd.starts_with("correction.") {
             self.correction_command(a)
+        } else if cmd.starts_with("defaults.") {
+            self.defaults_command(a)
         } else {
             self.calib_command(a)
         }
@@ -613,7 +617,10 @@ impl AppService {
         next.engine = next.engine.clamp(0, 1);
 
         let changed = profiles::changed_keys(&self.settings, &next);
-        let needs_restart = changed.iter().any(|k| !profiles::LIVE_KEYS.contains(&k.as_str()));
+        // While the defaults play, the profile's ear model is stored for later and changes
+        // nothing that plays now.
+        let ear_model_plays = !self.defaults_on();
+        let needs_restart = changed.iter().any(|k| !profiles::LIVE_KEYS.contains(&k.as_str()) && (ear_model_plays || !matches!(k.as_str(), "EarProfile" | "MeasuredModel")));
         let route = next.auto_switch_output && !self.settings.auto_switch_output;
         let output_changed = next.output_id != self.settings.output_id;
         let source_changed = next.source_id != self.settings.source_id;
@@ -624,7 +631,6 @@ impl AppService {
         if source_changed {
             self.source = self.devices.iter().find(|d| Some(&d.id) == self.settings.source_id.as_ref()).cloned();
         }
-        self.engine.render.set_match_direct(self.settings.match_direct);
         self.apply_pose_settings();
         // Processing chain, room stage and speaker layout apply live.
         self.settings.processing.sanitize();
@@ -634,7 +640,7 @@ impl AppService {
             notes.push(format!("The profile's impulse response could not be loaded: {}", e));
         }
         self.fx.update(&self.settings.processing, &self.settings.room);
-        self.apply_builtin_room();
+        self.apply_sound();
         self.publish_spatial();
         if route && self.is_on {
             self.route_output_to_source();
@@ -659,11 +665,13 @@ impl AppService {
             return;
         }
         if self.settings.ear_profile != id {
-            self.settings.ear_profile = id.to_string();
+            let before = self.sound();
+            let old = std::mem::replace(&mut self.settings.ear_profile, id.to_string());
+            self.settings.use_defaults.note_ear_choice(&old, id);
             self.settings.save();
-            if !self.switch_profile_live() {
-                self.restart_if_running();
-            }
+            // While the defaults play, the choice is stored and nothing that plays changes.
+            let after = self.sound();
+            self.apply_ear_model(&before, &after);
         }
         self.emit_state();
     }
@@ -671,16 +679,17 @@ impl AppService {
     fn set_setting(&mut self, key: &str, flag: bool, number: Option<f64>) {
         match key {
             "measuredModel" => {
+                let before = self.sound();
                 self.settings.measured_model = flag;
-                self.restart_if_running();
+                let after = self.sound();
+                self.apply_ear_model(&before, &after);
             }
             "matchDirect" => {
                 self.settings.match_direct = flag;
-                self.engine.render.set_match_direct(flag); // applies immediately
+                self.engine.render.set_match_direct(self.sound().match_direct); // applies immediately
             }
             "roomPercent" => {
                 self.settings.room_percent = number.unwrap_or(15.0).round().clamp(0.0, 100.0);
-                self.engine.render.set_room((self.settings.room_percent / 100.0) as f32);
                 self.apply_builtin_room();
             }
             "tracking" => {
@@ -725,8 +734,10 @@ impl AppService {
 
     /// The built-in room plays only with the "Classic" room preset; any other room preset
     /// or an impulse response uses the processing chain's room stage instead.
+    /// Follows the room settings in effect (the defaults while they play).
     fn apply_builtin_room(&self) {
-        let amount = crate::dsp::room::builtin_room_amount(&self.settings.room, self.settings.room_percent, self.fx.ir_loaded());
+        let sound = self.sound();
+        let amount = crate::dsp::room::builtin_room_amount(&sound.room, sound.room_percent, self.fx.ir_loaded());
         self.engine.render.set_room(amount);
     }
 
@@ -960,8 +971,9 @@ impl AppService {
             output_id: self.output.as_ref().map(|d| d.id.clone()),
             source_id: self.source.as_ref().map(|d| d.id.clone()),
             demo: self.testing,
-            simple_model: !self.settings.measured_model,
-            ear_profile: self.settings.ear_profile.clone(),
+            // The ear model in effect: the defaults' while "Use Soundstage defaults" is on.
+            simple_model: !self.sound().measured_model,
+            ear_profile: self.sound().ear_profile,
             latency: LatencyMode::from_index(self.settings.latency as i64),
             buffering: self.settings.buffering.clone(),
             demo_mask,
@@ -1380,6 +1392,7 @@ impl AppService {
                 "earProfiles": crate::dsp::hrtf_set::profiles().iter().map(|p| p.summary_json()).collect::<Vec<_>>(),
                 "spatial": self.spatial_state(),
                 "autoProfile": self.auto.status_json(&self.settings.auto_profiles),
+                "useDefaults": super::use_defaults::state_json(&self.settings),
                 "settings": {
                     "tracking": self.settings.tracking,
                     "autoCenter": self.settings.auto_center,

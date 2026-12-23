@@ -256,6 +256,8 @@ pub struct StateView<'a> {
     pub headset: &'a HeadsetSound,
     pub processing_on: bool,
     pub compare: bool,
+    /// "Use Soundstage defaults" is on: no correction plays; the stored ones are kept.
+    pub defaults_on: bool,
 }
 
 impl StateView<'_> {
@@ -264,6 +266,10 @@ impl StateView<'_> {
         let detected_id = self.detected.map(|d| d.model.as_str());
         let effective = cfg.effective(detected_id);
         let applied = cfg.applied(detected_id);
+        let mut notes = notes(applied, effective.as_deref(), self.headset, self.processing_on);
+        if self.defaults_on && applied.is_some() {
+            notes.insert(0, "Soundstage defaults are on, so no correction plays. Your corrections and choices are kept and come back when you switch the defaults off.".into());
+        }
         let models: Vec<Value> = correction::MODELS
             .iter()
             .map(|m| {
@@ -284,11 +290,12 @@ impl StateView<'_> {
             "manual": cfg.manual(),
             "detected": self.detected.map(|d| json!({ "model": d.model, "from": d.from, "name": d.name })),
             "effective": effective,
-            "active": applied.is_some() && self.processing_on && !self.compare,
+            "active": applied.is_some() && self.processing_on && !self.compare && !self.defaults_on,
             "compare": self.compare,
+            "defaultsOn": self.defaults_on,
             "processingEnabled": self.processing_on,
             "headset": self.headset.to_json(),
-            "notes": notes(applied, effective.as_deref(), self.headset, self.processing_on),
+            "notes": notes,
             "models": models,
             "otherModels": cfg.models.keys().filter(|k| correction::model_info(k).is_none()).collect::<Vec<_>>(),
             "formats": ["ParametricEQ", "FixedBandEQ", "GraphicEQ"],
@@ -430,7 +437,7 @@ mod tests {
         let cfg = with(&[("WH-1000XM5", true)]);
         let det = Detection { model: "WH-1000XM5".into(), from: "output", name: "Headphones (WH-1000XM5)".into() };
         let hs = HeadsetSound::default();
-        let v = StateView { config: &cfg, detected: Some(&det), headset: &hs, processing_on: true, compare: false }.to_json();
+        let v = StateView { config: &cfg, detected: Some(&det), headset: &hs, processing_on: true, compare: false, defaults_on: false }.to_json();
         assert_eq!(v["effective"], "WH-1000XM5");
         assert_eq!(v["active"], true);
         let models = v["models"].as_array().unwrap();
@@ -443,7 +450,12 @@ mod tests {
         assert_eq!(xm5["correction"]["format"], "ParametricEQ");
         assert_eq!(xm5["correction"]["filters"].as_array().unwrap().len(), 4);
         assert_eq!(xm5["correction"]["curve"].as_array().unwrap().len(), 48);
-        let v = StateView { config: &cfg, detected: Some(&det), headset: &hs, processing_on: true, compare: true }.to_json();
+        let v = StateView { config: &cfg, detected: Some(&det), headset: &hs, processing_on: true, compare: true, defaults_on: false }.to_json();
         assert_eq!(v["active"], false);
+        // "Use Soundstage defaults": not applied, kept, and said so
+        let v = StateView { config: &cfg, detected: Some(&det), headset: &hs, processing_on: true, compare: false, defaults_on: true }.to_json();
+        assert_eq!((v["active"].clone(), v["defaultsOn"].clone()), (json!(false), json!(true)));
+        assert!(v["notes"][0].as_str().unwrap().contains("Soundstage defaults are on"));
+        assert!(v["models"].as_array().unwrap().iter().any(|m| !m["correction"].is_null()), "the correction is still listed");
     }
 }

@@ -60,6 +60,7 @@ each is optional and missing values use defaults:
 | `Mixer` | App groups, rules and per-app choices | [app-mixer.md](app-mixer.md) |
 | `AutoProfiles` | Automatic profile switching: on/off, rules, what to go back to | [Automatic switching](#automatic-switching) below |
 | `HeadphoneCorrection` | Headphone correction: which model is in use (`auto`, `none` or a model), each model's imported correction file (filters or graphic EQ points, preamp, measured mode, source) and whether it is on | [calibration.md](calibration.md#correction-settings) |
+| `UseDefaults` | *Use Soundstage defaults*: play the default sound settings, keeping your own (both engines read it) | [Use Soundstage defaults](#use-soundstage-defaults) below |
 
 Neither engine ever
 drops a key it does not know: the Rust engine keeps them in `AppSettings::extra` (`#[serde(flatten)]`), the classic
@@ -91,6 +92,42 @@ When an engine loads a file:
 The migration code and its tests are in `engine/src/service/settings.rs` and `src/Soundstage.Service/Settings.cs`
 (checked by `soundstage-engine-classic --selftest-protocol`).
 
+## Use Soundstage defaults
+
+One switch, on the Spatial audio page's Sound card (and mirrored on the Calibration page), that plays the sound a
+fresh install has without touching anything you chose. Settings key:
+
+```json
+"UseDefaults": {"Version": 1, "Enabled": true, "PreviousEarProfile": "sadie-d2"}
+```
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `Version` | number | 1 | Format of this object; a newer number is kept, never lowered. |
+| `Enabled` | bool | false | Play the defaults instead of your sound settings. |
+| `PreviousEarProfile` | string or null | null | The ear profile you had before choosing the default one by hand, for the Sound card's "Back to" shortcut. Choosing any other profile clears it. |
+
+Unknown fields inside the object are kept by both engines. A file without the key (every file before this feature)
+loads with the switch off; nothing is migrated. A value of the wrong type resets only this key, as for any key.
+
+While `Enabled` is true the engines play these instead of the stored values, and the stored values are not changed:
+
+| Setting | Plays | Engine |
+| --- | --- | --- |
+| `MeasuredModel`, `EarProfile` | measured ear responses with `mit-kemar` (the default since 0.2) | both |
+| `RoomPercent`, `Room` | the built-in "Classic" room at 15 %, no impulse response (a loaded one stays loaded) | both (`Room`: Rust) |
+| `MatchDirect` | on | both |
+| `Processing` | a fresh chain: on, Soundstage EQ off and flat, no stereo tools or dynamics, the safety limiter | Rust |
+| `HeadphoneCorrection` | no correction | Rust |
+
+Devices, head tracking, the speaker layout, delay, buffering, the mixer, app behaviour and the headphones' own EQ and
+noise control are never covered. Anything you change while the defaults play (a setting, an EQ band, a correction, a
+profile you apply) is stored and plays once you switch them off. The effective values are worked out when the engine
+builds its renderer and processing settings (`engine/src/service/use_defaults.rs`, `src/Soundstage.Engine/SoundDefaults.cs`);
+the stored settings are never overwritten. Each of the three also has its own switch: the ear profile's *Use the
+default* / *Back to* shortcut, the Soundstage EQ's and the processing chain's on/off (EQ page), and the headphone
+correction's on/off and *None* model (Calibration page).
+
 ## Profiles
 
 A profile is a named snapshot of the sound settings, so a setup for games, music or calls can be saved and brought
@@ -104,7 +141,9 @@ Every `settings.json` key except these, which belong to the app or to the moment
 `SchemaVersion`, `ActiveProfile`, `CloseToTray`, `Hotkeys`, `CheckForUpdates`, `PreviousOutputId`, `SpatialOn`,
 `Devices` (the headphone selection, battery alerts and per-headphone presets; see [hardware-abstraction.md](hardware-abstraction.md#settings)),
 `AutoProfiles` (the automatic switching rules: a profile never brings or changes them),
-`HeadphoneCorrection` (each headphone model's correction belongs to the headphones, not to a setup; see [calibration.md](calibration.md#correction-settings)).
+`HeadphoneCorrection` (each headphone model's correction belongs to the headphones, not to a setup; see [calibration.md](calibration.md#correction-settings)),
+`UseDefaults` (the *Use Soundstage defaults* switch: applying a profile, by hand or automatically, never switches it
+off; it changes the stored settings, which play once you switch the defaults off).
 
 The EQ presets you saved (`UserPresets` inside `Processing`) are not part of a profile either: applying one leaves
 them as they are, and a list in a profile file from an earlier version is ignored.

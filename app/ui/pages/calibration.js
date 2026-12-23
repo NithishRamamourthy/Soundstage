@@ -173,7 +173,7 @@
       rows.push(
         h("div", { class: "row" },
           h("div", { class: "row-text" }, h("div", { class: "row-title", text: "Apply the correction" }),
-            h("div", { class: "row-sub", text: c.active ? "Applied now." : !c.processingEnabled ? "Soundstage processing is off, so nothing is applied." : c.compare ? "Comparing: playing without it." : cur.enabled ? "On." : "Off." })),
+            h("div", { class: "row-sub", text: c.active ? "Applied now." : c.defaultsOn ? "Kept, not applied: Soundstage defaults are on." : !c.processingEnabled ? "Soundstage processing is off, so nothing is applied." : c.compare ? "Comparing: playing without it." : cur.enabled ? "On." : "Off." })),
           h("label", { class: "switch" }, toggle, h("span"))),
         h("div", { class: "pg-calib-hpc-detail" },
           h("dl", { class: "pg-calib-hpc-facts" }, facts.map(([k, v]) => [h("dt", { text: k }), h("dd", { text: v })])),
@@ -254,6 +254,21 @@
 
   // ---------------------------------------------------------------- intro
 
+  // Mirror of the Sound card's "Use Soundstage defaults" switch (use-defaults.js), so the
+  // way back to plain defaults is next to the corrections and profiles it stands in for.
+  function defaultsCard() {
+    const U = window.UseDefaults;
+    const ud = U && api ? U.info(api.state()) : null;
+    if (!ud) return null;
+    const toggle = h("input", { type: "checkbox", checked: !!ud.enabled, "aria-label": "Use Soundstage defaults",
+      onchange: (e) => U.set(api, e.target.checked).catch(() => render(true)) });
+    return h("div", { class: "card pg-calib-defaults", style: "--i:0", "data-search": "defaults" },
+      h("div", { class: "row" },
+        h("div", { class: "row-text" }, h("div", { class: "row-title", text: "Use Soundstage defaults" }), h("div", { class: "row-sub", text: U.summary(ud) })),
+        h("label", { class: "switch" }, toggle, h("span"))),
+      ud.enabled ? h("div", { class: "callout defaults-note", role: "note", text: U.pageNote(ud, "calibration") }) : null);
+  }
+
   function introView() {
     const list = profiles();
     const current = api.state() && api.state().settings ? api.state().settings.earProfile : null;
@@ -291,6 +306,7 @@
       await run("calib.start", args);
     };
     return [
+      defaultsCard(),
       correctionCard(),
       h("div", { class: "card pg-calib-honest", style: "--i:1", "data-search": "calib" },
         h("div", { class: "card-head" }, h("h2", { text: "What this test does" })),
@@ -574,6 +590,7 @@
     search: [
       { label: "Headphone correction (WH-1000XM4, XM5, XM6)", keywords: ["headphone correction", "autoeq", "parametric eq", "graphic eq", "frequency response", "xm4", "xm5", "xm6", "headphone model"], anchor: "hpc" },
       { label: "Ear profile listening test", keywords: ["calibration", "ear profile", "hrtf test", "listening test"], anchor: "calib" },
+      { label: "Use Soundstage defaults", keywords: ["defaults", "default eq", "default ear profile", "reset", "turn off calibration", "plain sound"], anchor: "defaults" },
     ],
     _test: { corrPathProblem, corrChoices, curvePath },
     mount(el, pageApi) {
@@ -598,7 +615,7 @@
         api.on("state", (st) => {
           // Only the profile list, the current profile and the engine matter here;
           // re-rendering on every state change would close an open drop-down.
-          const key = JSON.stringify([(st && st.earProfiles) || [], st && st.settings ? st.settings.earProfile : null, st && st.engine]);
+          const key = JSON.stringify([(st && st.earProfiles) || [], st && st.settings ? st.settings.earProfile : null, st && st.engine, (st && st.useDefaults) || null]);
           if (key !== stateKey) { stateKey = key; if (!cal || !cal.active) render(true); }
         }),
       ];

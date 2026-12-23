@@ -205,8 +205,11 @@
     const monoT = toggle("Mono", "Folds the output to (L + R) / 2.", (v) => send({ mono: v }, true));
     const stereoCard = h("section", { class: "card eqp-module", "data-search": "eq-stereo" }, h("div", { class: "card-head" }, h("h2", { text: "Stereo" })), widthS.el, balanceS.el, monoT.el);
 
+    // While "Use Soundstage defaults" plays (use-defaults.js), say that these settings are kept.
+    const defaultsNote = window.UseDefaults ? window.UseDefaults.banner(api, "eq") : null;
     const root = h("div", { class: "pg-eq" },
       banner,
+      defaultsNote && defaultsNote.el,
       h("section", { class: "card eqp-main", "data-search": "eq-curve" },
         h("div", { class: "card-head" },
           h("div", null,
@@ -794,6 +797,7 @@
 
     return () => {
       alive = false;
+      if (defaultsNote) defaultsNote.destroy();
       sendSoon.flush();
       if (spectrumWanted) { spectrumWanted = false; api.request("fx.spectrum", { on: false }, 4000).catch(() => {}); }
       clearInterval(specTimer);

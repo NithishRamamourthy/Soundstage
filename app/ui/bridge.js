@@ -178,7 +178,25 @@ window.Bridge = (() => {
       buffering: { queueMs: 0, maxQueueMs: 0, outputMs: 0, adaptive: true },
       trackingConfig: { mode: "Default", sensitivity: 1, smoothing: 0.5, predictionStrength: 1, invertYaw: false, invertPitch: false, invertRoll: false, pitchEnabled: true, rollEnabled: true },
     },
+    // "Use Soundstage defaults" as the Rust engine reports it (service/use_defaults.rs);
+    // ?defaults=1 starts with it on. previewDefaults() below keeps it in step.
+    useDefaults: null,
   };
+  // The settings the defaults play, and the user's previous ear profile for "Back to".
+  const DEFAULT_SOUND = { measuredModel: true, earProfile: "mit-kemar", roomPercent: 15, matchDirect: true };
+  let defaultsOn = false, previousEar = null;
+  function previewDefaults() {
+    const st = state.settings;
+    const name = (id) => { const p = state.earProfiles.find((q) => q.id === id); return p ? p.name : null; };
+    const prev = previousEar && previousEar !== st.earProfile && name(previousEar) ? previousEar : null;
+    const mine = { measuredModel: st.measuredModel, earProfile: st.earProfile, roomPercent: st.roomPercent, matchDirect: st.matchDirect };
+    state.useDefaults = {
+      enabled: defaultsOn, covers: ["earProfile", "measuredModel", "room", "matchDirect", "processing", "headphoneCorrection"],
+      defaultEarProfile: "mit-kemar", defaultEarProfileName: name("mit-kemar"), previousEarProfile: prev, previousEarProfileName: prev && name(prev),
+      effective: Object.assign({}, defaultsOn ? DEFAULT_SOUND : mine, { processing: defaultsOn ? "defaults" : "yours", headphoneCorrection: !defaultsOn }),
+    };
+    return state.useDefaults;
+  }
   // Which headphones the preview pretends are connected: ?model=xm5 (WH-1000XM5), xm4, wf
   // (WF-1000XM5, a model not in the table) or the default xm6. pages/preview-data.js builds
   // the matching capability table (the `devices` event); ?unverified=1 starts with
@@ -186,6 +204,8 @@ window.Bridge = (() => {
   const PREVIEW_MODELS = { xm6: "WH-1000XM6", xm5: "WH-1000XM5", xm4: "WH-1000XM4", wf: "WF-1000XM5" };
   const query = new URLSearchParams((typeof location !== "undefined" && location.search) || "");
   const previewModel = PREVIEW_MODELS[String(query.get("model") || "").toLowerCase()] || PREVIEW_MODELS.xm6;
+  defaultsOn = query.get("defaults") === "1";
+  previewDefaults();
   const hp = {
     connected: true, connecting: false, status: "Connected", model: previewModel, firmware: "3.1.5", battery: 82, charging: false, codec: "LDAC",
     noise: { supported: true, mode: "nc", ambientLevel: 12, focusOnVoice: false, autoAmbientSupported: true, autoAmbient: false },
@@ -197,7 +217,7 @@ window.Bridge = (() => {
   const capabilities = ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "profiles.auto", "headphones",
     "audio.diagnostics", "audio.recovery", "audio.buffering", "audio.formats", "tracking.diagnostics", "tracking.config",
     "spatial.layouts", "spatial.liveSwitch", "hrtf.library", "fx.chain", "fx.spectrum", "room.acoustics", "room.impulseResponse",
-    "devices.management", "devices.capabilities", "devices.batteryAlerts", "devices.presets", "calibration.headphoneCorrection"];
+    "devices.management", "devices.capabilities", "devices.batteryAlerts", "devices.presets", "calibration.headphoneCorrection", "sound.defaults"];
   const engineInfo = { protocol: 2, minProtocol: 1, engine: "rust", version: state.version, schemaVersion: 2, capabilities, client: "preview", clientProtocol: 2 };
   const copy = (v) => JSON.parse(JSON.stringify(v));
   const emitState = () => setTimeout(() => fire("state", copy(state)), 30);
@@ -297,7 +317,12 @@ window.Bridge = (() => {
         state.testing = !state.testing; state.isOn = false; state.isRunning = state.testing; state.engineState = state.testing ? "Running" : "Idle";
         state.statusText = state.testing ? "Playing test sound" : "Off"; state.statusKind = state.testing ? "ok" : "idle"; emitState(); break;
       case "setSetting":
+        if (m.key === "earProfile" && m.value !== state.settings.earProfile) {
+          // the engine's rule: choosing the default remembers the one before, any other forgets it
+          previousEar = m.value === "mit-kemar" ? state.settings.earProfile : null;
+        }
         state.settings[m.key] = m.value;
+        previewDefaults();
         if (m.key === "engine") state.engine = m.value === 1 ? "classic" : "rust";
         emitState();
         break;
@@ -314,6 +339,8 @@ window.Bridge = (() => {
       case "tracking.snapshot": setTimeout(() => fire("tracking", trackingSnapshot()), 30); break;
       case "audio.diagnostics": setTimeout(() => fire("diagnostics", diagnosticsSnapshot()), 30); break;
       case "directCompare": state.directCompare = m.on; emitState(); break;
+      case "defaults.get": emitState(); break;
+      case "defaults.set": defaultsOn = !!m.enabled; previewDefaults(); emitState(); break;
       case "selectOutput": state.outputId = m.id; emitState(); break;
       case "selectSource": state.sourceId = m.id; emitState(); break;
       case "refreshDevices": emitState(); break;
@@ -407,6 +434,8 @@ window.Bridge = (() => {
     if (typeof previewResponders[cmd] === "function") { answer(() => previewResponders[cmd](args)); return Promise.resolve(); }
     if (cmd.startsWith("profile.")) { answer(() => profileCmd(cmd, args)); return Promise.resolve(); }
     if (cmd === "audio.diagnostics") { answer(() => diagnosticsSnapshot()); return Promise.resolve(); }
+    if (cmd === "defaults.set" && typeof args.enabled !== "boolean") { answer(() => { const e = new Error("\"enabled\" must be true or false."); e.code = "invalid_argument"; throw e; }); return Promise.resolve(); }
+    if (cmd === "defaults.get" || cmd === "defaults.set") return send(Object.assign({ cmd }, args)).then(() => answer(() => copy(state.useDefaults)));
     if (cmd === "tracking.snapshot") { answer(() => trackingSnapshot()); return Promise.resolve(); }
     if (cmd === "hello") { answer(() => copy(engineInfo)); return send({ cmd }); }
     return send(Object.assign({ cmd }, args)).then(() => answer(() => ({})));

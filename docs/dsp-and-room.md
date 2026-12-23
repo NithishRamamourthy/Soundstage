@@ -226,6 +226,22 @@ key; its commands are `correction.*` ([calibration.md](calibration.md#headphone-
 `FxHandle::set_correction` hands the resolved correction to every running chain;
 `FxHandle::set_correction_compare` is the A/B switch.
 
+### Use Soundstage defaults
+
+While *Use Soundstage defaults* is on ([configuration.md](configuration.md#use-soundstage-defaults)),
+the chain plays a fresh `ProcessingConfig::default()` and `RoomConfig::default()` (chain on,
+EQ off and flat, no stereo tools or dynamics, the "Classic" room, the safety limiter) and no
+headphone correction, and the built-in room plays at 15 % with match direct on.
+`FxHandle::set_overlay(Some((processing, room)))` makes the chain compile its parameters
+from the overlay; `FxHandle::update` keeps storing the user's settings meanwhile, so `fx`
+keeps reporting them (with `"defaults": true`) and edits are kept. `set_overlay(None)`
+plays the stored settings again, edits included. A loaded impulse response stays loaded (the
+default room does not use it), so switching back needs no reload. The overlay changes
+parameters through the same triple buffer and crossfades as any edit: no allocation on the
+audio thread, no restart. `service/app/defaults_cmds.rs` decides what plays
+(`use_defaults::effective`); a unit test in `chain.rs` checks the overlay plays and that
+edits made under it come back.
+
 ### Stereo tools
 
 - `Bass`: `Enabled`, `CrossoverHz` 40 to 250 (default 80). Linkwitz-Riley 4th-order split;
@@ -280,7 +296,8 @@ Two keys, both optional (missing keys use defaults), PascalCase like the rest:
 
 No existing key is renamed or removed; `RoomPercent` keeps its meaning. The headphone
 correction has its own key, `HeadphoneCorrection`
-([calibration.md](calibration.md#correction-settings)).
+([calibration.md](calibration.md#correction-settings)); *Use Soundstage defaults* has
+`UseDefaults` and never changes these keys ([above](#use-soundstage-defaults)).
 
 The classic C# engine does not use these keys, but it keeps them when it saves settings
 (it preserves keys it does not know; see docs/configuration.md), so switching engines does
@@ -318,7 +335,8 @@ Events (engine -> app):
   `spectrumFreqs` (centres of the 64 bands), `room` {`config`, `presets`, `mode`
   ("off" / "modelled" / "ir"), `compare`, `builtinRoomActive`, `ir` {`name`, `path`,
   `channels`, `seconds`, `sampleRate`} or null, `irError`}, `error` (the command's error
-  message or null), `notice` (a short success message or null).
+  message or null), `notice` (a short success message or null), `defaults` (true while *Use
+  Soundstage defaults* plays the defaults instead of this config).
 - `fxPresets`: see `fx.presets`.
 - `spectrum` (about 15 Hz while on, only while audio is flowing through a session):
   `sampleRate`, `db` (64 bands, 20 Hz to 20 kHz log-spaced, dB relative to a full-scale

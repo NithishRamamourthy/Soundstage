@@ -33,6 +33,7 @@ static class Protocol
         "protocol.health",
         "settings.schema",
         "headphones",
+        "sound.defaults",
     };
 
     static readonly object Gate = new();
@@ -289,6 +290,8 @@ static class Protocol
         "setSpatial" or "directCompare" => new[] { ("on", Ty.Bool, true) },
         "toggleSpatial" or "testSound" or "recenter" or "fixTracker" or "dismissError" or "shutdown" => NoArgs,
         "setSetting" => new[] { ("key", Ty.Str, true), ("value", Ty.Scalar, true) },
+        "defaults.get" => NoArgs,
+        "defaults.set" => new[] { ("enabled", Ty.Bool, true) },
         "hp.connect" or "hp.toggleNoise" or "hp.powerOff" => NoArgs,
         "hp.noise" => new[] { ("mode", Ty.Str, false), ("ambientLevel", Ty.Num, false), ("focusOnVoice", Ty.Bool, false), ("autoAmbient", Ty.Bool, false) },
         "hp.setNoiseMode" => new[] { ("mode", Ty.Str, true) },

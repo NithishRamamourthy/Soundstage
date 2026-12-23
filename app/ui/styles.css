@@ -333,6 +333,15 @@ select option { background: #11141a; }
 .layout-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
 .callout { margin-top: 12px; padding: 11px 13px; border-radius: 11px; font-size: 12.5px; color: #dbeafe; background: rgba(96, 165, 250, .08); border: 1px solid rgba(96, 165, 250, .25); }
 .callout.warn { color: #fef3c7; background: rgba(251, 191, 36, .08); border-color: rgba(251, 191, 36, .3); }
+/* "Use Soundstage defaults" (use-defaults.js): the note while the defaults play, and the
+   settings they stand in for, shown as kept rather than playing. */
+.defaults-note { display: flex; align-items: center; gap: 12px; }
+.defaults-note > span { flex: 1; }
+.defaults-note[hidden] { display: none; }
+.defaults-note .btn { flex: none; }
+.row.defaults-on .ear-picker { opacity: .7; }
+.ear-quick { display: block; margin-top: 8px; }
+.ear-quick[hidden] { display: none; }
 
 .banner {
   display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 16px; border-radius: 14px;

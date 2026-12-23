@@ -63,6 +63,7 @@ const CAPABILITIES: &[&str] = &[
     "calibration.listeningTest",
     "calibration.history",
     "calibration.headphoneCorrection",
+    "sound.defaults",
     "mixer.sessions",
     "mixer.groups",
 ];
@@ -548,6 +549,8 @@ fn spec(cmd: &str) -> Option<Spec> {
         "calib.status" | "calib.next" | "calib.replay" | "calib.stop" | "calib.history" => &[],
         "calib.result" => &[("runId", Str, false)],
         "calib.apply" => &[("profile", Str, true), ("runId", Str, false)],
+        "defaults.get" => &[],
+        "defaults.set" => &[("enabled", Bool, true)],
         "mixer.list" => &[],
         "mixer.subscribe" => &[("on", Bool, true)],
         "mixer.setVolume" => &[("pid", Num, false), ("sessionKey", Str, false), ("volume", Num, true)],
