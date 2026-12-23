@@ -11,10 +11,17 @@ sealed class HeadphonesService
     readonly BlockingCollection<Action> _work = new();
     readonly Timer _retry;
     SonyHeadphones? _device;
+    // The connected headset's Bluetooth name: with the model it reports, decides which
+    // controls may be sent (HeadphoneModels).
+    string? _deviceName;
     volatile bool _connecting;
     string _status = "Looking for headphones…";
     int _ticks;
     bool _started;
+
+    /// <summary>Devices.AllowUnverified from settings.json: send controls that are not
+    /// verified on the connected model (set on the Devices page of the Rust engine).</summary>
+    public bool AllowUnverified { get; set; }
 
     public HeadphonesService()
     {
@@ -67,6 +74,7 @@ sealed class HeadphonesService
                 if (error != null) { device.Dispose(); _status = found.Name + ": " + error; return; }
                 device.Changed += EmitState;
                 device.Disconnected += () => Queue(() => OnDisconnected(device));
+                _deviceName = found.Name;
                 _device = device;
                 _status = "Connected";
             }
@@ -98,22 +106,52 @@ sealed class HeadphonesService
     }
 
     /// <summary>Queues a command for the connected headphones; the state they report back
-    /// afterwards is sent to the app.</summary>
-    void Do(Func<SonyHeadphones, bool> action)
+    /// afterwards is sent to the app. With a feature, the command is refused (with an error
+    /// event carrying the same code as the Rust engine's) when the connected model is not
+    /// known to support it and unverified controls are not allowed.</summary>
+    void Do(HeadphoneFeature? feature, Func<SonyHeadphones, bool> action)
     {
         Queue(() =>
         {
             var device = _device;
             if (device == null) return;
+            if (feature is HeadphoneFeature f)
+            {
+                HeadphoneModel model = HeadphoneModels.Identify(device.State.Model, _deviceName);
+                ControlRefusal? refused = HeadphoneModels.Check(model, f, AllowUnverified);
+                if (refused != null)
+                {
+                    Protocol.Log("headphones: refused " + f + ": " + refused.Message);
+                    Protocol.Emit("error", new { message = refused.Message, code = refused.Code, feature = FeatureId(f) });
+                    return;
+                }
+            }
             if (!action(device)) Protocol.Emit("error", new { message = "The headphones did not accept that change." });
             EmitState();
         });
     }
 
-    void Do(Action<SonyHeadphones> action) => Do(d => { action(d); return true; });
+    void Do(Action<SonyHeadphones> action) => Do(null, d => { action(d); return true; });
+
+    /// <summary>The feature's id in the Rust engine's capability table (hal/models.rs).</summary>
+    static string FeatureId(HeadphoneFeature f) => f switch
+    {
+        HeadphoneFeature.NoiseControl => "noiseControl",
+        HeadphoneFeature.EqPresets => "eqPresets",
+        HeadphoneFeature.Equalizer => "equalizer",
+        HeadphoneFeature.SpeakToChat => "speakToChat",
+        HeadphoneFeature.Dsee => "dsee",
+        HeadphoneFeature.PauseWhenRemoved => "pauseWhenRemoved",
+        HeadphoneFeature.ConnectionPriority => "connectionPriority",
+        HeadphoneFeature.AutoPowerOff => "autoPowerOff",
+        HeadphoneFeature.Volume => "volume",
+        HeadphoneFeature.NamedSwitches => "namedSwitches",
+        _ => "powerOff",
+    };
 
     public void Handle(Args a)
     {
+        HeadphoneFeature? feature = HeadphoneModels.FeatureOfCommand(a.Cmd);
         switch (a.Cmd)
         {
             case "hp.connect": TryConnect(); break;
@@ -122,11 +160,11 @@ sealed class HeadphonesService
                 NoiseMode mode = a.Str("mode") switch { "ambient" => NoiseMode.Ambient, "off" => NoiseMode.Off, _ => NoiseMode.NoiseCancelling };
                 int level = a.Int("ambientLevel", 10);
                 bool voice = a.Bool("focusOnVoice"), auto = a.Bool("autoAmbient");
-                Do(d => d.SetNoise(mode, level, voice, auto));
+                Do(feature, d => d.SetNoise(mode, level, voice, auto));
                 break;
             }
             case "hp.toggleNoise":
-                Do(d =>
+                Do(feature, d =>
                 {
                     var s = d.State;
                     if (!s.NoiseControlSupported) return true;
@@ -137,30 +175,30 @@ sealed class HeadphonesService
             case "hp.setNoiseMode":
             {
                 NoiseMode mode = a.Str("mode") switch { "ambient" => NoiseMode.Ambient, "off" => NoiseMode.Off, _ => NoiseMode.NoiseCancelling };
-                Do(d =>
+                Do(feature, d =>
                 {
                     var s = d.State;
                     return !s.NoiseControlSupported || d.SetNoise(mode, s.AmbientLevel, s.FocusOnVoice, s.AutoAmbient);
                 });
                 break;
             }
-            case "hp.eqPreset": { int preset = a.Int("value"); Do(d => d.SetEqPreset(preset)); break; }
-            case "hp.eqBands": { int[] steps = a.Ints("steps"); if (steps.Length > 0) Do(d => d.SetEqBands(steps)); break; }
-            case "hp.speakToChat": { bool on = a.Bool("on"); Do(d => d.SetSpeakToChat(on)); break; }
-            case "hp.dsee": { bool on = a.Bool("on"); Do(d => d.SetDsee(on)); break; }
-            case "hp.pauseWhenRemoved": { bool on = a.Bool("on"); Do(d => d.SetPauseWhenRemoved(on)); break; }
-            case "hp.priority": { int v = a.Int("value"); Do(d => d.SetConnectionPriority(v)); break; }
-            case "hp.autoPowerOff": { int v = a.Int("value"); Do(d => d.SetAutoPowerOff(v)); break; }
-            case "hp.volume": { int v = a.Int("value"); Do(d => d.SetVolume(v)); break; }
+            case "hp.eqPreset": { int preset = a.Int("value"); Do(feature, d => d.SetEqPreset(preset)); break; }
+            case "hp.eqBands": { int[] steps = a.Ints("steps"); if (steps.Length > 0) Do(feature, d => d.SetEqBands(steps)); break; }
+            case "hp.speakToChat": { bool on = a.Bool("on"); Do(feature, d => d.SetSpeakToChat(on)); break; }
+            case "hp.dsee": { bool on = a.Bool("on"); Do(feature, d => d.SetDsee(on)); break; }
+            case "hp.pauseWhenRemoved": { bool on = a.Bool("on"); Do(feature, d => d.SetPauseWhenRemoved(on)); break; }
+            case "hp.priority": { int v = a.Int("value"); Do(feature, d => d.SetConnectionPriority(v)); break; }
+            case "hp.autoPowerOff": { int v = a.Int("value"); Do(feature, d => d.SetAutoPowerOff(v)); break; }
+            case "hp.volume": { int v = a.Int("value"); Do(feature, d => d.SetVolume(v)); break; }
             case "hp.switch":
             {
                 int slot = a.Int("slot");
                 bool on = a.Bool("on");
-                if (slot >= 0xD1 && slot <= 0xD4) Do(d => d.SetSwitch((byte)slot, on));
+                if (slot >= 0xD1 && slot <= 0xD4) Do(feature, d => d.SetSwitch((byte)slot, on));
                 break;
             }
             // The app asks the user to confirm before it sends this.
-            case "hp.powerOff": Do(d => d.PowerOff()); break;
+            case "hp.powerOff": Do(feature, d => d.PowerOff()); break;
             default: Protocol.Log("unknown command: " + a.Cmd); break;
         }
     }

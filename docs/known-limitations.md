@@ -83,11 +83,12 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
 - The control protocol was written against the **WH-1000XM6**; no model has been tested
   ([compatibility.md](compatibility.md)). Models that answer with the older protocol are
   refused.
-- **WH-1000XM5 and WH-1000XM4 controls are not verified.** In the Rust engine they are off
-  unless you turn on *Allow unverified controls* on the Devices page (labelled
-  experimental). The Headphones page does not grey these controls out: the engine refuses
-  them with an error message instead. The classic engine has no such check and sends every
-  control to any connected model.
+- **WH-1000XM5 and WH-1000XM4 controls are not verified.** Both engines refuse them (error
+  code `unverified_control`) unless you turn on *Allow unverified controls* on the Devices
+  page (labelled experimental), and the Headphones page greys them out with the reason.
+  With the classic engine the Headphones page cannot grey them out, because that engine does
+  not publish the capability table (`devices.*`); it still refuses them, and the setting it
+  honours (`Devices.AllowUnverified`) can only be changed while the Rust engine runs.
 - Not implemented: multipoint device switching, touch-control customisation, firmware
   updates ([hardware-abstraction.md](hardware-abstraction.md)).
 

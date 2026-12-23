@@ -50,6 +50,7 @@ pub fn run() -> i32 {
     processing(&mut t);
     profile_library(&mut t);
     devices_and_calibration(&mut t);
+    control_gate(&mut t);
     if t.failures == 0 {
         println!("PASS");
         0
@@ -811,4 +812,35 @@ fn devices_and_calibration(t: &mut Tally) {
         && status(&xm6, Feature::FirmwareUpdate) == Some(CapStatus::Unsupported)
         && xm6.iter().chain(&xm5).all(|c| !c.enabled);
     println!("headphone capabilities: XM6 supported, XM5 not verified, firmware update not offered   {}", t.check(ok));
+}
+
+/// The model check on headphone control commands: what each `hp.*` command gets on each
+/// model, with unverified controls off and on. The classic engine prints the same lines
+/// (EngineHost.cs, SelfTest.ControlGate) and the conformance suite compares them.
+fn control_gate(t: &mut Tally) {
+    use crate::hal::capabilities::{check, feature_of_command, CONTROL_COMMANDS, UNVERIFIED_CONTROL};
+    use crate::hal::models::detect;
+    for name in ["WH-1000XM6", "WH-1000XM5", "WH-1000XM4", "WF-1000XM5", "unknown"] {
+        let model = detect(name);
+        for allow in [false, true] {
+            let mut ok = true;
+            let answers: Vec<String> = CONTROL_COMMANDS
+                .iter()
+                .map(|cmd| {
+                    let answer = match feature_of_command(cmd) {
+                        Some(f) => match check(&model, f, allow) {
+                            Ok(()) => "ok",
+                            Err(r) => r.code,
+                        },
+                        None => "none",
+                    };
+                    // Only the WH-1000XM6 has verified controls; every other model needs the opt-in.
+                    let expected = if allow || name == "WH-1000XM6" { "ok" } else { UNVERIFIED_CONTROL };
+                    ok &= answer == expected;
+                    format!("{} {}", cmd, answer)
+                })
+                .collect();
+            println!("control gate {}, unverified {}: {}   {}", model, if allow { "on" } else { "off" }, answers.join(", "), t.check(ok));
+        }
+    }
 }
