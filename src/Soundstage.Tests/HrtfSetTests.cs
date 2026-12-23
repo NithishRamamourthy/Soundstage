@@ -69,6 +69,30 @@ namespace Soundstage.Tests
             }
         }
 
+        // Packs converted from SOFA files (tests/fixtures/sofa: made by the same pipeline the
+        // Rust engine's SOFA import ports, and matched by its tests) load in this engine too.
+        [Theory]
+        [InlineData("synthetic-44k-dense.hrir", 44100)]
+        [InlineData("synthetic-44k-dense.hrir", 48000)]
+        [InlineData("synthetic-48k-v0.hrir", 96000)]
+        public void PacksConvertedFromSofaLoad(string file, int rate)
+        {
+            string path = Path.Combine(Repo.Root, "tests", "fixtures", "sofa", file);
+            HrtfSet set;
+            using (Stream s = File.OpenRead(path)) set = HrtfSet.Load(s, rate);
+            Assert.Equal(rate, set.SampleRate);
+            var h = At(set, 90);
+            Assert.True(h.dr < h.dl, "a source on the right reaches the right ear first");
+            Assert.True(Energy(h.r) > Energy(h.l), "and is louder there");
+        }
+
+        static double Energy(float[] x)
+        {
+            double e = 0;
+            foreach (float v in x) e += (double)v * v;
+            return e;
+        }
+
         [Fact]
         public void StraightAheadIsSymmetric()
         {
