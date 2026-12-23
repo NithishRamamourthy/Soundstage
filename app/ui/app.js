@@ -216,14 +216,34 @@
   $("updatePill").onclick = () => startUpdate(true);
   $("btnUpdate").onclick = () => startUpdate(false);
 
-  // Ear profiles: a list from the engine, with buttons to step through it while listening.
+  // Ear profiles: a list from the engine, grouped (recommended first, then by dataset;
+  // ear-groups.js), with buttons to step through it in that order while listening.
   let earIds = [];
+  function fillEarSelect(sel, groups, selected) {
+    const key = JSON.stringify(groups.map((g) => [g.label, g.items.map((p) => [p.id, p.name])]));
+    if (sel.dataset.key !== key) {
+      sel.dataset.key = key;
+      sel.innerHTML = "";
+      for (const g of groups) {
+        const og = document.createElement("optgroup");
+        og.label = g.label;
+        for (const p of g.items) {
+          const o = document.createElement("option");
+          o.value = p.id; o.textContent = p.name;
+          og.appendChild(o);
+        }
+        sel.appendChild(og);
+      }
+    }
+    sel.value = selected;
+  }
   function renderEarProfiles(s) {
     const list = s.earProfiles && s.earProfiles.length ? s.earProfiles : [{ id: "mit-kemar", name: "KEMAR dummy head (MIT)" }];
-    earIds = list.map((p) => p.id);
+    const groups = EarGroups.group(list);
+    earIds = groups.reduce((acc, g) => acc.concat(g.items.map((p) => p.id)), []);
     const sel = $("earProfile");
     const current = earIds.includes(s.settings.earProfile) ? s.settings.earProfile : earIds[0];
-    fillSelect(sel, list.map((p) => ({ value: p.id, label: p.name })), current);
+    fillEarSelect(sel, groups, current);
     const on = !!s.settings.measuredModel;
     const i = earIds.indexOf(current);
     text("earProfileCount", `${i + 1} of ${earIds.length}`);

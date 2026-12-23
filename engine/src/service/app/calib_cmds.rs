@@ -169,10 +169,12 @@ impl AppService {
         match a.cmd().as_str() {
             "calib.status" => Ok(self.calibration_json()),
             "calib.start" => {
-                let installed: Vec<String> = hrtf_set::profiles().into_iter().map(|p| p.id).collect();
+                let all = hrtf_set::profiles();
+                let installed: Vec<String> = all.iter().map(|p| p.id.clone()).collect();
+                let recommended: Vec<String> = all.iter().filter(|p| p.recommended).map(|p| p.id.clone()).collect();
                 let profiles = match a.0.get("profiles").and_then(Value::as_array) {
                     Some(list) => list.iter().map(|v| v.as_str().map(str::to_string).ok_or_else(|| CmdError::invalid("\"profiles\" must be a list of ear profile ids."))).collect::<Result<Vec<_>, _>>()?,
-                    None => calibration::default_profiles(&self.settings.ear_profile, &installed, DEFAULT_PROFILES),
+                    None => calibration::default_profiles(&self.settings.ear_profile, &installed, &recommended, DEFAULT_PROFILES),
                 };
                 let tests = match a.0.get("tests").and_then(Value::as_array) {
                     Some(list) => list
