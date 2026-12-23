@@ -39,8 +39,9 @@ impl AppService {
     }
 
     /// Hands the processing chain the correction for the model in use (or none).
+    /// None while "Use Soundstage defaults" is on; the correction stays stored.
     fn correction_apply(&self) {
-        let applied = self.settings.headphone_correction.applied(self.hpc.detected.as_ref().map(|d| d.model.as_str()));
+        let applied = self.settings.headphone_correction.applied(self.hpc.detected.as_ref().map(|d| d.model.as_str())).filter(|_| self.sound().correction);
         self.fx.set_correction(applied);
     }
 
@@ -70,6 +71,7 @@ impl AppService {
             headset: &self.hpc.headset,
             processing_on: self.settings.processing.enabled,
             compare: self.fx.correction_compare(),
+            defaults_on: self.defaults_on(),
         }
         .to_json()
     }

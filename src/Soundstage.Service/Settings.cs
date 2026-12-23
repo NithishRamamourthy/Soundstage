@@ -57,6 +57,27 @@ public sealed class AppSettings
     public bool AllowUnverifiedControls() =>
         Extra != null && Extra.TryGetValue("Devices", out var devices) && Soundstage.Engine.HeadphoneModels.AllowUnverifiedFrom(devices);
 
+    /// <summary>UseDefaults.Enabled ("Use Soundstage defaults", kept in Extra so its other
+    /// fields survive): play the default sound settings, keeping the user's.</summary>
+    public bool UseDefaults() =>
+        Extra != null && Extra.TryGetValue("UseDefaults", out var d) && Soundstage.Engine.SoundDefaults.EnabledFrom(d);
+
+    /// <summary>UseDefaults.PreviousEarProfile: the ear profile before the default one was chosen by hand.</summary>
+    public string? PreviousEarProfile() =>
+        Extra != null && Extra.TryGetValue("UseDefaults", out var d) ? Soundstage.Engine.SoundDefaults.PreviousEarProfileFrom(d) : null;
+
+    /// <summary>Writes the UseDefaults object, keeping any fields this engine does not know.</summary>
+    public void SetUseDefaults(bool enabled, string? previousEarProfile)
+    {
+        Extra ??= new Dictionary<string, JsonElement>();
+        JsonElement? existing = Extra.TryGetValue("UseDefaults", out var d) ? d : null;
+        Extra["UseDefaults"] = Soundstage.Engine.SoundDefaults.With(existing, enabled, previousEarProfile);
+    }
+
+    /// <summary>The sound settings in effect (the defaults while UseDefaults is on).</summary>
+    public Soundstage.Engine.EffectiveSound Sound() =>
+        Soundstage.Engine.SoundDefaults.Effective(UseDefaults(), MeasuredModel, EarProfile, RoomPercent, MatchDirect);
+
     static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Soundstage", "settings.json");
 

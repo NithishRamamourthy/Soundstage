@@ -104,6 +104,10 @@ pub struct AppSettings {
     /// in use (see hp_correction.rs). Belongs to the headphones, so never part of a profile.
     #[serde(default)]
     pub headphone_correction: super::hp_correction::HeadphoneCorrectionConfig,
+    /// "Use Soundstage defaults": play the default sound settings while keeping the user's
+    /// own (see use_defaults.rs). App behaviour, so never part of a profile.
+    #[serde(default)]
+    pub use_defaults: super::use_defaults::UseDefaultsConfig,
 }
 
 impl Default for AppSettings {
@@ -138,6 +142,7 @@ impl Default for AppSettings {
             mixer: Default::default(),
             auto_profiles: Default::default(),
             headphone_correction: Default::default(),
+            use_defaults: Default::default(),
         }
     }
 }
@@ -578,6 +583,37 @@ mod tests {
         assert_eq!(s.room_percent, 31.0);
         assert!(s.headphone_correction.models.is_empty());
         assert!(o.issue.unwrap().contains("HeadphoneCorrection"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn use_defaults_round_trips() {
+        let dir = temp_dir("settings-defaults");
+        let path = dir.join("settings.json");
+        // A file from before the key existed: the switch is off, nothing else changes.
+        write(&path, V1);
+        let (s, _) = AppSettings::load_from(&path);
+        assert!(!s.use_defaults.enabled);
+        assert_eq!(s.use_defaults.previous_ear_profile, None);
+        s.save_to(&path).unwrap();
+        assert_eq!(read_json(&path)["UseDefaults"], json!({ "Version": 1, "Enabled": false, "PreviousEarProfile": null }));
+
+        let text = r#"{"SchemaVersion": 2, "EarProfile": "sadie-h5", "UseDefaults": {"Version": 1, "Enabled": true, "PreviousEarProfile": "sadie-d2", "Later": {"x": 1}}}"#;
+        write(&path, text);
+        let (s, o) = AppSettings::load_from(&path);
+        assert!(o.issue.is_none() && !o.changed);
+        assert!(s.use_defaults.enabled);
+        assert_eq!(s.ear_profile, "sadie-h5", "the user's ear profile stays stored");
+        s.save_to(&path).unwrap();
+        let original: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(read_json(&path)["UseDefaults"], original["UseDefaults"], "saved exactly as read, unknown fields included");
+
+        // A value of the wrong type resets only this key.
+        write(&path, "{\"SchemaVersion\": 2, \"RoomPercent\": 27, \"UseDefaults\": {\"Enabled\": \"yes\"}}");
+        let (s, o) = AppSettings::load_from(&path);
+        assert_eq!(s.room_percent, 27.0);
+        assert!(!s.use_defaults.enabled);
+        assert!(o.issue.unwrap().contains("UseDefaults"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -188,6 +188,24 @@ static class ProtocolSelfTest
             // Automatic profile switching is Rust-only; this engine keeps its rules untouched.
             Check("the automatic profile rules are kept unchanged", rustSaved["AutoProfiles"]?.ToJsonString() == autoProfiles);
             Check("the headphone correction is kept unchanged", rustSaved["HeadphoneCorrection"]?.ToJsonString() == correction);
+
+            // "Use Soundstage defaults": read, switched and saved with the fields this engine does not know kept.
+            const string useDefaults = "{\"Version\":1,\"Enabled\":true,\"PreviousEarProfile\":\"sadie-d2\",\"Later\":{\"X\":1}}";
+            File.WriteAllText(path, "{\"SchemaVersion\":2,\"EarProfile\":\"sadie-h5\",\"RoomPercent\":40.0,\"MatchDirect\":false,\"UseDefaults\":" + useDefaults + "}");
+            var ud = AppSettings.LoadFrom(path, out var o6);
+            var playing = ud.Sound();
+            Check("UseDefaults read: defaults play, own settings kept", o6.Issue == null && ud.UseDefaults()
+                && playing.EarProfile == Soundstage.Engine.EarProfiles.BuiltIn && playing.RoomPercent == 15 && playing.MatchDirect
+                && ud.EarProfile == "sadie-h5" && ud.RoomPercent == 40 && !ud.MatchDirect && ud.PreviousEarProfile() == "sadie-d2");
+            ud.SaveTo(path);
+            Check("UseDefaults is saved unchanged", JsonNode.Parse(File.ReadAllText(path))!["UseDefaults"]?.ToJsonString() == useDefaults);
+            ud.SetUseDefaults(false, ud.PreviousEarProfile());
+            ud.SaveTo(path);
+            var udSaved = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            Check("switching it off keeps its other fields and plays the user's settings",
+                udSaved["UseDefaults"]?.ToJsonString() == "{\"Version\":1,\"Enabled\":false,\"PreviousEarProfile\":\"sadie-d2\",\"Later\":{\"X\":1}}"
+                && ud.Sound().EarProfile == "sadie-h5" && ud.Sound().RoomPercent == 40 && udSaved["EarProfile"]?.GetValue<string>() == "sadie-h5");
+            Check("defaults.set needs enabled", Protocol.CheckArgs("defaults.set", O("{}")) != null && Protocol.CheckArgs("defaults.set", O("{\"enabled\":true}")) == null);
         }
         finally
         {

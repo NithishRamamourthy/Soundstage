@@ -103,8 +103,11 @@
     const importBtn = h("button", { class: "btn small primary", type: "button", disabled: true, onclick: () => doImport() }, "Import");
     impPath.input.addEventListener("input", () => { if (validated && validated.path !== api.cleanPath(impPath.input.value)) { validated = null; renderImport(); } });
 
+    // While "Use Soundstage defaults" plays (use-defaults.js), say that these settings are kept.
+    const defaultsNote = window.UseDefaults ? window.UseDefaults.banner(api, "hrtf") : null;
     const root = h("div", { class: "pg-hrtf" },
       banner,
+      defaultsNote && defaultsNote.el,
       h("div", { class: "grid hr-grid" },
         h("section", { class: "card hr-listcard", "data-search": "hrtf-list" },
           h("div", { class: "card-head" }, h("div", null, h("h2", null, "Ear profiles", null /* the shell shows the Preview badge */), h("p", { class: "hint", text: "HRTF sets the measured renderer can use." }))),
@@ -409,6 +412,7 @@
 
     return () => {
       alive = false;
+      if (defaultsNote) defaultsNote.destroy();
       for (const u of subs) { try { if (typeof u === "function") u(); } catch (e) { /* ignore */ } }
       root.remove();
     };

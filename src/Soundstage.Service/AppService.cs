@@ -32,8 +32,7 @@ sealed class AppService
 
     public AppService()
     {
-        _engine.Render.Room = (float)(Math.Clamp(_settings.RoomPercent, 0, 100) / 100.0);
-        _engine.Render.MatchDirect = _settings.MatchDirect;
+        ApplySound();
         ApplyPoseSettings();
         Headphones.AllowUnverified = _settings.AllowUnverifiedControls();
         // A settings file that could not be read is shown, not silently replaced.
@@ -129,6 +128,17 @@ sealed class AppService
                 else Post(() => SetSetting(key, flag, number));
                 break;
             }
+            case "defaults.get": Post(EmitState); break;
+            case "defaults.set":
+            {
+                bool on = a.Bool("enabled"), given = on == a.Bool("enabled", true);
+                Post(() =>
+                {
+                    if (!given) { Protocol.MarkRejected("\"enabled\" must be true or false."); Protocol.Log("defaults.set: \"enabled\" must be true or false."); return; }
+                    SetUseDefaults(on);
+                });
+                break;
+            }
             case "shutdown": Post(Shutdown); break;
             default: Protocol.Log("unknown command: " + cmd); Protocol.MarkUnknownCommand(); break;
         }
@@ -220,6 +230,7 @@ sealed class AppService
             case "setSetting": return new { key };
             case "setSpatial": case "toggleSpatial": case "testSound": return new { isOn = _isOn, testing = _testing, error = _error };
             case "directCompare": return new { on = _directCompare };
+            case "defaults.get": case "defaults.set": return DefaultsState();
             default: return new { };
         }
     }
@@ -243,11 +254,72 @@ sealed class AppService
         if (EarProfiles.Find(id) == null) { Protocol.MarkRejected("unknown ear profile: " + id); Protocol.Log("unknown ear profile: " + id); EmitState(); return; }
         if (_settings.EarProfile != id)
         {
+            var before = _settings.Sound();
+            string old = _settings.EarProfile ?? EarProfiles.BuiltIn;
             _settings.EarProfile = id;
+            _settings.SetUseDefaults(_settings.UseDefaults(), SoundDefaults.NoteEarChoice(_settings.PreviousEarProfile(), old, id));
             _settings.Save();
-            RestartIfRunning();
+            // While the defaults play, the choice is stored and nothing that plays changes.
+            ApplyEarModel(before, _settings.Sound());
         }
         EmitState();
+    }
+
+    /// <summary>Room and match direct from the sound settings in effect (the defaults while
+    /// "Use Soundstage defaults" is on).</summary>
+    void ApplySound()
+    {
+        var sound = _settings.Sound();
+        _engine.Render.Room = (float)(Math.Clamp(sound.RoomPercent, 0, 100) / 100.0);
+        _engine.Render.MatchDirect = sound.MatchDirect;
+    }
+
+    /// <summary>Restarts a running session when the ear model in effect changed.</summary>
+    void ApplyEarModel(EffectiveSound before, EffectiveSound after)
+    {
+        if (before.MeasuredModel != after.MeasuredModel || before.EarProfile != after.EarProfile) RestartIfRunning();
+    }
+
+    /// <summary>"Use Soundstage defaults" on or off; the user's settings stay stored either way.</summary>
+    void SetUseDefaults(bool on)
+    {
+        if (_settings.UseDefaults() != on)
+        {
+            var before = _settings.Sound();
+            _settings.SetUseDefaults(on, _settings.PreviousEarProfile());
+            _settings.Save();
+            ApplySound();
+            ApplyEarModel(before, _settings.Sound());
+            Protocol.Log(on ? "Sound  : playing Soundstage defaults; your settings are kept" : "Sound  : playing your own settings again");
+        }
+        EmitState();
+    }
+
+    /// <summary>The state's useDefaults field and the defaults.* replies (same fields as the Rust engine).</summary>
+    object DefaultsState()
+    {
+        var sound = _settings.Sound();
+        string? previous = _settings.PreviousEarProfile();
+        if (previous == _settings.EarProfile || EarProfiles.Find(previous ?? "") == null) previous = null;
+        return new
+        {
+            enabled = _settings.UseDefaults(),
+            covers = SoundDefaults.Covers,
+            defaultEarProfile = EarProfiles.BuiltIn,
+            defaultEarProfileName = EarProfiles.NameOf(EarProfiles.BuiltIn),
+            previousEarProfile = previous,
+            previousEarProfileName = previous == null ? null : EarProfiles.NameOf(previous),
+            effective = new
+            {
+                measuredModel = sound.MeasuredModel,
+                earProfile = sound.EarProfile,
+                roomPercent = sound.RoomPercent,
+                matchDirect = sound.MatchDirect,
+                // No processing chain or headphone correction in this engine.
+                processing = "none",
+                headphoneCorrection = false,
+            },
+        };
     }
 
     void SetSetting(string key, bool flag, double number)
@@ -255,16 +327,19 @@ sealed class AppService
         switch (key)
         {
             case "measuredModel":
+            {
+                var before = _settings.Sound();
                 _settings.MeasuredModel = flag;
-                RestartIfRunning();
+                ApplyEarModel(before, _settings.Sound());
                 break;
+            }
             case "matchDirect":
                 _settings.MatchDirect = flag;
-                _engine.Render.MatchDirect = _settings.MatchDirect;   // applies immediately
+                ApplySound();   // applies immediately (the defaults' value while they play)
                 break;
             case "roomPercent":
                 _settings.RoomPercent = Math.Clamp(Math.Round(double.IsNaN(number) ? 15 : number), 0, 100);
-                _engine.Render.Room = (float)(_settings.RoomPercent / 100.0);
+                ApplySound();
                 break;
             case "tracking": _settings.Tracking = flag; ApplyPoseSettings(); break;
             case "autoCenter": _settings.AutoCenter = flag; ApplyPoseSettings(); break;
@@ -444,8 +519,9 @@ sealed class AppService
             SourceId = _source?.Id,
             SourceName = null,
             Demo = _testing,
-            SimpleModel = !_settings.MeasuredModel,
-            EarProfile = _settings.EarProfile ?? EarProfiles.BuiltIn,
+            // The ear model in effect: the defaults' while "Use Soundstage defaults" is on.
+            SimpleModel = !_settings.Sound().MeasuredModel,
+            EarProfile = _settings.Sound().EarProfile,
             Latency = (LatencyMode)Math.Clamp(_settings.Latency, 0, 2),
             // With a surround source the test sound visits every speaker; otherwise it
             // stays straight ahead, which is the clearest check of head tracking.
@@ -663,6 +739,7 @@ sealed class AppService
                 isLfe = layout.IsLfe,
             },
             update = _update == null ? null : new { version = _update.Value.Version, url = _update.Value.Url },
+            useDefaults = DefaultsState(),
             // Same fields as the Rust engine's short form, minus licence (no library here).
             earProfiles = EarProfiles.List().Select(p => new { id = p.Id, name = p.Name, source = p.Source, dataset = p.Dataset, kind = p.Kind, recommended = p.Recommended, itdUs = p.ItdUs, origin = p.Origin }),
             settings = new

@@ -14,6 +14,15 @@
   if (!(B && B.preview && B.previewResponders)) return;
   const R = B.previewResponders;
   const emit = (type, data) => { if (typeof B.previewEmit === "function") B.previewEmit(type, JSON.parse(JSON.stringify(data))); };
+  // "Use Soundstage defaults" (bridge.js keeps it in the state): the fx and correction
+  // answers say so the way the Rust engine does, and are sent again when it changes.
+  let defaultsOn = false;
+  B.on("state", (st) => {
+    const on = !!(st && st.useDefaults && st.useDefaults.enabled);
+    if (on === defaultsOn) return;
+    defaultsOn = on;
+    setTimeout(() => { emit("fx", fxData()); emit("correction", hpcData()); }, 10);
+  });
   const refuse = (code, message) => { throw Object.assign(new Error(message), { code }); };
   const notInPreview = () => refuse("unsupported", "Not available in the browser preview.");
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -234,7 +243,7 @@
       running: !!spectrumTimer, meters: spectrumTimer ? meters() : null, spectrumOn: !!spectrumTimer,
       spectrumFreqs: Array.from({ length: 64 }, (_, i) => Math.round(20 * Math.pow(1000, (i + 0.5) / 64))),
       room: { config: copy(room), presets: ROOM_PRESETS, mode: room.preset === "Neutral" || room.preset === "Classic" ? "off" : "modelled", compare, builtinRoomActive: room.preset === "Classic", ir: null, irError: null },
-      error: null, notice: null,
+      defaults: defaultsOn, error: null, notice: null,
     };
   }
   let t0 = performance.now();
@@ -417,8 +426,8 @@
       else if (headset.model === effective && !headset.noiseMode) notes.push("This correction was measured with " + MODE_LABEL[cur.measuredMode] + ". Soundstage cannot read the headphones' noise control mode here (Not verified on this model), so check that it matches.");
     }
     return {
-      supported: true, model: hpc.model, manual: hpc.model !== "auto", detected, effective, active: !!(cur && cur.enabled) && !hpc.compare, compare: hpc.compare, processingEnabled: true,
-      headset, notes,
+      supported: true, model: hpc.model, manual: hpc.model !== "auto", detected, effective, active: !!(cur && cur.enabled) && !hpc.compare && !defaultsOn, compare: hpc.compare, processingEnabled: true,
+      defaultsOn, headset, notes: defaultsOn && cur && cur.enabled ? ["Soundstage defaults are on, so no correction plays. Your corrections and choices are kept and come back when you switch the defaults off."].concat(notes) : notes,
       models: HPC_MODELS.map(([id, published]) => ({ id, builtIn: false, shareable: false, published, correction: hpc.corrections[id] ? copy(hpc.corrections[id]) : null,
         note: "No shareable measurement for the " + id + " is built in. Published measurements and correction EQs exist, but none comes with a licence that lets Soundstage include it. Import a correction file you obtained yourself (ParametricEQ, FixedBandEQ or GraphicEQ text file), or shape the sound by hand with the Soundstage EQ." })),
       otherModels: [], formats: ["ParametricEQ", "FixedBandEQ", "GraphicEQ"], measuredModes: ["unknown", "nc", "ambient", "off", "wired"], maxFileBytes: 65536, latencyMs: 0,
