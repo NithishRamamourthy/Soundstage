@@ -374,6 +374,23 @@ impl FxHandle {
         c.publish();
     }
 
+    /// Makes the loaded impulse response the one saved settings name (applying a profile):
+    /// loads it if another or none is loaded, clears it for None. If the file cannot be
+    /// loaded none stays loaded, so the wrong room never plays.
+    pub fn sync_ir(&self, path: Option<&str>) -> Result<(), String> {
+        let Some(path) = path else {
+            self.clear_ir();
+            return Ok(());
+        };
+        if self.ir_info().is_some_and(|i| i.path == path) {
+            return Ok(());
+        }
+        self.load_ir(path).map(|_| ()).inspect_err(|e| {
+            self.clear_ir();
+            self.lock().ir_error = Some(format!("Impulse response not loaded: {}", e));
+        })
+    }
+
     pub fn ir_info(&self) -> Option<IrInfo> {
         self.lock().ir.as_ref().map(|(_, i)| i.clone())
     }
@@ -549,6 +566,25 @@ mod tests {
         let mut r = RoomConfig::default();
         r.apply_preset("Living room").unwrap();
         (p, r)
+    }
+
+    #[test]
+    fn sync_ir_follows_the_saved_path() {
+        let a = temp_wav("sync-a.wav", 0.1, false);
+        let b = temp_wav("sync-b.wav", 0.1, false);
+        let (a, b) = (a.to_str().unwrap(), b.to_str().unwrap());
+        let h = FxHandle::new(&ProcessingConfig::default(), &RoomConfig::default());
+        let loaded = || h.ir_info().map(|i| i.path);
+        h.sync_ir(Some(a)).unwrap();
+        assert_eq!(loaded().as_deref(), Some(a));
+        h.sync_ir(Some(b)).unwrap();
+        assert_eq!(loaded().as_deref(), Some(b));
+        assert!(h.sync_ir(Some("/no/such/file.wav")).is_err());
+        assert!(loaded().is_none() && h.ir_error().is_some(), "a missing file must not leave the old room playing");
+        h.sync_ir(Some(a)).unwrap();
+        assert!(h.ir_error().is_none());
+        h.sync_ir(None).unwrap();
+        assert!(loaded().is_none());
     }
 
     fn temp_wav(name: &str, secs: f64, stereo: bool) -> std::path::PathBuf {

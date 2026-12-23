@@ -206,6 +206,8 @@ window.Shell = (() => {
       navigate,
       preview: !!B.preview,
       userFolder: () => B.userFolder(),
+      /** A pasted path without the quotes File Explorer's "Copy as path" puts around it. */
+      cleanPath: (p) => String(p || "").trim().replace(/^"(.*)"$/, "$1").trim(),
       openUserFolder: () => B.openUserFolder(),
       saveReport: (text) => B.saveReport(text),
       t: { debounce },
