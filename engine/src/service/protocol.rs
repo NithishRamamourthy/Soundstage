@@ -52,6 +52,7 @@ const CAPABILITIES: &[&str] = &[
     "hrtf.library",
     "spatial.layoutReply",
     "hrtf.libraryReply",
+    "hrtf.sofaImport",
     "fx.chain",
     "fx.spectrum",
     "room.acoustics",
@@ -847,7 +848,7 @@ mod tests {
     #[test]
     fn capabilities_name_the_v2_features() {
         let c = capabilities();
-        for f in ["protocol.ids", "settings.schema", "profiles"] {
+        for f in ["protocol.ids", "settings.schema", "profiles", "hrtf.sofaImport"] {
             assert!(c.contains(&f));
         }
     }

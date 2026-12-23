@@ -3,8 +3,9 @@
 // troubleshooting rules and report privacy, the profiles name and path checks, and the
 // Headphones page's control states (hp-access.js) with the browser preview's devices data
 // (pages/preview-data.js) for each previewed model, automatic switching rule edits, and the
-// Calibration page's headphone correction helpers and preview answers, and "Use Soundstage
-// defaults" (use-defaults.js) with the preview's state and answers for it.
+// Calibration page's headphone correction helpers and preview answers, "Use Soundstage
+// defaults" (use-defaults.js) with the preview's state and answers for it, and the HRTF
+// library's SOFA import helpers and preview answers.
 // Node only, no packages: node tools/test-ui-pages.js [path/to/app/ui]
 "use strict";
 const fs = require("fs");
@@ -13,8 +14,8 @@ const vm = require("vm");
 const ui = process.argv[2] || path.join(__dirname, "..", "app", "ui");
 const win = { SoundstagePages: {}, matchMedia: () => ({ matches: false }) };
 const ctxv = vm.createContext({ window: win, document: {}, navigator: {}, console, Proxy, Map, Set, JSON, Math, Date, Object, Array, String, Number });
-for (const f of ["diagnostics", "profiles"]) vm.runInContext(fs.readFileSync(path.join(ui, "pages", f + ".js"), "utf8"), ctxv);
-const D = win.SoundstagePages.diagnostics._test, P = win.SoundstagePages.profiles._test;
+for (const f of ["diagnostics", "profiles", "hrtf"]) vm.runInContext(fs.readFileSync(path.join(ui, "pages", f + ".js"), "utf8"), ctxv);
+const D = win.SoundstagePages.diagnostics._test, P = win.SoundstagePages.profiles._test, H = win.SoundstagePages.hrtf._test;
 let fails = 0;
 const ok = (c, m) => { console.log((c ? "  ok   " : "  FAIL ") + m); if (!c) fails++; };
 const act = new Proxy({}, { get: (t, k) => k === "go" ? () => ({ label: "go" }) : { label: String(k) } });
@@ -202,5 +203,33 @@ vm.runInContext(fs.readFileSync(path.join(ui, "pages", "preview-data.js"), "utf8
 ok(pdB.previewResponders["fx.get"]().defaults === false && pdB.previewResponders["correction.get"]().defaultsOn === false, "preview fx and correction: defaults off");
 (pdSubs.state || []).forEach((fn) => fn({ useDefaults: { enabled: true } }));
 ok(pdB.previewResponders["fx.get"]().defaults === true && pdB.previewResponders["correction.get"]().defaultsOn === true && pdB.previewResponders["correction.get"]().active === false, "preview fx and correction: defaults on, no correction plays");
-console.log(fails ? "test-ui-pages: FAIL (" + fails + ")" : "test-ui-pages: PASS");
-process.exit(fails ? 1 : 0);
+// HRTF library: SOFA import helpers (pages/hrtf.js) and the preview's answers.
+ok(H.sourceKind("C:\\x\\Ears.SOFA") === "sofa" && H.sourceKind(" C:\\x\\a.hrir ") === "hrir" && H.sourceKind("C:\\x\\a.wav") === "" && H.sourceKind("") === "", "import file kinds");
+const sofaInfo = { conventions: "SimpleFreeFieldHRIR", conventionsVersion: "1.0", title: "KEMAR", license: "", measuredRate: 44100, measuredDirections: 710, distanceM: 1.4, taps: 512, positionType: "spherical", organization: "", database: "", listener: "" };
+const rows = H.sofaRows(sofaInfo);
+ok(rows.find((r) => r[0] === "Measured")[1] === "44.1 kHz, 710 directions, 1.4 m away" && rows.find((r) => r[0] === "Licence stated")[1] === "None stated in the file" && !rows.some((r) => r[0] === "Organization"), "SOFA rows: facts, no invented licence, empty rows left out");
+let fill = H.fillFromSofa({ name: "Mine", dataset: "", licence: " " }, { name: "KEMAR", dataset: "MIT", subject: "", licence: "CC-BY-4.0", attribution: "Gardner" });
+ok(fill.values.name === "Mine" && fill.values.dataset === "MIT" && fill.values.licence === "CC-BY-4.0" && fill.filled.join() === "dataset,licence,attribution", "suggestions fill only empty fields");
+fill = H.fillFromSofa({}, { name: "", licence: "" });
+ok(fill.filled.length === 0 && !fill.values.licence, "nothing stated: nothing filled");
+let ia = H.importArgs("C:\\a.sofa", { name: " X ", licence: "" }, true, true);
+ok(ia.name === "X" && ia.licence === "" && ia.select === true, "SOFA import sends cleared fields as empty");
+ia = H.importArgs("C:\\a.hrir", { name: "X", licence: "" }, false, false);
+ok(!("licence" in ia) && ia.name === "X", "pack import sends only filled fields");
+const pvS = previewFor("WH-1000XM6", false);
+let previewNoPack = false;
+try { pvS.R["hrtf.validate"]({ path: "C:\\x\\a.hrir" }); } catch (e) { previewNoPack = e.code === "unsupported"; }
+ok(previewNoPack, "preview cannot read packs");
+(async () => {
+  const v = await pvS.R["hrtf.validate"]({ path: "C:\\x\\H7.sofa" });
+  ok(v.ok && v.pack.directions > 0 && v.sofa.suggested.subject === "H7" && v.sofa.conventions === "SimpleFreeFieldHRIR", "preview validates a SOFA path with made-up facts");
+  let refused = "";
+  try { await pvS.R["hrtf.validate"]({ path: "C:\\x\\broken.sofa" }); } catch (e) { refused = e.message; }
+  ok(/SimpleFreeFieldHRIR/.test(refused), "preview refuses a 'broken' SOFA path with the engine's kind of message");
+  const imp = await pvS.R["hrtf.import"]({ path: "C:\\x\\H7.sofa", name: "My ears", licence: "", select: true });
+  ok(imp.ok && imp.profile.origin === "user" && imp.profile.licence === "" && imp.selected === imp.profile.id && imp.profiles.some((p) => p.id === imp.profile.id), "preview import adds a user profile with the edited metadata");
+  const rem = pvS.R["hrtf.remove"]({ profileId: imp.profile.id });
+  ok(rem.ok && !rem.profiles.some((p) => p.id === imp.profile.id) && rem.selected === "mit-kemar", "preview removes it again");
+  console.log(fails ? "test-ui-pages: FAIL (" + fails + ")" : "test-ui-pages: PASS");
+  process.exit(fails ? 1 : 0);
+})();

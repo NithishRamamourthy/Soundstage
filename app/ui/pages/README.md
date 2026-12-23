@@ -234,14 +234,16 @@ decay, damping) and is labelled an illustration, not a measurement.
 | `hrtf.list` | none | `profiles` (`id`, `name`, `source`, `dataset`, `subject`, `licence`, `sourceUrl`, `attribution`, `sampleRate`, `rings`, `directions`, `taps`, `version`, `formatVersion`, `sha256`, `origin`), `selected`, `userFolder`, `liveSwitches` |
 | `setSetting` | `key: "earProfile"`, `value: id` | `{key}` |
 | `hrtf.preview` | `profileId`, optional `stop: true` | `{playing, id}` |
-| `hrtf.validate` | `path` (absolute `.hrir`) | `{ok, path, pack: {sampleRate, taps, rings, directions, minElevation, maxElevation, formatVersion, sha256}}`; refusal message shown |
-| `hrtf.import` | `path`, optional `name`, `dataset`, `subject`, `licence`, `sourceUrl`, `attribution`, `select` | the list (as `hrtf.list`) plus `profile` |
+| `hrtf.validate` | `path` (absolute `.hrir`, or `.sofa` with the `hrtf.sofaImport` capability; 2-minute timeout for SOFA) | `{ok, path, pack: {sampleRate, taps, rings, directions, minElevation, maxElevation, formatVersion, sha256}}`, plus `sofa` (what the file states and `suggested` metadata) for a SOFA file; refusal message shown |
+| `hrtf.import` | `path`, optional `name`, `dataset`, `subject`, `licence`, `sourceUrl`, `attribution`, `select` (for a SOFA file every field is sent, empty ones too) | the list (as `hrtf.list`) plus `profile` (and `sofa`) |
 | `hrtf.export` | `profileId`, `path` (absolute `.hrir`), `overwrite` | `{ok, id, path, profile}` |
 | `hrtf.remove` | `profileId` (user profiles only, after a confirmation) | the list |
 
 Events: `hrtf.list`, `hrtf.preview`, `state` (`settings.earProfile`, `testing`).
 
-Behaviour: import is enabled only after the same path validated. `hrtf.preview` switches
+Behaviour: import is enabled only after the same path validated. For a SOFA file the card
+shows a moving bar while the engine converts it, then what the file states, and fills the
+empty metadata fields from the file's suggestions ([user-interface.md](../../../docs/user-interface.md#hrtf-library-importing-a-sofa-file)). `hrtf.preview` switches
 the ear profile in use (the engine saves it) and plays the test sound; the page says so
 and offers to go back to the profile used before the preview.
 
@@ -261,7 +263,8 @@ Small, additive (see `engine/src/service/app/spatial_cmds.rs`, `app.rs` `finish_
   request id, so a request (`Bridge.request`) could not name a profile: the bridge's id
   `ui-N` replaced it. Protocol-1 senders (`{"cmd":"hrtf.remove","id":"user-x"}`) work as
   before.
-- New capability strings: `spatial.layoutReply`, `hrtf.libraryReply`.
+- New capability strings: `spatial.layoutReply`, `hrtf.libraryReply`, `hrtf.sofaImport`
+  (`hrtf.validate` and `hrtf.import` take a `.sofa` path).
 
 ## Known limitations
 

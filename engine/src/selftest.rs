@@ -49,6 +49,7 @@ pub fn run() -> i32 {
     ear_profiles(&mut t);
     processing(&mut t);
     profile_library(&mut t);
+    sofa_import(&mut t);
     devices_and_calibration(&mut t);
     control_gate(&mut t);
     if t.failures == 0 {
@@ -592,6 +593,32 @@ fn profile_library(t: &mut Tally) {
         _ => String::new(),
     };
     println!("ear profile library: validate, import, export, remove{}   {}", detail, t.check(ok));
+}
+
+/// SOFA import: the synthetic fixture in tests/fixtures/sofa converts to the pack the
+/// offline pipeline (tools/ear-profiles/build.py) made from it, within one step per sample,
+/// and the converted pack passes the import checks. Skipped (and said so) when the fixture
+/// is not there, as when the self-test runs outside the repository.
+fn sofa_import(t: &mut Tally) {
+    use crate::dsp::{hrtf_library, sofa};
+    let dir = std::path::Path::new("tests/fixtures/sofa");
+    let (Ok(src), Ok(want)) = (std::fs::read(dir.join("synthetic-44k-dense.sofa")), std::fs::read(dir.join("synthetic-44k-dense.hrir"))) else {
+        println!("SOFA import: fixture not found (run from the repository root), skipped   {}", t.check(true));
+        return;
+    };
+    let result = sofa::import_bytes(&src).and_then(|i| {
+        hrtf_library::validate_bytes(&i.pack)?;
+        if i.pack.len() != want.len() || i.pack[..14] != want[..14] {
+            return Err("the converted pack's layout differs from the pipeline's".into());
+        }
+        let worst = i.pack[14..].chunks_exact(2).zip(want[14..].chunks_exact(2)).map(|(a, b)| (i16::from_le_bytes([a[0], a[1]]) as i32 - i16::from_le_bytes([b[0], b[1]]) as i32).abs()).max().unwrap_or(0);
+        let same = i.pack == want;
+        Ok((i.directions, worst, same))
+    });
+    match result {
+        Ok((dirs, worst, same)) => println!("SOFA import: fixture converted to {} directions, {} the pipeline's pack (largest difference {} steps)   {}", dirs, if same { "identical to" } else { "within one step of" }, worst, t.check(worst <= 1)),
+        Err(e) => println!("SOFA import: {}   {}", e, t.check(false)),
+    }
 }
 
 // ------------------------------------------------------------------ benchmark

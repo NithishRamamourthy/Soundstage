@@ -91,6 +91,17 @@ window (WebView2, app/ui) --Tauri IPC--> shell (app/src-tauri) --stdin/stdout pi
   [hrtf-library.md](docs/hrtf-library.md), [calibration.md](docs/calibration.md#file-formats-import)). An imported
   ear profile is copied into Soundstage's own folder under a name Soundstage chooses. A headphone correction file
   (64 KiB at most) is parsed strictly, line by line, and only the parsed filters are kept, in settings.json.
+- **SOFA files** (an ear profile import, Rust engine) are the one complex binary format Soundstage parses. They are
+  read by Soundstage's own bounded HDF5 reader (`engine/src/dsp/sofa/hdf5.rs`, safe Rust with no `unsafe`, no C
+  library), which treats the whole file as untrusted: a 100 MB file limit, then every address, length and count is
+  checked against the file before use, arithmetic is checked, decompression stops at each chunk's exact expected
+  size and at 512 MB per file (256 MB per dataset), tree levels must strictly descend and heaps nest at most 8 deep
+  (no loops), and at most 2 000 000 structures are visited. Only the subset of HDF5 that SOFA writers use is
+  accepted; anything else is refused with a message naming it. The values are then checked (convention, units,
+  dimensions, sample rate, no NaN or infinity), the converted pack goes through the normal pack checks, and only
+  then is anything written. The read runs on the engine's command thread under `catch_unwind`, so a fault becomes
+  an error message. Tests feed truncated and corrupted files to the reader. Details:
+  [hrtf-library.md](docs/hrtf-library.md#the-reader-and-its-limits).
 - **Listening test results** hold the test plan, each trial's target and answer, and the result; no audio
   ([calibration.md](docs/calibration.md#results-history)). At most 50 are kept.
 
@@ -113,4 +124,5 @@ window (WebView2, app/ui) --Tauri IPC--> shell (app/src-tauri) --stdin/stdout pi
 ## Bundled third-party code
 
 See NOTICE.md: the sony-head-tracker code (MIT, Nicholas Slattery) and the ear-profile datasets with their own
-licences.
+licences. The engine's Rust dependencies are listed in `engine/Cargo.toml` (the SOFA reader's inflate is
+`miniz_oxide`, MIT OR Zlib OR Apache-2.0).

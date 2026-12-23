@@ -120,7 +120,13 @@ impl AppService {
             "hrtf.validate" => {
                 let path = a.str("path").unwrap_or_default();
                 match hrtf_library::validate_file(&path) {
-                    Ok(v) => emit_kept("hrtf.validated", json!({ "path": path, "ok": true, "pack": hrtf_library::pack_json(&v) })),
+                    Ok(v) => {
+                        let mut d = json!({ "path": path, "ok": true, "pack": hrtf_library::pack_json(&v) });
+                        if let Some(r) = &v.sofa {
+                            d["sofa"] = hrtf_library::sofa_json(r);
+                        }
+                        emit_kept("hrtf.validated", d)
+                    }
                     Err(e) => {
                         emit_kept("hrtf.validated", json!({ "path": path, "ok": false, "error": e.clone() }));
                         super::protocol::mark_rejected(e);
@@ -137,10 +143,14 @@ impl AppService {
                     source_url: a.str("sourceUrl"),
                     attribution: a.str("attribution"),
                 };
-                match hrtf_library::import(&path, &meta) {
-                    Ok(p) => {
-                        log(&format!("ear profile imported: {} ({})", p.name, p.id));
-                        emit_kept("hrtf.imported", json!({ "ok": true, "profile": p.to_json() }));
+                match hrtf_library::import_with_report(&path, &meta) {
+                    Ok((p, report)) => {
+                        log(&format!("ear profile imported: {} ({}){}", p.name, p.id, if report.is_some() { ", converted from SOFA" } else { "" }));
+                        let mut d = json!({ "ok": true, "profile": p.to_json() });
+                        if let Some(r) = &report {
+                            d["sofa"] = hrtf_library::sofa_json(r);
+                        }
+                        emit_kept("hrtf.imported", d);
                         if a.bool_or("select", false) {
                             self.set_ear_profile(&p.id);
                         }

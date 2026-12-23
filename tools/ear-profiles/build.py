@@ -29,6 +29,10 @@ same processing: resampled to 48 kHz, reduced to rings at 10 to 30 degree spacin
 diffuse-field equalized, cut to 192 samples. Picks are made by fixed rules from the
 data, so a rebuild from the same pinned files gives the same packs.
 
+The app's SOFA import (engine/src/dsp/sofa/convert.rs) ports convert() and encode() step
+by step, so a SOFA file imported in the app gives the same pack. Change both together and
+regenerate the parity fixtures: python3 -I tests/fixtures/sofa/make_fixtures.py.
+
 Usage:  python -I build.py OUT_DIR [CACHE_DIR] [--require-pins]
         --require-pins: fail (after building, so the log shows every hash) when a
         source file has no SHA-256 recorded below. The workflow passes it.

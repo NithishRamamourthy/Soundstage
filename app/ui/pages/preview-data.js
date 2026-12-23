@@ -167,10 +167,48 @@
     else { if (a.profileId) selected = a.profileId; previewPlaying = true; }
     return { playing: previewPlaying, id: selected };
   };
-  R["hrtf.validate"] = notInPreview;
-  R["hrtf.import"] = notInPreview;
+  // A .sofa path is "converted" after a short wait, the way the engine answers (made-up
+  // file facts); importing it adds a user profile to this preview's list. .hrir packs
+  // cannot be read in a browser.
+  const isSofa = (path) => /\.sofa$/i.test(String(path || "").trim());
+  const sofaFacts = (path) => {
+    const stem = String(path).split(/[\\/]/).pop().replace(/\.sofa$/i, "");
+    const suggested = { name: "Measured listener " + stem.slice(0, 20), dataset: "Example SOFA set", subject: stem.slice(0, 20), licence: "CC-BY-4.0", attribution: "Example lab, example paper (preview data)" };
+    return {
+      pack: { sampleRate: 48000, taps: 192, rings: 14, directions: 212, minElevation: -40, maxElevation: 90, formatVersion: 1, sha256: "(preview)" },
+      sofa: { conventions: "SimpleFreeFieldHRIR", conventionsVersion: "1.0", title: suggested.name, license: suggested.licence, organization: "Example lab", references: "Example paper", database: suggested.dataset, listener: suggested.subject, comment: "", dateCreated: "", application: "", measuredRate: 44100, measuredDirections: 710, distanceM: 1.4, taps: 512, positionType: "spherical", suggested },
+    };
+  };
+  const later = (ms, f) => new Promise((resolve, reject) => setTimeout(() => { try { resolve(f()); } catch (e) { reject(e); } }, ms));
+  R["hrtf.validate"] = (a) => {
+    if (!isSofa(a.path)) notInPreview();
+    if (/bad|broken/i.test(a.path)) return later(900, () => refuse("rejected", "This SOFA file cannot be imported: it uses the SimpleFreeFieldHRTF convention, which stores filters rather than impulse responses. Soundstage imports SimpleFreeFieldHRIR files (head-related impulse responses measured in free field)."));
+    return later(1400, () => Object.assign({ path: a.path, ok: true }, sofaFacts(a.path)));
+  };
+  R["hrtf.import"] = (a) => {
+    if (!isSofa(a.path)) notInPreview();
+    return later(1600, () => {
+      const f = sofaFacts(a.path);
+      const pick = (k) => (typeof a[k] === "string" ? a[k] : f.sofa.suggested[k] || "");
+      const name = pick("name") || "Imported profile";
+      let id = "user-" + (name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "profile");
+      if (profiles.some((p) => p.id === id)) refuse("rejected", `This ear profile is already installed as “${name}”.`);
+      const profile = { id, name, source: "Converted from " + String(a.path).split(/[\\/]/).pop() + " (SOFA)", dataset: pick("dataset"), subject: pick("subject"), kind: "", licence: pick("licence"), sourceUrl: typeof a.sourceUrl === "string" ? a.sourceUrl : "", attribution: pick("attribution"),
+        sampleRate: 48000, rings: 14, directions: 212, taps: 192, version: 1, formatVersion: 1, sha256: "(preview)", itdUs: 0, measuredRate: 44100, measuredDirections: 710, distanceM: 1.4, origin: "user" };
+      profiles.push(profile);
+      if (a.select) selected = id;
+      setTimeout(() => emit("hrtf.list", listData()), 20);
+      return Object.assign(listData(), { ok: true, profile, sofa: f.sofa });
+    });
+  };
   R["hrtf.export"] = notInPreview;
-  R["hrtf.remove"] = notInPreview;
+  R["hrtf.remove"] = (a) => {
+    const i = profiles.findIndex((p) => p.id === a.profileId && p.origin === "user");
+    if (i < 0) notInPreview();
+    profiles.splice(i, 1);
+    if (selected === a.profileId) selected = "mit-kemar";
+    return Object.assign(listData(), { ok: true, id: a.profileId });
+  };
 
   // ------------------------------------------------------------ fx.* room.*
   // The same built-in presets as engine/src/dsp/fx/eq.rs.

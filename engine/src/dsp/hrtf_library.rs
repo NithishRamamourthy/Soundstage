@@ -1,16 +1,18 @@
-//! Managing ear profile files: validating a pack, importing a user's pack into
-//! %AppData%\Soundstage\ear-profiles, exporting any installed profile, and removing an
-//! imported one. Control-thread code: it does file I/O and must never run on the audio
-//! thread.
+//! Managing ear profile files: validating a pack, importing a user's pack (or a SOFA file,
+//! converted to a pack by `dsp::sofa`) into %AppData%\Soundstage\ear-profiles, exporting
+//! any installed profile, and removing an imported one. Control-thread code: it does file
+//! I/O and must never run on the audio thread.
 //!
 //! Safety rules for paths the app passes in: they must be absolute, contain no `..`
-//! component, not use the Windows device namespace (`\\.\`, `\\?\`), and end in `.hrir`.
-//! An imported file must be a regular file (not a link or folder) of at most
-//! `MAX_PACK_BYTES`, and must pass the full structural and content validation before it
-//! is copied. The copy gets a generated plain file name inside the user folder, so
-//! nothing in the source name can steer where it is written.
+//! component, not use the Windows device namespace (`\\.\`, `\\?\`), and end in `.hrir`
+//! (or, for validating and importing, `.sofa`). An imported file must be a regular file
+//! (not a link or folder) of at most `MAX_PACK_BYTES` (`MAX_SOFA_BYTES` for SOFA), and the
+//! pack (for SOFA: the converted pack) must pass the full structural and content
+//! validation before anything is written. The copy gets a generated plain file name inside
+//! the user folder, so nothing in the source name can steer where it is written.
 
 use super::hrtf_set::{self, inspect, is_plain_pack_name, Origin, PackInfo, ProfileInfo, HrtfSet, MAX_PACK_BYTES};
+use super::sofa::{self, MAX_SOFA_BYTES};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -18,8 +20,22 @@ use std::path::{Component, Path, PathBuf};
 /// Schema version written to the user folder's index.json.
 pub const USER_INDEX_SCHEMA: u64 = 2;
 
-/// Checks a path the app passed in. Returns it as a `PathBuf`.
+/// Checks a path the app passed in for a pack (export). Returns it as a `PathBuf`.
 pub fn check_path(path: &str) -> Result<PathBuf, String> {
+    check_path_ext(path, &["hrir"], "Ear profiles are .hrir files.")
+}
+
+/// Checks a path to validate or import: a pack or a SOFA file.
+pub fn check_source_path(path: &str) -> Result<PathBuf, String> {
+    check_path_ext(path, &["hrir", "sofa"], "Ear profiles are imported from .hrir packs or .sofa files.")
+}
+
+/// Whether a checked path names a SOFA file.
+pub fn is_sofa(p: &Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("sofa")).unwrap_or(false)
+}
+
+fn check_path_ext(path: &str, exts: &[&str], wrong: &str) -> Result<PathBuf, String> {
     if path.trim().is_empty() {
         return Err("No file was given.".into());
     }
@@ -36,15 +52,20 @@ pub fn check_path(path: &str) -> Result<PathBuf, String> {
     if p.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err("The path must not contain \"..\".".into());
     }
-    let ext_ok = p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("hrir")).unwrap_or(false);
+    let ext_ok = p.extension().and_then(|e| e.to_str()).map(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x))).unwrap_or(false);
     if !ext_ok {
-        return Err("Ear profiles are .hrir files.".into());
+        return Err(wrong.into());
     }
     Ok(p)
 }
 
 /// Reads a pack file the user picked: a regular file, within the size limit.
 fn read_pack_file(path: &Path) -> Result<Vec<u8>, String> {
+    read_limited(path, MAX_PACK_BYTES, "an ear profile")
+}
+
+/// Reads a file the user picked: a regular file of at most `limit` bytes.
+fn read_limited(path: &Path, limit: u64, what: &str) -> Result<Vec<u8>, String> {
     let meta = std::fs::symlink_metadata(path).map_err(|e| format!("Cannot open {}: {}", path.display(), e))?;
     if meta.file_type().is_symlink() {
         return Err("Links are not accepted; choose the file itself.".into());
@@ -52,14 +73,14 @@ fn read_pack_file(path: &Path) -> Result<Vec<u8>, String> {
     if !meta.is_file() {
         return Err(format!("{} is not a file.", path.display()));
     }
-    if meta.len() > MAX_PACK_BYTES {
-        return Err(format!("The file is too large for an ear profile ({} bytes; the limit is {}).", meta.len(), MAX_PACK_BYTES));
+    if meta.len() > limit {
+        return Err(format!("The file is too large for {} ({} bytes; the limit is {}).", what, meta.len(), limit));
     }
     let mut bytes = Vec::new();
     std::fs::File::open(path)
-        .and_then(|f| f.take(MAX_PACK_BYTES + 1).read_to_end(&mut bytes))
+        .and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
         .map_err(|e| format!("Cannot read {}: {}", path.display(), e))?;
-    if bytes.len() as u64 > MAX_PACK_BYTES {
+    if bytes.len() as u64 > limit {
         return Err("The file grew past the size limit while it was read.".into());
     }
     Ok(bytes)
@@ -70,6 +91,18 @@ fn read_pack_file(path: &Path) -> Result<Vec<u8>, String> {
 pub struct Validation {
     pub info: PackInfo,
     pub sha256: String,
+    /// Set when the pack was converted from a SOFA file.
+    pub sofa: Option<SofaReport>,
+}
+
+/// What a SOFA file contributed to an import: what was read and the metadata it suggests.
+#[derive(Debug, Clone)]
+pub struct SofaReport {
+    pub meta: sofa::SofaMeta,
+    pub suggested: sofa::Suggested,
+    pub facts: sofa::convert::Facts,
+    pub taps: usize,
+    pub position_type: String,
 }
 
 /// Full validation: structure, then processing at the common engine rates (every
@@ -79,13 +112,71 @@ pub fn validate_bytes(bytes: &[u8]) -> Result<Validation, String> {
     for rate in [44100u32, 48000, 96000] {
         HrtfSet::load(bytes, rate).map_err(|e| format!("At {} Hz: {}", rate, e))?;
     }
-    Ok(Validation { info, sha256: super::sha256::hex(bytes) })
+    Ok(Validation { info, sha256: super::sha256::hex(bytes), sofa: None })
 }
 
-/// `hrtf.validate`: validates a file without installing it.
+/// The pack a source file gives: the file itself, or a SOFA file converted (with the
+/// same processing as tools/ear-profiles/build.py), and its validation.
+fn read_source(p: &Path) -> Result<(Vec<u8>, Validation), String> {
+    if !is_sofa(p) {
+        let bytes = read_pack_file(p)?;
+        let v = validate_bytes(&bytes)?;
+        return Ok((bytes, v));
+    }
+    let raw = read_limited(p, MAX_SOFA_BYTES, "a SOFA ear profile")?;
+    let imported = sofa::import_bytes(&raw)?;
+    drop(raw);
+    if imported.pack.len() as u64 > MAX_PACK_BYTES {
+        return Err("The converted ear profile would be larger than the 4 MiB a pack may be.".into());
+    }
+    let mut v = validate_bytes(&imported.pack).map_err(|e| format!("The SOFA file was read, but the converted ear profile did not pass the checks: {}", e))?;
+    let stem = p.file_stem().and_then(|s| s.to_str()).map(clean_name).unwrap_or_default();
+    v.sofa = Some(SofaReport {
+        suggested: sofa::suggest(&imported.meta, &stem),
+        meta: imported.meta,
+        facts: imported.facts,
+        taps: imported.taps,
+        position_type: imported.position_type,
+    });
+    Ok((imported.pack, v))
+}
+
+/// `hrtf.validate`: validates a pack, or reads and converts a SOFA file, without
+/// installing anything.
 pub fn validate_file(path: &str) -> Result<Validation, String> {
-    let p = check_path(path)?;
-    validate_bytes(&read_pack_file(&p)?)
+    let p = check_source_path(path)?;
+    read_source(&p).map(|(_, v)| v)
+}
+
+/// The `sofa` object of `hrtf.validated` and `hrtf.imported`: what the file states and
+/// the metadata suggested from it (the app shows it for the user to edit).
+pub fn sofa_json(r: &SofaReport) -> Value {
+    let m = &r.meta;
+    json!({
+        "conventions": m.conventions,
+        "conventionsVersion": m.conventions_version,
+        "title": m.title,
+        "license": m.license,
+        "organization": m.organization,
+        "references": m.references,
+        "database": m.database,
+        "listener": m.listener,
+        "comment": m.comment,
+        "dateCreated": m.date_created,
+        "application": m.application,
+        "measuredRate": r.facts.measured_rate,
+        "measuredDirections": r.facts.measured_directions,
+        "distanceM": r.facts.distance_m,
+        "taps": r.taps,
+        "positionType": r.position_type,
+        "suggested": {
+            "name": r.suggested.name,
+            "dataset": r.suggested.dataset,
+            "subject": r.suggested.subject,
+            "licence": r.suggested.licence,
+            "attribution": r.suggested.attribution,
+        },
+    })
 }
 
 pub fn pack_json(v: &Validation) -> Value {
@@ -164,12 +255,34 @@ fn write_user_index(dir: &Path, profiles: Vec<Value>) -> Result<(), String> {
     write_atomic(&dir.join("index.json"), text.as_bytes())
 }
 
-/// `hrtf.import`: validates the pack at `path` and copies it into the user folder.
-/// Returns the new profile.
+/// `hrtf.import`: validates the pack at `path` (or converts the SOFA file at `path`) and
+/// copies it into the user folder. Returns the new profile. For a SOFA file, metadata
+/// fields that are absent (`None`) are taken from the file's own attributes; an empty
+/// string keeps a field empty.
 pub fn import(path: &str, meta: &ImportMeta) -> Result<ProfileInfo, String> {
-    let src = check_path(path)?;
-    let bytes = read_pack_file(&src)?;
-    let v = validate_bytes(&bytes)?;
+    import_with_report(path, meta).map(|(p, _)| p)
+}
+
+/// `import`, also returning what a SOFA file contributed.
+pub fn import_with_report(path: &str, meta: &ImportMeta) -> Result<(ProfileInfo, Option<SofaReport>), String> {
+    let src = check_source_path(path)?;
+    let (bytes, v) = read_source(&src)?;
+    let report = v.sofa.clone();
+    let meta = match &report {
+        Some(r) => {
+            let or = |given: &Option<String>, found: &str| given.clone().or_else(|| Some(found.to_string()).filter(|s| !s.is_empty()));
+            ImportMeta {
+                name: or(&meta.name, &r.suggested.name),
+                dataset: or(&meta.dataset, &r.suggested.dataset),
+                subject: or(&meta.subject, &r.suggested.subject),
+                licence: or(&meta.licence, &r.suggested.licence),
+                source_url: meta.source_url.clone(),
+                attribution: or(&meta.attribution, &r.suggested.attribution),
+            }
+        }
+        None => meta.clone(),
+    };
+    let meta = &meta;
     let installed = hrtf_set::profiles();
     if let Some(p) = installed.iter().find(|p| p.sha256.as_deref() == Some(v.sha256.as_str())) {
         return Err(format!("This ear profile is already installed as \"{}\".", p.name));
@@ -192,11 +305,12 @@ pub fn import(path: &str, meta: &ImportMeta) -> Result<ProfileInfo, String> {
 
     let opt = |s: &Option<String>| s.as_deref().map(clean_text).unwrap_or_default();
     let file_label = src.file_name().and_then(|s| s.to_str()).map(clean_name).unwrap_or_default();
-    let entry = json!({
+    let source = if report.is_some() { format!("Converted from {} (SOFA)", file_label) } else { format!("Imported from {}", file_label) };
+    let mut entry = json!({
         "id": id,
         "name": name,
         "file": file,
-        "source": format!("Imported from {}", file_label),
+        "source": source,
         "dataset": opt(&meta.dataset),
         "subject": opt(&meta.subject),
         "licence": opt(&meta.licence),
@@ -210,6 +324,11 @@ pub fn import(path: &str, meta: &ImportMeta) -> Result<ProfileInfo, String> {
         "formatVersion": v.info.format_version,
         "sha256": v.sha256,
     });
+    if let Some(r) = &report {
+        entry["measuredRate"] = json!(r.facts.measured_rate);
+        entry["measuredDirections"] = json!(r.facts.measured_directions);
+        entry["distanceM"] = json!(r.facts.distance_m);
+    }
     write_atomic(&dir.join(&file), &bytes)?;
     let mut list = read_user_index(&dir);
     list.push(entry);
@@ -217,7 +336,8 @@ pub fn import(path: &str, meta: &ImportMeta) -> Result<ProfileInfo, String> {
         let _ = std::fs::remove_file(dir.join(&file));
         return Err(e);
     }
-    hrtf_set::user_profiles().into_iter().find(|p| p.id == id).ok_or_else(|| "The imported profile did not appear in the index.".into())
+    let p = hrtf_set::user_profiles().into_iter().find(|p| p.id == id).ok_or_else(|| "The imported profile did not appear in the index.".to_string())?;
+    Ok((p, report))
 }
 
 /// Free text for metadata: control characters removed, at most 400 characters.
@@ -472,6 +592,66 @@ mod tests {
         }
         // Nothing was installed.
         assert!(std::fs::read_dir(&user).unwrap().next().is_none());
+        hrtf_set::set_user_profile_dir(None);
+        let _ = std::fs::remove_dir_all(&user);
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn sofa_import_converts_and_installs() {
+        let _g = DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let user = temp_dir("user3");
+        let work = temp_dir("work3");
+        hrtf_set::set_user_profile_dir(Some(user.clone()));
+        let src = work.join("KEMAR ears.SOFA");
+        std::fs::write(&src, include_bytes!("../../../tests/fixtures/sofa/synthetic-44k-dense.sofa")).unwrap();
+        let path = src.to_str().unwrap();
+
+        // Validate: the converted pack and what the file states.
+        let v = validate_file(path).expect("validate");
+        assert_eq!((v.info.directions, v.info.sample_rate, v.info.taps), (53, 48000, 192));
+        let r = v.sofa.as_ref().expect("SOFA report");
+        assert_eq!(r.suggested.licence, "CC0-1.0");
+        assert_eq!(sofa_json(r)["suggested"]["name"], "Synthetic spherical head");
+        assert_eq!(sofa_json(r)["measuredRate"], 44100);
+        // Nothing was written by validating.
+        assert!(std::fs::read_dir(&user).unwrap().next().is_none());
+
+        // Import with no metadata: taken from the file.
+        let p = import(path, &ImportMeta::default()).expect("import");
+        assert_eq!(p.name, "Synthetic spherical head");
+        assert_eq!(p.licence, "CC0-1.0");
+        assert_eq!(p.subject, "S1");
+        assert_eq!(p.source, "Converted from KEMAR ears.SOFA (SOFA)");
+        assert_eq!((p.measured_rate, p.measured_directions, p.distance_m), (44100, 97, 1.5));
+        assert_eq!(p.sha256.as_deref(), Some(v.sha256.as_str()));
+        assert!(HrtfSet::for_profile(&p.id, 44100).is_ok());
+        // The same file again is the same pack.
+        assert!(import(path, &ImportMeta::default()).unwrap_err().contains("already installed"));
+        remove(&p.id).unwrap();
+
+        // The user's edits win; an empty licence stays empty (never one the user removed).
+        let meta = ImportMeta { name: Some("My ears".into()), licence: Some(String::new()), ..Default::default() };
+        let p = import(path, &meta).expect("import with edits");
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.licence.as_str(), p.dataset.as_str()), ("user-my-ears", "My ears", "", "Soundstage fixtures"));
+        remove(&p.id).unwrap();
+
+        // A file that is not SOFA, an unsuitable SOFA file, and one too large.
+        let fake = work.join("fake.sofa");
+        std::fs::write(&fake, tiny_pack()).unwrap();
+        assert!(import(fake.to_str().unwrap(), &ImportMeta::default()).unwrap_err().contains("not a SOFA file"));
+        let hrtf = work.join("filters.sofa");
+        std::fs::write(&hrtf, include_bytes!("../../../tests/fixtures/sofa/bad-convention.sofa")).unwrap();
+        assert!(validate_file(hrtf.to_str().unwrap()).unwrap_err().contains("SimpleFreeFieldHRIR"));
+        let big = work.join("big.sofa");
+        std::fs::File::create(&big).unwrap().set_len(MAX_SOFA_BYTES + 1).unwrap();
+        assert!(import(big.to_str().unwrap(), &ImportMeta::default()).unwrap_err().contains("too large"));
+        assert!(hrtf_set::user_profiles().is_empty());
+
+        // Paths: .sofa is accepted for import, never as an export target.
+        assert!(check_source_path(path).is_ok());
+        assert!(check_path(path).is_err());
+        assert!(export(hrtf_set::BUILT_IN, work.join("out.sofa").to_str().unwrap(), false).is_err());
         hrtf_set::set_user_profile_dir(None);
         let _ = std::fs::remove_dir_all(&user);
         let _ = std::fs::remove_dir_all(&work);
