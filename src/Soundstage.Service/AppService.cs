@@ -663,7 +663,8 @@ sealed class AppService
                 isLfe = layout.IsLfe,
             },
             update = _update == null ? null : new { version = _update.Value.Version, url = _update.Value.Url },
-            earProfiles = EarProfiles.List().Select(p => new { id = p.Id, name = p.Name, source = p.Source }),
+            // Same fields as the Rust engine's short form, minus licence (no library here).
+            earProfiles = EarProfiles.List().Select(p => new { id = p.Id, name = p.Name, source = p.Source, dataset = p.Dataset, kind = p.Kind, recommended = p.Recommended, itdUs = p.ItdUs, origin = p.Origin }),
             settings = new
             {
                 tracking = _settings.Tracking,

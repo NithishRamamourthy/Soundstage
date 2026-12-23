@@ -289,7 +289,7 @@ jobs:
           Expand-Archive dist\out\Soundstage-portable.zip -DestinationPath $x
           $required = 'Soundstage.exe', 'soundstage-engine.exe', 'soundstage-engine-classic.exe',
                       'LICENSE', 'NOTICE.md', 'sony-head-tracker.LICENSE.txt',
-                      'ear-profiles\index.json', 'ear-profiles\SADIE-LICENSE.txt'
+                      'ear-profiles\index.json', 'ear-profiles\SADIE-LICENSE.txt', 'ear-profiles\ATTRIBUTION.txt'
           foreach ($r in $required) { if (-not (Test-Path (Join-Path $x $r))) { $problems += "portable zip lacks $r" } }
           $indexPath = Join-Path $x 'ear-profiles\index.json'
           if (Test-Path $indexPath) {
