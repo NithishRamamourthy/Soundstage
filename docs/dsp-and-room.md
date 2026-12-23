@@ -8,7 +8,9 @@ response import and convolution).
 
 The **Soundstage EQ** is a software EQ inside Soundstage. It is separate from the
 **Headphone EQ** on the Headphones page, which sets the headphones' own built-in EQ through
-the Sony protocol. Both can be used together.
+the Sony protocol, and from the **headphone correction** (Calibration page), a stage of its
+own that evens out the headphone model's response from a file the user imports
+([calibration.md](calibration.md#headphone-correction)). All of them can be used together.
 
 Status: **implemented, hardware testing pending**. The chain runs in the Rust engine's live
 audio path (since 0.6.0) and is unit-tested on Linux; it has not been tested with real
@@ -24,6 +26,7 @@ renderer (binaural stereo)
   -> bass management (mono bass below the crossover)
   -> crossfeed
   -> stereo width (mid/side) -> balance -> mono fold-down
+  -> headphone correction (per headphone model; calibration.md#headphone-correction)
   -> loudness normaliser (slow AGC)
   -> compressor
   -> look-ahead limiter
@@ -86,7 +89,7 @@ Notes:
   whole samples, plus 8 samples for the true-peak interpolator) or an impulse response is
   playing (one convolution block: 256 samples up to 1 s, 512 up to 3 s, 1024 beyond; a
   room switched off keeps it until it has faded out). Every other stage works sample by
-  sample. `FxChain::latency_frames` computes it from the settings the chain is running
+  sample, the headphone correction included (it is biquads only). `FxChain::latency_frames` computes it from the settings the chain is running
   with; the processing thread publishes it after every block, so the engine's delay figure
   (`latencyMs`, `latency.processingMs` in `status`) includes it and follows changes at
   once. The same amount is in the meters as `addedLatencyMs` (shown as "Added latency" on
@@ -210,6 +213,19 @@ Import validates everything (sizes, finite values, ranges), adds the preset to t
 presets (a name that clashes with a built-in one gets " (imported)") and makes it the
 current EQ.
 
+### Headphone correction
+
+A per-model correction for the headphones' own frequency response, imported by the user
+from a ParametricEQ, FixedBandEQ or GraphicEQ file (no measurement data ships with
+Soundstage; [calibration.md](calibration.md#what-data-ships-with-soundstage-none) says
+why). It runs after the stereo tools and before the dynamics, with the same RBJ biquads and
+crossfading cascade as the Soundstage EQ (`eq::Cascade<N>` / `eq::CascadeProcessor<N>`, up to
+32 filters here), its own automatic headroom (the stage never boosts above unity), no delay
+and no allocation on the audio thread. Its settings are the separate `HeadphoneCorrection`
+key; its commands are `correction.*` ([calibration.md](calibration.md#headphone-correction)).
+`FxHandle::set_correction` hands the resolved correction to every running chain;
+`FxHandle::set_correction_compare` is the A/B switch.
+
 ### Stereo tools
 
 - `Bass`: `Enabled`, `CrossoverHz` 40 to 250 (default 80). Linkwitz-Riley 4th-order split;
@@ -262,7 +278,9 @@ Two keys, both optional (missing keys use defaults), PascalCase like the rest:
   `CeilingDb`, `LookaheadMs`, `ReleaseMs`}, `UserPresets` [EQ presets].
 - `Room`: see the table above.
 
-No existing key is renamed or removed; `RoomPercent` keeps its meaning.
+No existing key is renamed or removed; `RoomPercent` keeps its meaning. The headphone
+correction has its own key, `HeadphoneCorrection`
+([calibration.md](calibration.md#correction-settings)).
 
 The classic C# engine does not use these keys, but it keeps them when it saves settings
 (it preserves keys it does not know; see docs/configuration.md), so switching engines does

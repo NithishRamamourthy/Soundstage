@@ -4,7 +4,8 @@
 //!
 //! Chain order (see docs/dsp-and-room.md):
 //! room (modelled or impulse response) -> EQ preamp and bands -> bass management ->
-//! crossfeed -> width -> balance -> mono -> loudness normaliser -> compressor ->
+//! crossfeed -> width -> balance -> mono -> headphone correction (correction.rs) ->
+//! loudness normaliser -> compressor ->
 //! look-ahead limiter -> safety limiter (-0.3 dBFS, always on unless the chain is
 //! bypassed) -> meters and spectrum tap.
 //!
@@ -18,6 +19,7 @@
 pub mod biquad;
 pub mod chain;
 pub mod control;
+pub mod correction;
 pub mod crossfeed;
 pub mod dynamics;
 pub mod eq;
@@ -195,6 +197,31 @@ pub fn selftest() -> Vec<(String, bool)> {
     let mut o = vec![0f32; quiet.len()];
     r.process(&quiet, 4800, &mut o);
     out.push(("default chain leaves a quiet signal unchanged".into(), o == quiet));
+
+    // headphone correction: a made-up file in the AutoEq layout (not a measurement)
+    let parsed = correction::parse("Preamp: -7 dB\nFilter 1: ON PK Fc 1000 Hz Gain -6 dB Q 4\nFilter 2: ON PK Fc 6000 Hz Gain 4 dB Q 4", "selftest");
+    let ok_parse = parsed.as_ref().map(|c| c.filters.len() == 2).unwrap_or(false);
+    out.push(("headphone correction file parses (2 filters)".into(), ok_parse));
+    if let Ok(c) = parsed {
+        let handle = FxHandle::new(&ProcessingConfig::default(), &crate::dsp::room::RoomConfig::default());
+        let mut chain = handle.new_chain(rate);
+        handle.set_correction(Some(&c));
+        let tone = |f: f64, t0: usize| -> Vec<f32> { (0..2 * 9600).map(|i| (0.1 * (2.0 * std::f64::consts::PI * f * ((t0 + i / 2) as f64) / rate as f64).sin()) as f32).collect() };
+        let mut gain_at = |f: f64| {
+            let mut last = 0.0;
+            for k in 0..3 {
+                let input = tone(f, k * 9600);
+                let mut buf = input.clone();
+                chain.process(&mut buf, 9600);
+                let e = |b: &[f32]| b.iter().map(|v| (*v as f64).powi(2)).sum::<f64>();
+                last = 10.0 * (e(&buf) / e(&input)).log10();
+            }
+            last
+        };
+        let g1 = gain_at(1000.0);
+        let g6 = gain_at(6000.0);
+        out.push((format!("headphone correction: 1 kHz {:+.1} dB (want -13.0), 6 kHz {:+.1} dB (want -3.0), no added delay", g1, g6), (g1 + 13.0).abs() < 0.2 && (g6 + 3.0).abs() < 0.2 && chain.latency_frames() == 0));
+    }
     out
 }
 

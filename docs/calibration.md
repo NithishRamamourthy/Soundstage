@@ -1,3 +1,219 @@
+# Calibration: headphone correction and the ear profile listening test
+
+The Calibration page has two parts:
+
+1. **[Headphone correction](#headphone-correction)** per headphone model (WH-1000XM4,
+   WH-1000XM5, WH-1000XM6), picked up from the headphones in use and changeable by hand.
+2. **[The ear profile listening test](#personalised-calibration-ear-profile-listening-test)**,
+   which suggests the ear profile whose direction cues work best for the listener.
+
+## Headphone correction
+
+Status: **implemented, hardware testing pending**. The parser, the stage and the settings
+are unit-tested and the commands are exercised end to end by the conformance suite on
+Linux; nothing has been heard on real headphones in this cycle.
+
+### Why
+
+Soundstage's binaural renderer uses measured ear responses that are diffuse-field
+equalised, so they assume headphones whose own response is neutral in the same sense. Real
+headphones are not: each model adds its own bass shelf, presence dip or treble peaks, and
+those colour the direction cues as well as the tone. A correction is an EQ that undoes the
+model's own response; it is the one piece of calibration that is specific to the headphone
+model rather than to the listener.
+
+### What data ships with Soundstage: none
+
+Built-in correction data would have to come from a measurement whose **own licence**
+clearly allows redistributing it in this MIT-licensed repository. This was researched for
+each model in December 2026:
+
+| Source | What it has for these models | Licence of the data | Usable here |
+|---|---|---|---|
+| [AutoEq](https://github.com/jaakkopasanen/AutoEq) (Jaakko Pasanen) | ParametricEQ / FixedBandEQ / GraphicEQ corrections computed from other people's measurements: WH-1000XM4 (oratory1990; crinacle on GRAS 43AG-7; Rtings on B&K 5128; HypetheSonics with noise cancelling on and off), WH-1000XM5 (oratory1990; Super Review; Rtings), WH-1000XM6 (Kuulokenurkka; Super Review, Bluetooth and analog cable) | The repository's MIT licence covers "the Software". The measurement data belongs to the people who measured it; AutoEq states no licence from them | No |
+| oratory1990 (Reddit, PDF presets) | Harman-target presets for all three models | No licence stated; published as free PDFs, no permission to redistribute | No |
+| crinacle, Rtings, Super Review, Kuulokenurkka, HypetheSonics | The measurements AutoEq uses | No open licence; Rtings' and crinacle's data are their own commercial work | No |
+| [OPRA](https://github.com/opra-project/OPRA) (Roon Labs) | AutoEq's corrections for all three models and oratory1990's presets, re-published | OPRA labels its data CC BY-SA 4.0, but it took the data from AutoEq (whose MIT licence covers only its code) and oratory1990's presets from Reddit; no licence or permission from the people who measured is documented ("collaborations ... under development") | No: the licence is not the data's own |
+| PTB (Bug and Fedtke, 2024), DOI 10.7795/720.202412206 | WH-1000XM4 sensitivity level against frequency at audiometric frequencies on an IEC 60318-1 ear simulator, six units, headphones switched off and driven through the cable | CC BY 4.0 | Licence would allow it, but it is not a correction: a flat-plate coupler (no pinna), passive mode only (not Bluetooth with the headphones' own DSP) and audiometric frequencies only. Not built in |
+| Sony | No published frequency response data | n/a | No |
+
+So for every model the app says **"No shareable measurement for this model is built in"**,
+names the published measurements that were found (by who measured them, no numbers), and
+offers:
+
+- **import** of a correction file the user obtains themselves (the formats AutoEq
+  publishes and Equalizer APO reads; below), kept in their own settings and never shared;
+- **the Soundstage EQ** to shape the sound by hand; it applies on top of a correction.
+
+No numbers were invented and no curves were read off images. If a measurement with a
+redistributable licence appears (for example OPRA confirming oratory1990's permission),
+it can be added to `MODELS` in `engine/src/dsp/fx/correction.rs` with attribution in
+NOTICE.md and in the app.
+
+### How the three models differ here
+
+The stage is the same for all three. What differs:
+
+- **What exists to import.** The WH-1000XM4 has measurements with noise cancelling on and
+  off (HypetheSonics), so the mode matters; the WH-1000XM6 has an analog-cable measurement
+  as well as Bluetooth ones (Super Review). Set *Measured in* to what the source says.
+- **What Soundstage can read back.** The WH-1000XM6's noise control mode and EQ are
+  supported in the capability table, so the page compares them with the correction's
+  measured mode. On the WH-1000XM5 and WH-1000XM4 those reads are *not verified*, so the
+  page says it cannot check the mode, unless *Allow unverified controls* is on
+  ([hardware-abstraction.md](hardware-abstraction.md#capability-evidence)). The correction
+  itself sends nothing to the headphones, so it works the same on all three.
+
+### File formats (import)
+
+`correction.import` reads one UTF-8 text file (a byte order mark is accepted), at most
+64 KB and 32 K characters per line, with an absolute `.txt` path (the same path checks as
+EQ files: no `..`, device or network namespaces, reserved names). Accepted:
+
+- **ParametricEQ.txt** (AutoEq; Equalizer APO syntax): an optional `Preamp: -6.4 dB` line
+  and 1 to 20 `Filter N: ON|OFF <type> Fc <Hz> Hz Gain <dB> dB Q <q>` lines. Types: `PK`
+  (`PEQ`), `LSC`/`HSC` (also `LS`/`HS` when a Q is given), `LPQ`, `HPQ`, `NO`, `BP` (the last
+  four without gain). Filters switched `OFF` are kept out. These are the RBJ cookbook
+  shapes Equalizer APO and AutoEq use.
+- **FixedBandEQ.txt**: the same syntax; recognised when it is AutoEq's ten peaking filters
+  at 31 Hz to 16 kHz with Q 1.41.
+- **GraphicEQ.txt**: one `GraphicEQ: 20 -1.2; 21 -1.3; ...` line, 2 to 1024 points,
+  frequencies 10 Hz to 24 kHz rising, gains -30 to +30 dB.
+
+Ranges: Fc 20 Hz to 20 kHz, gain -24 to +24 dB, Q 0.1 to 18, preamp -30 to +12 dB. Numbers
+are plain decimals (no commas, exponents, `inf` or `nan`). `#` comments and blank lines are
+skipped. Anything else rejects the whole file with the line number: Equalizer APO commands
+(`Channel:`, `Device:`, `Include:`, `Copy:`, `Convolution:`, conditionals and so on), a
+second preamp or GraphicEQ line, filters mixed with a GraphicEQ line, a missing Q, a value
+out of range, more than 20 filters. Nothing is guessed or clamped.
+
+### The stage
+
+`engine/src/dsp/fx/correction.rs`, run by `FxChain` (chain.rs):
+
+```
+... -> stereo width -> balance -> mono -> headphone correction -> loudness -> compressor -> limiter -> safety limiter
+```
+
+- It sits after the stereo tools (the last linear stages, closest to the headphones) and
+  before the dynamics, so the limiters see the corrected level. It is separate from the
+  Soundstage EQ, and both apply.
+- **Filters**: RBJ biquads (`biquad.rs`, designed in f64, transposed direct form II in f64),
+  the same cascade processor as the Soundstage EQ, generalised to any length
+  (`eq::Cascade<N>`, `eq::CascadeProcessor<N>`); the correction uses up to 32. A filter at
+  or above 0.49 x the sample rate cannot be realised and is left out.
+- **GraphicEQ** curves are fitted with peaking filters (Q 2.0) at the 31 ISO third-octave
+  centres below 0.49 x the rate: regularised least squares on the filters' dB responses over
+  the file's points and the centres, then three corrections from the cascade's actual
+  response. The largest remaining difference over the file's points from 20 Hz to 20 kHz
+  is shown as the fit error (on a smooth test curve: under 0.6 dB up to 16 kHz at any
+  rate; the top octave near the limit is the hardest, about 1.2 dB at 44.1 kHz).
+- **Preamp and headroom**: the stage's preamp is the file's preamp or the filters' highest
+  boost negated (found on a dense log grid, as the EQ's automatic preamp), whichever is
+  lower, so the correction never raises the level above unity anywhere. The page shows both
+  when they differ.
+- **Real-time safety**: the correction is compiled on the control side into the plain
+  `FxParams` the triple buffer hands over; the audio side allocates nothing, takes no lock
+  and crossfades 20 ms on every change (both designs run during the fade). The allocation
+  test runs the chain with corrections set, swapped, compared and removed between blocks.
+- **Delay**: none; biquads work sample by sample. `FxChain::latency_frames`, and so
+  `status.latency.processingMs`, are unchanged by it (tested), and the `correction` event
+  reports `latencyMs: 0`.
+- **Bypass**: when `Processing.Enabled` is off the whole chain is bypassed bit for bit,
+  correction included, and the page says the correction is not applied. With no
+  correction, or compare on, the stage is idle and passes audio bit for bit.
+
+### Which model is in use
+
+`HeadphoneCorrection.Model`:
+
+- `"auto"` (default): the model the HAL recognises (`hal::models::detect`) in the name of
+  the Windows output device Soundstage plays to (that is where the sound goes, and it works
+  even without the control channel); otherwise the model of the headphones whose control
+  channel is connected (`hal::models::identify`: the model they report, else the Bluetooth
+  name). Only WH-1000XM6, WH-1000XM5 and WH-1000XM4 count. The engine looks again once a
+  second, so connecting headphones selects their correction within a second.
+- a model id chosen by hand (`"WH-1000XM5"`): that model, whatever is connected.
+- `"none"`: no correction.
+
+The model's correction applies when one was imported and it is switched on.
+
+### Sound modes: what is checked, what is not claimed
+
+A correction fits the headphones as they were measured. Files do not record the noise
+control mode or the headphones' own EQ, so the user sets **Measured in** from the source
+(`unknown`, `nc`, `ambient`, `off`, `wired`). The page then shows a note when:
+
+- the mode was not stated;
+- it was measured through the cable (Soundstage plays over Bluetooth);
+- the connected headphones (of the same model) report a different noise control mode;
+- their mode cannot be read on this model (the capability table's reason is quoted);
+- their own EQ is not flat (preset other than Off, or bands not centred): the correction
+  was made for the sound as measured, so check the source's EQ setting.
+
+Soundstage never applies a different correction per mode and never claims to compensate a
+mode without data for it. Nothing here sends commands to the headphones, so the XM5 and XM4
+device controls stay greyed out exactly as before.
+
+### Classic engine
+
+The classic engine has no processing chain, so it cannot apply the stage. It does not
+offer `calibration.headphoneCorrection`, answers `correction.*` with `unknown_command`,
+and keeps the `HeadphoneCorrection` key unchanged when it saves (its self-test checks this,
+as does the conformance suite). The page shows the section greyed out with the reason.
+
+### Correction protocol (Rust engine)
+
+Capability `calibration.headphoneCorrection`. Every command answers with the state below
+(and sends it as a `correction` event when something changed). `model` arguments are model
+ids; without one a command acts on the model in use.
+
+| Command | Arguments | Effect |
+|---|---|---|
+| `correction.get` | none | the state |
+| `correction.set` | `choice?` (`"auto"`, `"none"` or a model id), `enabled?` (bool), `measuredMode?`, `source?` (up to 80 characters), `model?` | Changes the choice and/or the named model's correction (or that of the model in use after the choice). `not_found` when the model has no correction |
+| `correction.import` | `path` (absolute `.txt`), `model?`, `measuredMode?`, `source?` | Parses the file (above), stores it for the model, switches it on. `invalid_argument` for the path or arguments, `unsupported` (with the line) for a file it cannot use, `io` when it cannot be read. The reply adds `imported` |
+| `correction.clear` | `model?` | Removes the model's correction; `not_found` if there is none |
+| `correction.compare` | `on` (bool) | Quick A/B: `true` plays without the correction (20 ms crossfade). Not saved |
+
+The state (`correction` event): `{supported, model, manual, detected: {model, from:
+"output"|"headphones", name} | null, effective, active, compare, processingEnabled,
+headset: {model, noiseMode, noiseUnreadable, eqFlat, eqPreset}, notes: [string], models:
+[{id, builtIn: false, shareable: false, note, published: [string], correction: null |
+{enabled, name, format, source, measuredMode, measuredModeLabel, preampDb, appliedPreampDb,
+maxBoostDb, fitErrorDb, filters: [{kind, freq, gainDb, q}], points, bands, importedAt,
+curve: [[Hz, dB] x 48]}}], otherModels, formats, measuredModes, maxFileBytes, latencyMs}`.
+`curve` is the correction's response at 48 kHz, preamp included, for display.
+
+### Correction settings
+
+`HeadphoneCorrection` in settings.json (described in
+[configuration.md](configuration.md#settingsjson)):
+
+```json
+"HeadphoneCorrection": {
+  "Version": 1,
+  "Model": "auto",
+  "Models": {
+    "WH-1000XM5": {
+      "Enabled": true, "Name": "Sony WH-1000XM5 ParametricEQ", "Format": "ParametricEQ",
+      "Source": "", "MeasuredMode": "nc", "PreampDb": -6.4,
+      "Filters": [{ "Kind": "LowShelf", "Freq": 105.0, "GainDb": 5.5, "Q": 0.7 }],
+      "Points": [], "ImportedAt": 1766400000
+    }
+  }
+}
+```
+
+(The numbers are an example of the layout, not a measurement.) On load every stored
+correction is checked as strictly as an imported file and dropped if it fails; a bad
+`Model` becomes `"auto"`; model names are made canonical (`"wh1000xm5"` becomes
+`"WH-1000XM5"`); a model name this version does not know is kept but never applied; at most
+16 models. Fields a newer version adds are kept (`Version` included, never lowered). A value
+of the wrong type resets only this key, reported like any other unreadable key. Changes
+apply live to running sessions. The key belongs to the headphones, so it is not part of
+configuration profiles.
+
 # Personalised calibration (ear profile listening test)
 
 Status: **implemented, hardware testing pending**. The trial plan, signal and scoring are
@@ -176,7 +392,8 @@ switch the playing profile live, so the page should not be left mid-trial for th
   profiles.
 - The score compares profiles for one listener on one pair of headphones; it is not an
   absolute measure of localisation accuracy. Headphone response, fit and the processing chain
-  all affect it.
+  all affect it (a headphone correction, when one applies, is part of that chain: run the
+  test with the correction you will listen with).
 - Small numbers of trials give wide ranges; the recommendation rule is deliberately cautious.
 
 ## Research notes: anthropometric and ear-image approaches (not implemented)

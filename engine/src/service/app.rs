@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 
 mod auto_cmds;
 mod calib_cmds;
+mod correction_cmds;
 mod devices_cmds;
 mod mixer_cmds;
 mod spatial_cmds;
@@ -94,6 +95,8 @@ pub struct AppService {
     mixer_reply: Option<Result<Value, CmdError>>,
     /// Automatic profile switching (see auto_profiles.rs and app/auto_cmds.rs).
     auto: super::auto_profiles::Switcher,
+    /// Headphone correction: the model in use and its headphones' sound (app/correction_cmds.rs).
+    hpc: correction_cmds::HpcState,
 }
 
 fn contains_ci(hay: &str, needle: &str) -> bool {
@@ -155,6 +158,7 @@ impl AppService {
             mixer,
             mixer_reply: None,
             auto: Default::default(),
+            hpc: Default::default(),
         };
         app.engine.render.set_room((app.settings.room_percent.clamp(0.0, 100.0) / 100.0) as f32);
         app.engine.render.set_match_direct(app.settings.match_direct);
@@ -241,6 +245,7 @@ impl AppService {
         self.emit_state();
         self.devices_startup();
         self.headphones.start();
+        self.correction_startup();
         if self.settings.check_for_updates {
             let p = self.poster.clone();
             std::thread::spawn(move || {
@@ -294,6 +299,7 @@ impl AppService {
             "hello" => poster.post(|s| {
                 s.emit_state();
                 s.headphones.emit_state();
+                s.correction_refresh(true);
             }),
             "refreshDevices" => {
                 let force = a.bool_or("force", false);
@@ -358,8 +364,8 @@ impl AppService {
                 poster.post(move |s| s.set_buffering(queue, max_queue, output, adaptive));
             }
             "shutdown" => poster.post(|s| s.shutdown()),
-            c if c.starts_with("devices.") || c.starts_with("calib.") => {
-                if !devices_cmds::DEVICES_COMMANDS.contains(&c) && !calib_cmds::CALIB_COMMANDS.contains(&c) {
+            c if c.starts_with("devices.") || c.starts_with("calib.") || c.starts_with("correction.") => {
+                if !Self::is_feature_command(c) {
                     log(&format!("unknown command: {}", c));
                     protocol::mark_unknown_command();
                     return;
@@ -401,6 +407,7 @@ impl AppService {
                     s.emit_state();
                     s.headphones.emit_state();
                     s.emit_calibration();
+                    s.correction_refresh(true);
                     let info = engine_info(client, client_protocol);
                     emit("engineInfo", info.clone());
                     r.ok(info);
@@ -411,9 +418,9 @@ impl AppService {
                 let result = s.profile_command(&a);
                 r.finish(result);
             }),
-            // Device management and calibration answer with their own results.
-            c if c.starts_with("devices.") || c.starts_with("calib.") => {
-                if !devices_cmds::DEVICES_COMMANDS.contains(&c) && !calib_cmds::CALIB_COMMANDS.contains(&c) {
+            // Device management, calibration and headphone correction answer with their own results.
+            c if c.starts_with("devices.") || c.starts_with("calib.") || c.starts_with("correction.") => {
+                if !Self::is_feature_command(c) {
                     log(&format!("unknown command: {}", c));
                     if r.has_id() {
                         r.err(CmdError::new(Code::UnknownCommand, format!("unknown command: {}", c)));
@@ -487,10 +494,18 @@ impl AppService {
         }
     }
 
-    /// A `devices.` or `calib.` command (see app/devices_cmds.rs and app/calib_cmds.rs).
+    fn is_feature_command(c: &str) -> bool {
+        devices_cmds::DEVICES_COMMANDS.contains(&c) || calib_cmds::CALIB_COMMANDS.contains(&c) || correction_cmds::CORRECTION_COMMANDS.contains(&c)
+    }
+
+    /// A `devices.`, `calib.` or `correction.` command (see app/devices_cmds.rs,
+    /// app/calib_cmds.rs and app/correction_cmds.rs).
     fn feature_command(&mut self, a: &Args) -> Result<Value, CmdError> {
-        if a.cmd().starts_with("devices.") {
+        let cmd = a.cmd();
+        if cmd.starts_with("devices.") {
             self.devices_command(a)
+        } else if cmd.starts_with("correction.") {
+            self.correction_command(a)
         } else {
             self.calib_command(a)
         }
@@ -1167,6 +1182,8 @@ impl AppService {
         // The Devices page's head tracking row: whether the sensor streams right now.
         let streaming = self.engine.is_running().then(|| self.engine.pose.diagnostics().state == Some(crate::tracker::stats::TrackerState::Streaming));
         self.headphones.note_head_tracking(streaming);
+        // Headphone correction follows the headphones in use (and shows their sound mode).
+        self.correction_refresh(false);
     }
 
     fn emit_diagnostics(&self) {

@@ -177,7 +177,9 @@ static class ProtocolSelfTest
 
             // What the Rust engine writes: floats for whole numbers, ActiveProfile, nested objects.
             const string autoProfiles = "{\"Version\":1,\"Enabled\":true,\"Rules\":[{\"App\":\"game.exe\",\"Profile\":\"Gaming\"}],\"RevertTo\":null}";
-            File.WriteAllText(path, "{\"SchemaVersion\":2,\"ActiveProfile\":\"Gaming\",\"PredictionMs\":100.0,\"RoomPercent\":15.0,\"Latency\":0,\"Room\":{\"Size\":3.5},\"AutoProfiles\":" + autoProfiles + "}");
+            // Headphone correction is Rust-only too (this engine has no processing chain).
+            const string correction = "{\"Version\":1,\"Model\":\"auto\",\"Models\":{\"WH-1000XM5\":{\"Enabled\":true,\"Name\":\"x\",\"Format\":\"ParametricEQ\",\"Source\":\"\",\"MeasuredMode\":\"nc\",\"PreampDb\":-3.0,\"Filters\":[{\"Kind\":\"Peaking\",\"Freq\":1000.0,\"GainDb\":-3.0,\"Q\":1.0}],\"Points\":[],\"ImportedAt\":0}}}";
+            File.WriteAllText(path, "{\"SchemaVersion\":2,\"ActiveProfile\":\"Gaming\",\"PredictionMs\":100.0,\"RoomPercent\":15.0,\"Latency\":0,\"Room\":{\"Size\":3.5},\"AutoProfiles\":" + autoProfiles + ",\"HeadphoneCorrection\":" + correction + "}");
             var rust = AppSettings.LoadFrom(path, out var o5);
             rust.SaveTo(path);
             var rustSaved = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
@@ -185,6 +187,7 @@ static class ProtocolSelfTest
                 && rustSaved["Room"]?.ToJsonString() == "{\"Size\":3.5}");
             // Automatic profile switching is Rust-only; this engine keeps its rules untouched.
             Check("the automatic profile rules are kept unchanged", rustSaved["AutoProfiles"]?.ToJsonString() == autoProfiles);
+            Check("the headphone correction is kept unchanged", rustSaved["HeadphoneCorrection"]?.ToJsonString() == correction);
         }
         finally
         {

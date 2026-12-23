@@ -72,6 +72,25 @@ protocol:
 - [Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) (AGPL):
   consulted as documentation of the framing only; no code was used.
 
+## Headphone correction data (none included)
+
+Soundstage includes **no headphone frequency-response measurements or correction EQs**.
+Those that were found for the Sony WH-1000XM4, WH-1000XM5 and WH-1000XM6 (by oratory1990,
+crinacle, Rtings, Super Review, Kuulokenurkka and HypetheSonics, as collected by the AutoEq
+project and re-published by OPRA) do not come with a licence from the people who measured
+them that allows redistributing them here; docs/calibration.md lists each source and its
+licence. The app names these sources only to help users find files, and says per model
+that no shareable measurement is built in.
+
+Users may import a correction file they obtained themselves. Soundstage reads the
+ParametricEQ, FixedBandEQ and GraphicEQ text formats that
+[AutoEq](https://github.com/jaakkopasanen/AutoEq) (MIT License, Copyright (c) 2018-2022
+Jaakko Pasanen) publishes and Equalizer APO reads, with its own parser; no AutoEq code or data
+is used. An imported file stays in the user's settings and keeps its own licence.
+
+The correction filters are the biquad shapes from Robert Bristow-Johnson's "Audio EQ
+Cookbook", as for the Soundstage EQ.
+
 ## Structural head model
 
 The optional simple renderer follows C. P. Brown and R. O. Duda, "A structural
