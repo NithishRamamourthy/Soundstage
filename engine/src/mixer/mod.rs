@@ -56,6 +56,8 @@ pub struct Context<'a> {
     pub capture: Option<(&'a str, &'a str)>,
     /// The headphones: id and name.
     pub headphones: Option<(&'a str, &'a str)>,
+    /// Every active playback device the app knows (for the event's `outputs`).
+    pub outputs: &'a [crate::wasapi::DeviceInfo],
     /// Live spatial audio is running (not the test sound).
     pub live: bool,
     /// The engine's session counter.
@@ -650,7 +652,10 @@ impl Mixer {
 
     pub fn state_json(&self, cfg: &MixerConfig, ctx: &Context) -> Value {
         let (build, support) = process_loopback();
-        let apps: Vec<Value> = self.apps().iter().map(|app| self.app_json(app, cfg, ctx)).collect();
+        let entries = self.apps();
+        let apps: Vec<Value> = entries.iter().map(|app| self.app_json(app, cfg, ctx)).collect();
+        let devices: Vec<(&str, &str)> = ctx.outputs.iter().map(|d| (d.id.as_str(), d.name.as_str())).collect();
+        let outputs = model::outputs_json(&devices, ctx.capture.map(|c| c.0), ctx.headphones.map(|h| h.0), &entries);
         json!({
             "available": cfg!(windows),
             "reason": if cfg!(windows) { Value::Null } else { json!("Audio sessions can only be listed on Windows.") },
@@ -660,6 +665,7 @@ impl Mixer {
             "live": ctx.live,
             "captureDevice": ctx.capture.map(|c| c.1),
             "headphonesDevice": ctx.headphones.map(|h| h.1),
+            "outputs": outputs,
             "processLoopback": {
                 "supported": support.is_ok(),
                 "reason": support.as_ref().err(),
@@ -722,6 +728,7 @@ impl Mixer {
             "canSolo": !app.own,
             "canSeparate": Self::can_separate(app),
             "routing": { "code": code, "message": message },
+            "mainMix": if app.own || app.system { Value::Null } else { model::main_mix(app).to_json() },
             "separate": { "enabled": Self::can_separate(app) && cfg.placement(&app.exe).spatialise, "state": sep_state, "message": sep_msg, "stream": slot_info },
             "placement": placement_json(cfg, &app.exe),
         })
@@ -817,7 +824,7 @@ mod tests {
     }
 
     fn ctx(main: &RenderSettings) -> Context<'_> {
-        Context { capture: Some(("cap", "Speakers (Virtual Audio Driver)")), headphones: Some(("hp", "WH-1000XM5")), live: false, session: 1, main }
+        Context { capture: Some(("cap", "Speakers (Virtual Audio Driver)")), headphones: Some(("hp", "WH-1000XM5")), outputs: &[], live: false, session: 1, main }
     }
 
     #[test]
@@ -1106,5 +1113,48 @@ mod tests {
         c.live = true;
         // No app with that name has a session here, so no restart either way.
         assert!(!m.reconcile(&cfg, &c));
+    }
+    #[test]
+    fn the_event_says_per_app_whether_it_is_still_in_the_main_mix_and_lists_outputs() {
+        use crate::wasapi::DeviceInfo;
+        use model::tests::session;
+        use model::DeviceRole::*;
+        let main = RenderSettings::default();
+        let devices = vec![
+            DeviceInfo { id: "capture".into(), name: "Speakers (Virtual Audio Driver)".into(), ..Default::default() },
+            DeviceInfo { id: "headphones".into(), name: "Headphones (WH-1000XM5 Stereo)".into(), ..Default::default() },
+            DeviceInfo { id: "steam".into(), name: "Speakers (Steam Streaming Speakers)".into(), ..Default::default() },
+        ];
+        let mut c = ctx(&main);
+        c.capture = Some(("capture", "Speakers (Virtual Audio Driver)"));
+        c.headphones = Some(("headphones", "Headphones (WH-1000XM5 Stereo)"));
+        c.outputs = &devices;
+        let fake = Fake(Arc::new(std::sync::Mutex::new(fake_sessions())));
+        let mut m = Mixer::with_backend(Arc::new(AppSources::default()), &MixerConfig::default(), Box::new(fake.clone()));
+        let mut cfg = MixerConfig::default();
+        let app_of = |v: &Value, pid: u32| v["apps"].as_array().unwrap().iter().find(|a| a["pid"] == pid).unwrap().clone();
+        let list = m.handle(&args(json!({"cmd": "mixer.list"})), &mut cfg, &c).unwrap().result;
+        assert_eq!(app_of(&list, 10)["mainMix"], json!({"state": "heard", "via": "capture", "device": null}));
+        assert_eq!(app_of(&list, 30)["mainMix"]["state"], "unknown", "an idle app cannot be told yet");
+        assert_eq!(list["apps"].as_array().unwrap().iter().find(|a| a["own"] == true).unwrap()["mainMix"], Value::Null);
+        let outs = list["outputs"].as_array().unwrap();
+        assert_eq!(outs.len(), 3);
+        assert_eq!(outs[0]["role"], "capture");
+        assert_eq!(outs[0]["playing"].as_array().unwrap().len(), 3, "game, discord and the muted player play to the capture device");
+        assert_eq!(outs[2]["role"], "other");
+        assert_eq!(outs[2]["virtual"], true);
+        // The user sends the game to Steam Streaming Speakers in Windows' volume mixer: its old
+        // session goes idle and a new one plays there. The next event says so.
+        {
+            let mut all = fake.0.lock().unwrap();
+            all.iter_mut().find(|s| s.key == "g1").unwrap().state = SessionState::Inactive;
+            let mut moved = session("g2", 10, "game", Other, SessionState::Active);
+            moved.device_id = "steam".into();
+            moved.device_name = "Speakers (Steam Streaming Speakers)".into();
+            all.push(moved);
+        }
+        let list = m.handle(&args(json!({"cmd": "mixer.list"})), &mut cfg, &c).unwrap().result;
+        assert_eq!(app_of(&list, 10)["mainMix"], json!({"state": "clear", "via": null, "device": "Speakers (Steam Streaming Speakers)"}));
+        assert_eq!(list["outputs"][2]["playing"], json!([{"pid": 10, "name": "game"}]));
     }
 }

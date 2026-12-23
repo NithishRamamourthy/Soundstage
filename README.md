@@ -79,6 +79,7 @@ and a virtual playback device.
 - Every app playing audio, with a live meter, volume, mute and solo
 - App groups (Gaming, Communication, Music, Browser or your own) with rules that sort apps into them
 - Place an app at its own position in 3D (experimental), captured on its own (Windows 11 build 20348 or later), with the same Soundstage EQ, dynamics and room as the main mix
+- Placement steps that suggest where to send that app in Windows' volume mixer, so it isn't heard twice, and confirm it live
 
 **Reliability and diagnostics** ([engine-diagnostics.md](docs/engine-diagnostics.md))
 
