@@ -3,8 +3,9 @@
 // troubleshooting rules and report privacy, the profiles name and path checks, and the
 // Headphones page's control states (hp-access.js) with the browser preview's devices data
 // (pages/preview-data.js) for each previewed model, automatic switching rule edits, and the
-// Calibration page's headphone correction helpers and preview answers, and "Use Soundstage
-// defaults" (use-defaults.js) with the preview's state and answers for it, and the App
+// Calibration page's headphone correction helpers and preview answers, "Use Soundstage
+// defaults" (use-defaults.js) with the preview's state and answers for it, the Windows
+// output notice (output-notice.js) with the preview's simulation of it, and the App
 // mixer's placement guide (device suggestion, live states) with the preview's mixer data.
 // Node only, no packages: node tools/test-ui-pages.js [path/to/app/ui]
 "use strict";
@@ -290,5 +291,80 @@ md = mp2.R["mixer.list"]();
 ok(MX.suggestTarget(md.outputs, 5120, md.captureDevice, []).kind === "none" && MX.guideStatus(byName(md, "Spotify")) === "off", "preview without a spare device: nothing to suggest");
 mp2.open("appsVolume");
 ok(MX.guideStatus(byName(mp2.R["mixer.list"](), "Forza Horizon 5")) === "heard", "preview without a spare device: nothing moves");
-console.log(fails ? "test-ui-pages: FAIL (" + fails + ")" : "test-ui-pages: PASS");
-process.exit(fails ? 1 : 0);
+// The Windows output notice (output-notice.js) and the preview's simulation of it (bridge.js).
+vm.runInContext(fs.readFileSync(path.join(ui, "output-notice.js"), "utf8"), ctxv);
+const ON = win.OutputNotice;
+ok(ON.info({}) === null && ON.info(null) === null && ON.text(null) === null, "older engine without outputNotice: nothing shows");
+let nt = ON.text({ kind: "other", current: { id: "spk", name: "Speakers (Realtek(R) Audio)" }, routed: { id: "steam", name: "Virtual Audio Driver" } });
+ok(/Windows now plays to \u201cSpeakers \(Realtek\(R\) Audio\)\u201d, so Soundstage isn't processing it/.test(nt.message) && nt.switchLabel === "Switch back" && nt.keepLabel.startsWith("Keep Speakers"), "another device: says where Windows plays and offers both");
+ok(nt.keepLabel === "Keep Speakers (Realtek(R) Audio)", "a short device name is kept whole on the button");
+const longT = ON.text({ kind: "other", current: { id: "x", name: "Speakers (High Definition Audio Device)" } });
+ok(longT.keepLabel.length <= 33 && longT.keepLabel.endsWith("\u2026") && /High Definition Audio Device\)\u201d/.test(longT.message), "a long device name is shortened on the button only: " + longT.keepLabel);
+nt = ON.text({ kind: "headphones", current: { id: "hp", name: "Headphones (WH-1000XM6 Stereo)" } });
+ok(/straight to your headphones/.test(nt.message) && /without spatial audio/.test(nt.message) && nt.keepLabel === "Keep without spatial audio", "headphones (bypass): said specifically");
+ok(/\u201canother device\u201d/.test(ON.text({ kind: "other", current: null }).message), "a device without a name still reads well");
+const oToasts = [], oSent = [];
+let oHandler = null;
+const oApi = {
+  on: (t, fn) => { if (t === "output.changed") oHandler = fn; return () => {}; },
+  toast: (m, k, o) => oToasts.push({ m, k, o }),
+  dismissToast: (key) => oToasts.push({ dismissed: key }),
+  request: (cmd) => { oSent.push(cmd); return Promise.resolve(cmd === "output.keep" ? { kept: { id: "spk", name: "Speakers" } } : { switched: true, current: { id: "steam", name: "Virtual Audio Driver" } }); },
+};
+ON.wire(oApi);
+oHandler({ kind: "other", current: { id: "spk", name: "Speakers" }, routed: { id: "steam", name: "Virtual Audio Driver" } });
+const oT = oToasts[0];
+ok(oT && oT.k === "warn" && oT.o.sticky === true && oT.o.key === ON.KEY && oT.o.actions.length === 2 && oT.o.actions[0].label === "Switch back" && oT.o.actions[1].label === "Keep Speakers", "toast: sticky, keyed, with Switch back and Keep");
+ok(oSent.length === 0, "nothing is switched before a press");
+oT.o.actions[0].onclick();
+oT.o.actions[1].onclick();
+ok(oSent.join() === "output.switchBack,output.keep", "the buttons send output.switchBack and output.keep");
+oHandler({ kind: "cleared", current: null, reason: "back" });
+ok(oToasts.some((t) => t.dismissed === ON.KEY), "toast taken down when the notice clears");
+// bridge.js preview with ?output=1 and ?output=hp
+function outputPreview(search) {
+  const w = {};
+  // Timers run at once, except request timeouts (10 s), which never fire here.
+  const c = vm.createContext({ window: w, location: { search }, console, JSON, Math, Object, Array, String, Number, Promise, Error, URLSearchParams, Map, Set, Date,
+    setTimeout: (fn, ms) => { if (!(ms >= 5000)) fn(); return 0; }, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {}, performance: { now: () => 0 } });
+  vm.runInContext(fs.readFileSync(path.join(ui, "bridge.js"), "utf8"), c);
+  const out = { B: w.Bridge, st: null, ev: [] };
+  out.B.on("state", (x) => { out.st = x; });
+  out.B.on("output.changed", (x) => out.ev.push(x));
+  return out;
+}
+let op = outputPreview("?output=1");
+op.B.send({ cmd: "hello" });
+ok(op.st.outputNotice === null, "preview: no notice while off");
+op.B.send({ cmd: "setSpatial", on: true });
+ok(op.st.outputNotice && op.st.outputNotice.kind === "other" && op.st.outputNotice.current.id === "spk" && op.ev[0].kind === "other", "preview ?output=1: Windows moves to the speakers after spatial audio starts");
+const settleAll = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+(async () => {
+  const kept = await op.B.request("output.keep");
+  ok(kept.kept.id === "spk" && op.st.outputNotice === null && op.ev[op.ev.length - 1].reason === "kept", "preview: keep clears the notice and names the kept device");
+  op.B.previewOutputChange("spk");
+  ok(op.st.outputNotice === null, "preview: the kept device is not asked about again");
+  op.B.previewOutputChange("hp");
+  ok(op.st.outputNotice && op.st.outputNotice.kind === "headphones", "preview: a new change is asked about (headphones: bypass)");
+  const back = await op.B.request("output.switchBack");
+  ok(back.switched === true && back.current.id === "steam" && op.st.outputNotice === null && op.ev[op.ev.length - 1].reason === "switchedBack", "preview: switch back clears the notice");
+  let refused = null;
+  try { await op.B.request("output.keep"); } catch (e) { refused = e; }
+  ok(refused && refused.code === "invalid_argument", "preview: keep without a notice is refused like the engines");
+  op.B.previewOutputChange("spk");
+  op.B.send({ cmd: "setSpatial", on: false });
+  ok(op.st.outputNotice === null && op.ev[op.ev.length - 1].reason === "stopped", "preview: turning spatial audio off takes the notice down");
+  refused = null;
+  try { await op.B.request("output.switchBack"); } catch (e) { refused = e; }
+  ok(refused && refused.code === "invalid_argument", "preview: switch back while off is refused");
+  const hpv = outputPreview("?output=hp");
+  hpv.B.send({ cmd: "setSpatial", on: true });
+  ok(hpv.st.outputNotice && hpv.st.outputNotice.kind === "headphones" && hpv.st.outputNotice.current.id === "hp", "preview ?output=hp: straight to the headphones");
+  const plain = outputPreview("");
+  plain.B.send({ cmd: "setSpatial", on: true });
+  ok(plain.st.outputNotice === null, "preview without ?output: no notice");
+  await settleAll();
+  console.log(fails ? "test-ui-pages: FAIL (" + fails + ")" : "test-ui-pages: PASS");
+  process.exit(fails ? 1 : 0);
+})();
+

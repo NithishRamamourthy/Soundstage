@@ -89,7 +89,7 @@ and a virtual playback device.
 - Soundstage's own delay on Lowest: an estimated 30 ms before Bluetooth adds its own
 - Diagnostics page: real processing times, CPU share, queue levels, dropouts, clipping, device and error history, a troubleshooting helper and a report you can review and save
 - Test sound that visits every speaker of a surround source; Direct compare
-- Makes the virtual device the Windows output while spatial audio is on and switches back afterwards
+- Makes the virtual device the Windows output while spatial audio is on and switches back afterwards; if another program moves the Windows output meanwhile, offers to switch back or keep the new output
 
 **Headphones and devices** ([hardware-abstraction.md](docs/hardware-abstraction.md), [compatibility.md](docs/compatibility.md))
 

@@ -39,9 +39,13 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
 - **Sample formats.** The Rust engine accepts 16, 24 and 32-bit PCM and 32-bit float;
   8-bit, 64-bit float, 20-bit and compressed formats are refused. The classic engine
   accepts only 32-bit float.
-- **Other programs changing the Windows output.** The Rust engine records a change of the
-  Windows default output in its diagnostics, and the Diagnostics page points it out, but
-  it does not switch the output back or follow the change while spatial audio is on.
+- **Other programs changing the Windows output.** When the Windows output moves away from
+  the capture device while spatial audio is on, both engines show a notice with **Switch
+  back** and **Keep** ([troubleshooting.md](troubleshooting.md#device-switching)). Soundstage
+  never switches back by itself, so audio bypasses it until you choose. The notice waits
+  about 1.5 s for the change to settle; the classic engine checks the Windows output twice a
+  second, the Rust engine on Windows' own notifications. Apps that picked their own output
+  device are not covered (Windows does not report them as a change of the default).
 - The output thread waits by polling every millisecond rather than with an event-driven
   render stream ([engine-diagnostics.md](engine-diagnostics.md#known-limitations)).
 - Downsampling from 192 kHz sources rejects aliasing less well than from 88.2 or 96 kHz,

@@ -601,6 +601,12 @@ body.engine-down .content .card { filter: saturate(.6); }
 .toast.ok { border-color: rgba(74, 222, 128, .35); }
 .toast.warn { border-color: rgba(251, 191, 36, .4); }
 .toast.bump { animation: bump .35s var(--spring); }
+.toast.has-actions { flex-wrap: wrap; }
+.toast.has-actions .toast-text { flex-basis: calc(100% - 30px); }
+.toast-actions { order: 3; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.toast-actions .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.output-notice .output-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; flex: none; max-width: 50%; }
+.output-notice .output-notice-actions .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @keyframes bump { 50% { transform: scale(1.04); } }
 
 /* confirmation: calm variant */
