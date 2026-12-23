@@ -558,8 +558,10 @@ mod tests {
     #[test]
     fn crud_round_trip() {
         let (s, root) = store("prof-crud");
-        let mut current = AppSettings::default();
-        current.room_percent = 42.0;
+        let mut current = AppSettings {
+            room_percent: 42.0,
+            ..Default::default()
+        };
         let snap = snapshot(&current);
 
         assert_eq!(s.create("Late night", &snap).unwrap(), "Late night");
@@ -835,9 +837,11 @@ mod tests {
 
     #[test]
     fn merging_keeps_app_keys_and_reports_changes() {
-        let mut current = AppSettings::default();
-        current.close_to_tray = false;
-        current.active_profile = Some("Old".into());
+        let mut current = AppSettings {
+            close_to_tray: false,
+            active_profile: Some("Old".into()),
+            ..Default::default()
+        };
         let profile = json!({ "Latency": 2, "RoomPercent": 30, "CloseToTray": true, "FutureFeature": { "Width": 1 } });
         let next = merged(&current, profile.as_object().unwrap()).unwrap();
         assert_eq!(next.latency, 2);

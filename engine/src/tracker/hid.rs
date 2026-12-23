@@ -193,7 +193,7 @@ fn description(
         if !unsafe { HidD_GetFeature(handle, report.as_mut_ptr() as *mut c_void, len as u32) } {
             continue;
         }
-        let bytes = ((c.ReportCount as usize * c.BitSize as usize) + 7) / 8;
+        let bytes = (c.ReportCount as usize * c.BitSize as usize).div_ceil(8);
         let mut value = vec![0u8; bytes];
         let status = unsafe {
             HidP_GetUsageValueArray(
@@ -533,7 +533,7 @@ where
                         || usage == ANGULAR_VELOCITY
                         || usage == ANGULAR_VELOCITY_VECTOR
                     {
-                        let bytes_count = ((c.ReportCount as usize * c.BitSize as usize) + 7) / 8;
+                        let bytes_count = (c.ReportCount as usize * c.BitSize as usize).div_ceil(8);
                         packed.clear();
                         packed.resize(bytes_count, 0u8);
                         let status = unsafe {

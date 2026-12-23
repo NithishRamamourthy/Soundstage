@@ -258,6 +258,6 @@ mod tests {
         let mut b = tone(500.0, 1.0, -1.0, n);
         st.process(&StereoParams::new(100.0, 0.0, true), &mut b, n);
         assert!(rms(&b, 0, n / 2) < 1e-4 && rms(&b, 1, n / 2) < 1e-4); // out of phase folds to silence
-        assert!(st.settled_neutral(&StereoParams::NEUTRAL) == false);
+        assert!(!st.settled_neutral(&StereoParams::NEUTRAL));
     }
 }

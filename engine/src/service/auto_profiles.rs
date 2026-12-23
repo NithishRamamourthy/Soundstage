@@ -507,6 +507,7 @@ impl Switcher {
         self.held = None;
     }
 
+    #[cfg(test)]
     pub fn status(&self) -> &Status {
         &self.status
     }

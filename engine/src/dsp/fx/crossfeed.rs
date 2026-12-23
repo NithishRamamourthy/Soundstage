@@ -94,10 +94,10 @@ impl Crossfeed {
     pub fn process(&mut self, p: &CrossfeedParams, buf: &mut [f32], frames: usize) {
         for i in 0..frames {
             let x = [buf[2 * i] as f64, buf[2 * i + 1] as f64];
-            for ch in 0..2 {
-                self.lo[ch] = p.a0_lo * x[ch] + p.b1_lo * self.lo[ch];
-                self.hi[ch] = p.a0_hi * x[ch] + p.a1_hi * self.hi_in[ch] + p.b1_hi * self.hi[ch];
-                self.hi_in[ch] = x[ch];
+            for (ch, &xc) in x.iter().enumerate() {
+                self.lo[ch] = p.a0_lo * xc + p.b1_lo * self.lo[ch];
+                self.hi[ch] = p.a0_hi * xc + p.a1_hi * self.hi_in[ch] + p.b1_hi * self.hi[ch];
+                self.hi_in[ch] = xc;
             }
             buf[2 * i] = ((self.hi[0] + self.lo[1]) * p.gain) as f32;
             buf[2 * i + 1] = ((self.hi[1] + self.lo[0]) * p.gain) as f32;

@@ -135,7 +135,7 @@ mod tests {
         let v = m.take().unwrap();
         assert!(m.retire(Box::new(Counted(freed.clone(), 5))).is_ok());
         assert!(m.take().is_none());
-        let back = m.retire(v).err().expect("slot is full");
+        let back = m.retire(v).expect_err("slot is full");
         assert_eq!(back.1, 4);
         drop(back);
         drop(m);

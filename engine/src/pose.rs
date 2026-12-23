@@ -260,7 +260,7 @@ fn one_euro_alpha(hz: f64, dt: f64) -> f64 {
 /// `q` turned on by `omega` for `ahead` seconds, with the rate and angle clamped so a
 /// sudden movement cannot fling the scene.
 fn predict(q: Quaternion, omega: Vec3, ahead: f64) -> Quaternion {
-    if !(ahead > 0.0) {
+    if ahead.is_nan() || ahead <= 0.0 {
         return q;
     }
     let mut w = omega;

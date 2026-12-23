@@ -200,7 +200,7 @@ impl Rate {
         Some(((centre - half).max(0.0), (centre + half).min(1.0)))
     }
 
-    pub fn to_json(&self) -> Value {
+    pub fn to_json(self) -> Value {
         json!({ "count": self.count, "total": self.total, "rate": self.value(), "ci90": self.wilson().map(|(a, b)| [a, b]) })
     }
 }
@@ -638,7 +638,7 @@ mod tests {
 
     #[test]
     fn unanswered_trials_do_not_count() {
-        let trials = vec![
+        let trials = [
             rec("a", 0, Dir::new(0.0, 0.0), None),
             rec("a", 1, Dir::new(30.0, 0.0), Some(Dir::new(30.0, 0.0))),
         ];

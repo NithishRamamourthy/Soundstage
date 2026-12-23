@@ -37,6 +37,7 @@ pub struct FxParams {
 }
 
 impl FxParams {
+    #[cfg(test)]
     pub fn compile(
         p: &ProcessingConfig,
         room: &RoomConfig,
@@ -497,6 +498,7 @@ impl FxHandle {
 
     /// Whether a correction is being applied right now (set, not comparing, and the
     /// processing chain on).
+    #[cfg(test)]
     pub fn correction_active(&self) -> bool {
         let c = self.lock();
         c.hpc.is_some() && !c.hpc_compare && c.playing().0.enabled
@@ -847,8 +849,10 @@ mod tests {
 
     #[test]
     fn bypass_is_bit_exact() {
-        let mut p = ProcessingConfig::default();
-        p.enabled = false;
+        let p = ProcessingConfig {
+            enabled: false,
+            ..Default::default()
+        };
         let (mut on, room) = everything_on();
         on.enabled = false;
         for cfg in [p, on] {
@@ -866,8 +870,10 @@ mod tests {
         let h = FxHandle::new(&ProcessingConfig::default(), &RoomConfig::default());
         let mut a = h.new_chain(48000);
         let mut b = h.new_chain(44100);
-        let mut p = ProcessingConfig::default();
-        p.mono = true;
+        let p = ProcessingConfig {
+            mono: true,
+            ..Default::default()
+        };
         h.update(&p, &RoomConfig::default());
         for chain in [&mut a, &mut b] {
             let mut buf = noise(4800, 0.3, 2);

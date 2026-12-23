@@ -304,7 +304,7 @@ pub struct Orientation {
 }
 
 impl Orientation {
-    pub fn to_json(&self) -> Value {
+    pub fn to_json(self) -> Value {
         let e = quaternion_to_euler(self.q);
         json!({
             "quaternion": { "w": self.q.w, "x": self.q.x, "y": self.q.y, "z": self.q.z },
@@ -343,7 +343,7 @@ pub struct TrackingSnapshot {
 }
 
 fn opt_orientation(o: &Option<Orientation>) -> Value {
-    o.as_ref().map(Orientation::to_json).unwrap_or(Value::Null)
+    o.map(Orientation::to_json).unwrap_or(Value::Null)
 }
 
 impl TrackingSnapshot {

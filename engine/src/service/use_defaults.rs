@@ -203,11 +203,13 @@ mod tests {
 
     /// Settings far from the defaults in every covered value.
     fn tuned() -> AppSettings {
-        let mut s = AppSettings::default();
-        s.measured_model = false;
-        s.ear_profile = "sadie-h3".into();
-        s.room_percent = 42.0;
-        s.match_direct = false;
+        let mut s = AppSettings {
+            measured_model: false,
+            ear_profile: "sadie-h3".into(),
+            room_percent: 42.0,
+            match_direct: false,
+            ..Default::default()
+        };
         s.processing.eq.enabled = true;
         s.processing.eq.bands = vec![EqBand::new(FilterKind::Peaking, 1000.0, 3.0, 1.0)];
         s.processing.width_percent = 140.0;

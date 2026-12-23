@@ -563,7 +563,8 @@ impl HrtfSet {
     pub fn for_profile(id: &str, sample_rate: u32) -> Result<Arc<HrtfSet>, String> {
         // Keyed by checksum too, so a re-imported profile with the same id is reloaded.
         type Key = (String, String, u32);
-        static CACHE: OnceLock<Mutex<Vec<(Key, Arc<HrtfSet>)>>> = OnceLock::new();
+        type Cache = Mutex<Vec<(Key, Arc<HrtfSet>)>>;
+        static CACHE: OnceLock<Cache> = OnceLock::new();
         let info = if id == BUILT_IN {
             built_in_info()
         } else {
@@ -844,7 +845,7 @@ const PRE_ROLL_S: f64 = 6.0 / 44100.0;
 
 /// Number of taps of every aligned response at an engine sample rate (a multiple of 8).
 pub fn taps_for_rate(sample_rate: u32) -> usize {
-    ((KEEP_S * sample_rate as f64).ceil() as usize + 7) / 8 * 8
+    ((KEEP_S * sample_rate as f64).ceil() as usize).next_multiple_of(8)
 }
 
 const SINC_HALF: i64 = 16;
@@ -899,7 +900,7 @@ fn resample(x: &[f32], ratio: f64) -> Vec<f32> {
 /// all-zero response.
 fn onset(h: &[f32]) -> Option<f64> {
     let peak = h.iter().fold(0f32, |m, v| m.max(v.abs()));
-    if !(peak > 0.0) {
+    if peak.is_nan() || peak <= 0.0 {
         return None;
     }
     let thr = 0.15 * peak;
@@ -963,8 +964,8 @@ fn min_phase(h: &[f32]) -> Vec<f64> {
         *c = Complex::new(c.norm_sqr().sqrt().max(floor).ln(), 0.0);
     }
     fft(&mut a, true); // real cepstrum
-    for i in 1..n / 2 {
-        a[i] = Complex::new(2.0 * a[i].re, 0.0);
+    for c in a.iter_mut().take(n / 2).skip(1) {
+        *c = Complex::new(2.0 * c.re, 0.0);
     }
     for c in a.iter_mut().skip(n / 2 + 1) {
         *c = Complex::default();

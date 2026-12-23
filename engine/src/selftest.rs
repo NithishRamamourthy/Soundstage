@@ -331,7 +331,7 @@ fn band_levels(t: &Tally, az: f64) -> Vec<f64> {
                     re += v * (w * i as f64).cos();
                     im -= v * (w * i as f64).sin();
                 }
-                energy[band] += (re * re + im * im) / ((k1 - k0 + 2) / 3) as f64;
+                energy[band] += (re * re + im * im) / (k1 - k0).div_ceil(3) as f64;
                 k += 3;
             }
         }
@@ -643,7 +643,7 @@ fn convolution(t: &mut Tally) {
         blocks_ok &= c.block() == 128 && lat == if zero { 0 } else { 128 };
         let mut y = vec![0f32; x.len()];
         c.process(&x, &mut y);
-        for n in 0..x.len() {
+        for (n, &yn) in y.iter().enumerate() {
             let mut want = 0f64;
             if n >= lat {
                 let m = n - lat;
@@ -652,7 +652,7 @@ fn convolution(t: &mut Tally) {
                 }
             }
             peak = peak.max(want.abs());
-            worst = worst.max((y[n] as f64 - want).abs());
+            worst = worst.max((yn as f64 - want).abs());
         }
     }
     let rel = worst / peak.max(1e-12);

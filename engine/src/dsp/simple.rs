@@ -195,8 +195,8 @@ impl SimpleBinaural {
                 }
                 let d = k * TAPS;
                 if snap {
-                    for t in 0..TAPS {
-                        self.cur_delay[d + t] = tgt[t];
+                    for (t, &g) in tgt.iter().enumerate() {
+                        self.cur_delay[d + t] = g;
                         self.inc_delay[d + t] = 0.0;
                     }
                     self.b0[k] = b0;
@@ -206,8 +206,8 @@ impl SimpleBinaural {
                     self.ib1[k] = 0.0;
                     self.ia1[k] = 0.0;
                 } else {
-                    for t in 0..TAPS {
-                        self.inc_delay[d + t] = (tgt[t] - self.cur_delay[d + t]) * inv;
+                    for (t, &g) in tgt.iter().enumerate() {
+                        self.inc_delay[d + t] = (g - self.cur_delay[d + t]) * inv;
                     }
                     self.ib0[k] = (b0 - self.b0[k]) * inv;
                     self.ib1[k] = (b1 - self.b1[k]) * inv;

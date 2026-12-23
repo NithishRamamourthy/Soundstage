@@ -72,10 +72,11 @@ impl SincTable {
     /// sources keep the short kernel and full bandwidth; faster sources get a longer
     /// kernel with the cutoff just below the output's Nyquist frequency.
     pub fn for_ratio(base_ratio: f64) -> Self {
-        if !(base_ratio > 1.02) {
-            SincTable::new(8, 1.0)
-        } else {
+        // A NaN ratio takes the short kernel, as an equal or slower source does.
+        if base_ratio > 1.02 {
             SincTable::new(16, 0.9 / base_ratio)
+        } else {
+            SincTable::new(8, 1.0)
         }
     }
 
