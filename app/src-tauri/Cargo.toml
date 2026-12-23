@@ -1,7 +1,7 @@
 [package]
 name = "soundstage"
 # Must match "version" in app/package.json (CI checks this).
-version = "0.8.1"
+version = "0.8.2"
 description = "Head-tracked spatial audio for Sony headphones"
 authors = ["Nithish Ramamourthy"]
 license = "MIT"
