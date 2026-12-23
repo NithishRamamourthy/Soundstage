@@ -58,6 +58,7 @@ each is optional and missing values use defaults:
 | `Buffering` | Custom queue and buffer sizes, adaptive buffering | [engine-diagnostics.md](engine-diagnostics.md#settings) |
 | `Devices` | Chosen headphones, battery alerts, per-headphone presets, *Allow unverified controls* | [hardware-abstraction.md](hardware-abstraction.md#settings) |
 | `Mixer` | App groups, rules and per-app choices | [app-mixer.md](app-mixer.md) |
+| `AutoProfiles` | Automatic profile switching: on/off, rules, what to go back to | [Automatic switching](#automatic-switching) below |
 
 Neither engine ever
 drops a key it does not know: the Rust engine keeps them in `AppSettings::extra` (`#[serde(flatten)]`), the classic
@@ -100,7 +101,8 @@ back in one step. Profiles are supported by the Rust engine; the classic engine 
 Every `settings.json` key except these, which belong to the app or to the moment:
 
 `SchemaVersion`, `ActiveProfile`, `CloseToTray`, `Hotkeys`, `CheckForUpdates`, `PreviousOutputId`, `SpatialOn`,
-`Devices` (the headphone selection, battery alerts and per-headphone presets; see [hardware-abstraction.md](hardware-abstraction.md#settings)).
+`Devices` (the headphone selection, battery alerts and per-headphone presets; see [hardware-abstraction.md](hardware-abstraction.md#settings)),
+`AutoProfiles` (the automatic switching rules: a profile never brings or changes them).
 
 The EQ presets you saved (`UserPresets` inside `Processing`) are not part of a profile either: applying one leaves
 them as they are, and a list in a profile file from an earlier version is ignored.
@@ -161,14 +163,64 @@ clear it.
 
 ### Automatic switching
 
-Switching profiles automatically when an app starts (say Gaming while a game runs) is **not implemented**. It needs
-a way to see which programs are running (on Windows, process enumeration through the Tool Help or WMI APIs, which
-the engine does not use yet) and a design for polling or notifications that has not been tested on Windows. The
-profile commands above are the foundation it would build on: a rule list such as
-`[{"Process": "game.exe", "Profile": "Gaming"}]` stored as a new settings key, and an apply on change.
+**Implemented, hardware testing pending** (Rust engine, capability `profiles.auto`). Rules such as "while
+`game.exe` plays, use Gaming" switch profiles by themselves and go back when the app stops.
+
+**What counts as playing.** An app plays while it has a Windows audio session in the *Active* state on any
+playback device, as the app mixer reads them ([app-mixer.md](app-mixer.md)): the documented Core Audio session
+interfaces, no process enumeration, no extra permissions. Windows marks a session Active while the app's stream
+runs, which is not quite the same as audible (an app may keep a silent stream running; a game in a menu usually
+still counts). An app that is open but has no running audio stream does not trigger its rule, and an app running as
+administrator may not reveal its executable name (Windows refuses to open the process), so its rule cannot match. While switching is on
+and has rules, the engine scans sessions every two seconds on the command thread; nothing runs on the audio thread.
+
+**Behaviour.**
+
+- An app must play for about 3 seconds (`ACTIVATE_AFTER`) before its rule fires, and be silent for 10 seconds
+  (`RELEASE_AFTER`) before it counts as stopped, so a pause between songs or a loading screen does not flip
+  profiles. With scans two seconds apart, a switch happens 3 to 5 seconds after the sound starts.
+- The rules are in priority order: when several rules' apps play, the first one in the list wins. When it stops and
+  another rule's app still plays, that rule's profile is applied directly.
+- When the app that caused the switch stops, `RevertTo` is applied if it names a profile; otherwise the settings as
+  they were just before the first automatic switch come back, with the profile name that was active then. That
+  snapshot is kept in memory only: if Soundstage restarts while a rule is in effect, the switched profile stays.
+- A profile chosen by hand always wins: the automatic switch in effect is dropped (nothing is reverted later), and
+  every app playing at that moment must stop (10 seconds silent) and start again before its rule fires again.
+  Changing single settings by hand does not count as choosing a profile, and is undone by the way back like any
+  other change made while the rule was in effect.
+- An automatic switch applies the profile exactly as `profile.apply` does (devices not connected are kept, a
+  running session restarts only when needed) and sets `ActiveProfile`.
+- A switch that fails (say the profile was deleted) is shown in the window and not retried until the app stops and
+  starts again. Renaming a profile updates the rules that name it.
+- Turning switching off forgets any switch in effect and leaves the settings as they are.
+
+**Settings.** `AutoProfiles` in `settings.json`:
+
+```json
+"AutoProfiles": {
+  "Version": 1,
+  "Enabled": true,
+  "Rules": [{"App": "game.exe", "Profile": "Gaming"}, {"App": "discord.exe", "Profile": "Communication"}],
+  "RevertTo": null
+}
+```
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `Version` | number | 1 | Format of this object. A newer number written by a later Soundstage is kept, never lowered. |
+| `Enabled` | bool | false | Automatic switching on. |
+| `Rules` | list | `[]` | In priority order, at most 32: `App` is an executable file name (stored in lower case with `.exe`, matched without regard to case), `Profile` a profile name. |
+| `RevertTo` | string or null | null | The profile to apply when the app stops; null goes back to what was there before. |
+
+The key was added after 0.8.0 without a change of `SchemaVersion`: a file without it means "off, no rules", and no
+migration is needed. When loading, rules with an invalid executable or profile name, repeats of an executable and
+rules beyond 32 are dropped, an invalid `RevertTo` becomes null, and fields this version does not know are kept.
+A value of the wrong type (say `"Rules": "game.exe"`) resets the key to its default as described in
+[Format versions and migration](#format-versions-and-migration). The classic engine keeps the key unchanged (its
+self-test checks this) and does not switch profiles.
 
 ### In the window
 
 The Profiles section (`app/ui/pages/profiles.js`) lists, applies, creates, saves over, duplicates, renames, imports,
-exports and deletes profiles through these commands (see [protocol.md](protocol.md#profiles-rust-engine) and
+exports and deletes profiles, and edits the automatic switching rules, through these commands (see [protocol.md](protocol.md#profiles-rust-engine) and
 [user-interface.md](user-interface.md#profiles)). It needs the Rust engine.

@@ -1,6 +1,7 @@
 //! The windowless engine process the Tauri app talks to over stdin and stdout.
 
 pub mod app;
+pub mod auto_profiles;
 pub mod headphones;
 pub mod output_route;
 pub mod protocol;
