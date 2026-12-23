@@ -6,8 +6,8 @@ to the page and owns the tray, the system-wide shortcuts and the few files the w
 write. This page describes the window as the user sees it and how it is put together.
 
 Status: implemented and checked with the static checks and a scripted run of the browser
-preview. The 0.7 interface has **not yet been tested by the project in the real app on
-Windows** with real devices or headphones.
+preview. The interface (as of 0.9.0 and the unreleased changes after it) has **not yet been
+tested by the project in the real app on Windows** with real devices or headphones.
 
 ## Sections
 
@@ -484,9 +484,14 @@ cd app/src-tauri
 rustc --edition 2021 --test src/shortcuts.rs -o /tmp/shortcuts && /tmp/shortcuts
 rustc --edition 2021 --test src/forward.rs -o /tmp/forward && /tmp/forward
 rustc --edition 2021 --test src/files.rs -o /tmp/files && /tmp/files
+rustc --edition 2021 --test src/updates.rs -o /tmp/updates && /tmp/updates
+cargo fmt --check                # formatting (CI: blocking)
 ```
 
-The three shell modules use only the standard library so their tests run without the
+The shell's clippy run (`cargo clippy --release --locked -- -D warnings`) needs the Tauri
+toolchain on Windows, so CI runs it in the Windows `build` job.
+
+The four shell modules use only the standard library so their tests run without the
 Tauri toolchain (which needs WebView2 or WebKitGTK); CI's `checks` job runs them this way.
 `cargo test` in `app/src-tauri` on Windows should run them as well, but CI does not run it.
 

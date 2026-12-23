@@ -113,7 +113,8 @@ window (WebView2, app/ui) --Tauri IPC--> shell (app/src-tauri) --stdin/stdout pi
   classic engine runs the bundled `sony-head-tracker.exe repair`, which asks for the permission itself. Nothing else
   runs elevated.
 - With **Switch the Windows output for me** on (`AutoSwitchOutput`), Soundstage changes the Windows default playback
-  device while spatial audio is on and restores it afterwards.
+  device while spatial audio is on and restores it afterwards. If another program moves the output while spatial
+  audio is on, Soundstage only offers **Switch back** and **Keep**; it never switches back by itself.
 - The **App mixer** (Rust engine) changes other apps' Windows session volume and mute when you ask it to. Solo mutes
   the other sessions, records what it changed first, and undoes exactly that, also after a crash. Separating an app
   (experimental) captures that app's audio with Windows process loopback, only while spatial audio runs; the audio
@@ -125,4 +126,7 @@ window (WebView2, app/ui) --Tauri IPC--> shell (app/src-tauri) --stdin/stdout pi
 
 See NOTICE.md: the sony-head-tracker code (MIT, Nicholas Slattery) and the ear-profile datasets with their own
 licences. The engine's Rust dependencies are listed in `engine/Cargo.toml` (the SOFA reader's inflate is
-`miniz_oxide`, MIT OR Zlib OR Apache-2.0).
+`miniz_oxide`, MIT OR Zlib OR Apache-2.0). Every crate compiled into `soundstage-engine.exe` and `Soundstage.exe`,
+and the .NET runtime inside `soundstage-engine-classic.exe`, is listed with its licence in `THIRD-PARTY-NOTICES.txt`,
+which ships with the app. Known vulnerabilities in the Rust and NuGet dependencies are checked by
+`.github/workflows/audit.yml` on every push and pull request and weekly.

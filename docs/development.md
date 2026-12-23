@@ -57,8 +57,9 @@ Open `app/ui/index.html` in a browser: without the shell around it, the page run
 preview with sample values. Before committing, run:
 
 ```sh
-for f in app/ui/*.js; do node --check "$f"; done
+for f in app/ui/*.js app/ui/pages/*.js; do node --check "$f"; done
 python3 tools/check-ui.py      # every $("id") / getElementById / "#id" exists in index.html
+node tools/test-ui-pages.js    # page modules mount and unmount, helper tests
 ```
 
 ## Running an engine by hand
@@ -94,9 +95,12 @@ page.
 ## Code style
 
 - Improve what is there; do not rewrite working parts without a reason.
-- The Rust code is not rustfmt-formatted yet; match the surrounding style by hand and do not
-  reformat whole files (it would conflict with parallel work). The plan is one formatting
-  commit, after which `cargo fmt --check` becomes blocking in CI (see
+- Formatting is checked in CI: run `cargo fmt` in `engine/` and `app/src-tauri/` and
+  `dotnet format whitespace Soundstage.slnx` before committing (default settings, no
+  config files). Clippy runs with `-D warnings`; fix findings in the code rather than
+  silencing them ([testing.md](testing.md#ci)).
+- After changing a `Cargo.lock`, regenerate `THIRD-PARTY-NOTICES.txt` with
+  `python3 tools/third-party-notices.py` (needs cargo-about 0.9.3; see
   [testing.md](testing.md#ci)).
 - Real-time audio paths: no allocation, blocking locks, file I/O or logging inside audio
   loops.

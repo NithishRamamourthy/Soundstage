@@ -1,8 +1,8 @@
 # Hardware testing procedure
 
 The automated tests run without audio devices, Bluetooth or a head-tracking sensor. This
-procedure covers what they cannot. **As of release 0.7.1 (21 December 2026) none of these
-tests has been run by the project**; every result below reads "not yet run". Fill in a copy of the results
+procedure covers what they cannot. **As of release 0.9.0 (23 December 2026) and the
+unreleased changes after it, none of these tests has been run by the project**; every result below reads "not yet run". Fill in a copy of the results
 table for each run and keep it with the release it tested (for example in the pull request
 or release notes).
 
