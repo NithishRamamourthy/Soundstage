@@ -3,15 +3,18 @@ name: build
 # Checks, builds and releases Soundstage.
 #
 #   checks   (Linux, fast)  Rust unit tests, both engines' self-tests, the C# unit tests,
-#                           the cross-engine conformance suite, a Windows compile check of
-#                           the Rust engine, and the interface's script syntax and element
-#                           ids. Clippy and rustfmt run as reports that do not block yet.
+#                           the cross-engine conformance suite, and the interface's script
+#                           syntax and element ids. Style and lint checks fail the build:
+#                           rustfmt (engine and shell), clippy with -D warnings on the engine
+#                           for Linux and the Windows target, the C# build with warnings as
+#                           errors, and dotnet format whitespace.
 #   audit    (Linux)        Known vulnerabilities in Rust and NuGet dependencies
 #                           (.github/workflows/audit.yml). Reported, not waited for.
 #   build    (Windows)      Needs checks, so a failing test stops a release. Builds both
 #                           engines (the Rust one and the classic C# one), runs their
-#                           self-tests and the C# tests again on Windows, builds the Tauri
-#                           app, its installer and the portable zip, checks what is inside
+#                           self-tests and the C# tests again on Windows, runs clippy with
+#                           -D warnings on the Tauri shell (it only builds on Windows), builds
+#                           the Tauri app, its installer and the portable zip, checks what is inside
 #                           them and writes SHA256SUMS.txt. When the updater signing key is
 #                           a repository secret and its public key is in tauri.conf.json, the
 #                           installer is also signed for one-click updates (its .sig); without
@@ -70,35 +73,26 @@ jobs:
           cargo build --release --locked --manifest-path engine/Cargo.toml
           engine/target/release/soundstage-engine --selftest
 
-      - name: Rust engine compiles for Windows
-        # Catches errors in the cfg(windows) code before the slower Windows job does.
-        run: cargo check --release --locked --manifest-path engine/Cargo.toml --target x86_64-pc-windows-msvc
-
-      - name: Clippy report (not blocking yet)
-        # Becomes blocking once the existing findings are fixed; see docs/testing.md.
-        continue-on-error: true
+      - name: rustfmt (engine and shell)
+        # Run `cargo fmt` in engine/ and app/src-tauri to fix.
         run: |
-          set +e
-          cargo clippy --release --locked --manifest-path engine/Cargo.toml --target x86_64-pc-windows-msvc -- -D warnings > clippy.txt 2>&1
-          code=$?
-          cat clippy.txt
-          n=$(grep -E '^error(\[|:)' clippy.txt | grep -vc 'could not compile')
-          echo "### Clippy (Rust engine, Windows target): $([ $code -eq 0 ] && echo clean || echo "$n finding(s), not blocking yet")" >> "$GITHUB_STEP_SUMMARY"
-          exit $code
+          cargo fmt --manifest-path engine/Cargo.toml --check
+          cargo fmt --manifest-path app/src-tauri/Cargo.toml --check
 
-      - name: rustfmt report (not blocking yet)
-        # The code has not been run through rustfmt yet; this becomes blocking once it is.
-        continue-on-error: true
-        run: |
-          set +e
-          cargo fmt --manifest-path engine/Cargo.toml --check > fmt-engine.txt 2>&1; e=$?
-          cargo fmt --manifest-path app/src-tauri/Cargo.toml --check > fmt-app.txt 2>&1; a=$?
-          echo "### rustfmt: engine $(grep -c '^Diff in' fmt-engine.txt) hunk(s), app $(grep -c '^Diff in' fmt-app.txt) hunk(s) to format (not blocking yet)" >> "$GITHUB_STEP_SUMMARY"
-          [ $e -eq 0 ] && [ $a -eq 0 ]
+      - name: Clippy, Rust engine (Linux)
+        run: cargo clippy --release --locked --all-targets --manifest-path engine/Cargo.toml -- -D warnings
+
+      - name: Clippy, Rust engine (Windows target)
+        # Also the compile check of the cfg(windows) code, before the slower Windows job.
+        run: cargo clippy --release --locked --all-targets --manifest-path engine/Cargo.toml --target x86_64-pc-windows-msvc -- -D warnings
 
       # ---- classic C# engine ----
       - name: Build the C# projects (warnings are errors)
         run: dotnet build Soundstage.slnx -c Release -p:EnableWindowsTargeting=true -warnaserror --nologo
+
+      - name: C# whitespace formatting
+        # Run `dotnet format whitespace Soundstage.slnx` to fix.
+        run: dotnet format whitespace Soundstage.slnx --verify-no-changes
 
       - name: C# unit tests
         run: dotnet test src/Soundstage.Tests/Soundstage.Tests.csproj -c Release --no-build --nologo --logger "console;verbosity=normal"
@@ -160,6 +154,8 @@ jobs:
           cache-dependency-path: app/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -187,7 +183,7 @@ jobs:
         run: engine\target\release\soundstage-engine.exe --selftest
 
       - name: Build the classic engine
-        run: dotnet build Soundstage.slnx -c Release --nologo
+        run: dotnet build Soundstage.slnx -c Release -warnaserror --nologo
 
       - name: Run the classic engine self-test
         run: src\Soundstage.Cli\bin\Release\net10.0-windows\soundstage-cli.exe --selftest
@@ -211,6 +207,10 @@ jobs:
         run: |
           Copy-Item engine\target\release\soundstage-engine.exe app\src-tauri\binaries\soundstage-engine-x86_64-pc-windows-msvc.exe
           Copy-Item dist\engine\soundstage-engine-classic.exe app\src-tauri\binaries\soundstage-engine-classic-x86_64-pc-windows-msvc.exe
+
+      - name: Clippy, Tauri shell
+        # Needs the engine binaries above (tauri-build checks externalBin) and Windows.
+        run: cargo clippy --release --locked --manifest-path app\src-tauri\Cargo.toml -- -D warnings
 
       - name: Install the Tauri CLI
         working-directory: app
