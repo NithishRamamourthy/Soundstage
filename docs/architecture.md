@@ -1,7 +1,7 @@
 # Architecture
 
 Soundstage is a desktop shell plus one engine process. This page describes the code as it
-is in 0.7.1; details live in the topic documents: [protocol.md](protocol.md) (messages),
+is in 0.9.0 and the unreleased changes after it; details live in the topic documents: [protocol.md](protocol.md) (messages),
 [configuration.md](configuration.md) (settings and profiles),
 [engine-diagnostics.md](engine-diagnostics.md), [head-tracking.md](head-tracking.md),
 [spatial-audio.md](spatial-audio.md), [hrtf-library.md](hrtf-library.md),
