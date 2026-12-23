@@ -338,10 +338,9 @@ impl Limiter {
             let x = [buf[2 * i], buf[2 * i + 1]];
             // peak estimate for the sample now TP_DELAY old
             let mut peak = 0.0f32;
-            for ch in 0..2 {
-                let h = &mut self.hist[ch];
+            for (h, &xc) in self.hist.iter_mut().zip(x.iter()) {
                 h.copy_within(0..TP_TAPS - 1, 1);
-                h[0] = x[ch];
+                h[0] = xc;
                 peak = peak.max(h[TP_DELAY].abs()).max(h[TP_DELAY - 1].abs());
                 for ph in &self.phases {
                     let mut acc = 0.0f32;

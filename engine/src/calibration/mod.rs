@@ -54,6 +54,9 @@ pub const ALL_TESTS: [TestKind; 4] = [
     TestKind::Distance,
 ];
 
+/// One target of a test: a direction, and for the distance test the distance band.
+type TargetDir = (Dir, Option<DistanceBin>);
+
 impl TestKind {
     pub fn code(self) -> &'static str {
         match self {
@@ -68,7 +71,7 @@ impl TestKind {
     }
 
     /// The target directions of this test.
-    fn targets(self) -> Vec<(Dir, Option<DistanceBin>)> {
+    fn targets(self) -> Vec<TargetDir> {
         let d = |az, el| (Dir::new(az, el), None);
         match self {
             // Mirror pairs across the ear axis: 30 vs 150 degrees on each side.
@@ -97,8 +100,7 @@ pub struct Target {
 /// The targets of the chosen tests, interleaved (one of each test in turn) so a short run
 /// still covers every test.
 pub fn target_set(tests: &[TestKind]) -> Vec<Target> {
-    let lists: Vec<(TestKind, Vec<(Dir, Option<DistanceBin>)>)> =
-        tests.iter().map(|&t| (t, t.targets())).collect();
+    let lists: Vec<(TestKind, Vec<TargetDir>)> = tests.iter().map(|&t| (t, t.targets())).collect();
     let longest = lists.iter().map(|(_, l)| l.len()).max().unwrap_or(0);
     let mut out = Vec::new();
     for i in 0..longest {

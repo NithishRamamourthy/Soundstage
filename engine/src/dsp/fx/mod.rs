@@ -221,8 +221,10 @@ pub fn selftest() -> Vec<(String, bool)> {
         peak <= ceiling,
     ));
 
-    let mut off = ProcessingConfig::default();
-    off.enabled = false;
+    let off = ProcessingConfig {
+        enabled: false,
+        ..Default::default()
+    };
     handle.update(&off, &crate::dsp::room::RoomConfig::default());
     let mut buf = loud.clone();
     chain.process(&mut buf, 4800);
@@ -244,7 +246,7 @@ pub fn selftest() -> Vec<(String, bool)> {
     );
     let mut r = ProcessedRenderer::new(Box::new(Pass), &handle, rate);
     let quiet: Vec<f32> = (0..2 * 4800)
-        .map(|i| (0.25 * (i as f32 * 0.01).sin()) as f32)
+        .map(|i| 0.25 * (i as f32 * 0.01).sin())
         .collect();
     let mut o = vec![0f32; quiet.len()];
     r.process(&quiet, 4800, &mut o);

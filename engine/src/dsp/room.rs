@@ -713,11 +713,11 @@ impl RoomProc {
         let fw = self.fdn_w;
         let fm = self.fdn_mask;
         let mut x = [0f32; LINES];
-        for i in 0..LINES {
+        for (i, xi) in x.iter_mut().enumerate() {
             let y = self.fdn[i][(fw.wrapping_sub(s.fdn_len[i])) & fm];
             let (g, b) = (p.fdn_g[i] as f32, p.fdn_b[i] as f32);
             self.lp[i] = g * (1.0 - b) * y + b * self.lp[i];
-            x[i] = self.lp[i];
+            *xi = self.lp[i];
         }
         let (mut ll, mut lr) = (0f32, 0f32);
         for i in 0..LINES {

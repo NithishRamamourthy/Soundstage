@@ -537,9 +537,9 @@ impl HrtfBinaural {
             for r in 0..self.reflections.len() {
                 let mut v = 0f32;
                 let mix = &self.refl_mix[r];
-                for sp in 0..ch {
-                    if let Some(s) = &self.speakers[sp] {
-                        v += mix[sp] * s.line[p];
+                for (m, s) in mix[..ch].iter().zip(&self.speakers[..ch]) {
+                    if let Some(s) = s {
+                        v += m * s.line[p];
                     }
                 }
                 self.refl_lp[r] += self.refl_lp_coef * (v - self.refl_lp[r]); // walls absorb the top end
@@ -1130,8 +1130,8 @@ pub(crate) mod tests {
                     })
                     .collect();
                 crate::dsp::fft::fft(&mut a, false);
-                for k in 1..win / 2 {
-                    let p = a[k].norm_sqr();
+                for (k, c) in a.iter().enumerate().take(win / 2).skip(1) {
+                    let p = c.norm_sqr();
                     total += p;
                     if k * SR / win > 4000 {
                         high += p;
@@ -1155,8 +1155,10 @@ pub(crate) mod tests {
     fn distance_attenuates_and_is_capped() {
         let level = |distance: f64| {
             let settings = quiet_settings();
-            let mut c = SpatialConfig::default();
-            c.air_absorption = false;
+            let mut c = SpatialConfig {
+                air_absorption: false,
+                ..Default::default()
+            };
             c.speakers.push(SpeakerConfig {
                 channel: "FL".into(),
                 distance,
@@ -1189,8 +1191,10 @@ pub(crate) mod tests {
     fn air_absorption_only_softens_distant_treble() {
         let tilt = |distance: f64, air: bool| {
             let settings = quiet_settings();
-            let mut c = SpatialConfig::default();
-            c.air_absorption = air;
+            let mut c = SpatialConfig {
+                air_absorption: air,
+                ..Default::default()
+            };
             c.speakers.push(SpeakerConfig {
                 channel: "FL".into(),
                 distance,
@@ -1234,8 +1238,10 @@ pub(crate) mod tests {
     fn near_field_boosts_level_difference() {
         let ild = |near: bool| {
             let settings = quiet_settings();
-            let mut c = SpatialConfig::default();
-            c.near_field = near;
+            let mut c = SpatialConfig {
+                near_field: near,
+                ..Default::default()
+            };
             c.speakers.push(SpeakerConfig {
                 channel: "FR".into(),
                 distance: 0.3,
@@ -1269,9 +1275,11 @@ pub(crate) mod tests {
     fn propagation_delay_is_off_by_default_and_delays_when_on() {
         let onset = |delay: bool| {
             let settings = quiet_settings();
-            let mut c = SpatialConfig::default();
-            c.propagation_delay = delay;
-            c.air_absorption = false;
+            let mut c = SpatialConfig {
+                propagation_delay: delay,
+                air_absorption: false,
+                ..Default::default()
+            };
             c.speakers.push(SpeakerConfig {
                 channel: "FL".into(),
                 distance: 5.43,

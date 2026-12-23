@@ -393,11 +393,11 @@ mod imp {
     }
 }
 
-#[cfg(test)]
+// The one test needs a platform without process loopback capture.
+#[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
 
-    #[cfg(not(windows))]
     #[test]
     fn capture_reports_why_it_cannot_run_here() {
         let sources = Arc::new(AppSources::default());

@@ -688,19 +688,21 @@ mod tests {
 
     #[test]
     fn sanitize_clamps_everything() {
-        let mut c = EqConfig::default();
-        c.bands = vec![
-            EqBand {
-                freq: f64::NAN,
-                gain_db: 100.0,
-                q: -1.0,
-                ..Default::default()
-            };
-            20
-        ];
-        c.graphic_gains = vec![50.0; 3];
-        c.preamp_db = f64::INFINITY;
-        c.preset = "".into();
+        let mut c = EqConfig {
+            bands: vec![
+                EqBand {
+                    freq: f64::NAN,
+                    gain_db: 100.0,
+                    q: -1.0,
+                    ..Default::default()
+                };
+                20
+            ],
+            graphic_gains: vec![50.0; 3],
+            preamp_db: f64::INFINITY,
+            preset: "".into(),
+            ..Default::default()
+        };
         c.sanitize();
         assert_eq!(c.bands.len(), MAX_BANDS);
         assert_eq!(c.bands[0].freq, 1000.0);

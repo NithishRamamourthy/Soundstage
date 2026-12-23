@@ -173,7 +173,7 @@ impl WaveFormat {
     /// The raw bytes of this format as a WAVEFORMATEXTENSIBLE (for tests and for asking
     /// Windows about it).
     #[allow(dead_code)]
-    pub fn to_extensible_bytes(&self) -> [u8; 40] {
+    pub fn to_extensible_bytes(self) -> [u8; 40] {
         let mut b = [0u8; 40];
         b[0..2].copy_from_slice(&WAVE_FORMAT_EXTENSIBLE.to_le_bytes());
         b[2..4].copy_from_slice(&(self.channels as u16).to_le_bytes());

@@ -403,7 +403,7 @@ mod tests {
             obj(json!({ "eq": { "enabled": true }, "widthPercent": 150 })),
         )
         .unwrap();
-        assert!(p.eq.enabled && p.width_percent == 150.0 && p.mono == false);
+        assert!(p.eq.enabled && p.width_percent == 150.0 && !p.mono);
         apply_fx_patch(&mut p, obj(json!({ "eq": { "preset": "Bass boost" } }))).unwrap();
         assert_eq!(p.eq.preset, "Bass boost");
         assert_eq!(p.eq.bands.len(), 1);

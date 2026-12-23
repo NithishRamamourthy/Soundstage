@@ -1625,27 +1625,29 @@ mod tests {
         again.muted = Some(true);
         list.push(again);
         let fake = Fake(Arc::new(std::sync::Mutex::new(list)));
-        let mut cfg = MixerConfig::default();
-        cfg.restore = vec![
-            RestoreEntry {
-                session: "d1".into(),
-                pid: 20,
-                exe: "discord".into(),
-                was_muted: false,
-            },
-            RestoreEntry {
-                session: "s1".into(),
-                pid: 30,
-                exe: "spotify".into(),
-                was_muted: false,
-            },
-            RestoreEntry {
-                session: "gone".into(),
-                pid: 50,
-                exe: "closed".into(),
-                was_muted: false,
-            },
-        ];
+        let mut cfg = MixerConfig {
+            restore: vec![
+                RestoreEntry {
+                    session: "d1".into(),
+                    pid: 20,
+                    exe: "discord".into(),
+                    was_muted: false,
+                },
+                RestoreEntry {
+                    session: "s1".into(),
+                    pid: 30,
+                    exe: "spotify".into(),
+                    was_muted: false,
+                },
+                RestoreEntry {
+                    session: "gone".into(),
+                    pid: 50,
+                    exe: "closed".into(),
+                    was_muted: false,
+                },
+            ],
+            ..Default::default()
+        };
         let mut m = Mixer::with_backend(
             Arc::new(AppSources::default()),
             &cfg,
