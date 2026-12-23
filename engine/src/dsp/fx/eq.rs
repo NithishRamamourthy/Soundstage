@@ -91,10 +91,12 @@ fn clamp_range(v: f64, r: (f64, f64), fallback: f64) -> f64 {
     fin(v, fallback).clamp(r.0, r.1)
 }
 
-/// The EQ compiled for one sample rate.
+/// A cascade of up to `N` biquads with a linear preamp, compiled for one sample rate.
+/// The Soundstage EQ uses `N = MAX_BANDS` (`EqDesign`); the headphone correction stage
+/// (correction.rs) uses a longer one.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct EqDesign {
-    pub coefs: [Coefs; MAX_BANDS],
+pub struct Cascade<const N: usize> {
+    pub coefs: [Coefs; N],
     pub count: usize,
     /// Linear gain applied before the bands (user preamp plus automatic headroom).
     pub preamp: f64,
@@ -102,8 +104,11 @@ pub struct EqDesign {
     pub auto_db: f64,
 }
 
-impl EqDesign {
-    pub const IDENTITY: EqDesign = EqDesign { coefs: [Coefs::IDENTITY; MAX_BANDS], count: 0, preamp: 1.0, auto_db: 0.0 };
+/// The EQ compiled for one sample rate.
+pub type EqDesign = Cascade<MAX_BANDS>;
+
+impl<const N: usize> Cascade<N> {
+    pub const IDENTITY: Cascade<N> = Cascade { coefs: [Coefs::IDENTITY; N], count: 0, preamp: 1.0, auto_db: 0.0 };
 
     pub fn is_identity(&self) -> bool {
         self.count == 0 && self.preamp == 1.0
@@ -112,6 +117,16 @@ impl EqDesign {
     /// The bands' combined response at `f`, dB (preamp excluded).
     pub fn bands_db(&self, f: f64, fs: f64) -> f64 {
         self.coefs[..self.count].iter().map(|c| c.magnitude_db(f, fs)).sum()
+    }
+
+    /// Adds one band; false (and nothing added) when the cascade is full.
+    pub fn push(&mut self, c: Coefs) -> bool {
+        if self.count >= N {
+            return false;
+        }
+        self.coefs[self.count] = c;
+        self.count += 1;
+        true
     }
 }
 
@@ -157,8 +172,7 @@ impl EqConfig {
             if b.freq >= fs * 0.49 {
                 continue;
             }
-            d.coefs[d.count] = Coefs::design(b.kind, fs, b.freq, b.q, b.gain_db);
-            d.count += 1;
+            d.push(Coefs::design(b.kind, fs, b.freq, b.q, b.gain_db));
         }
         let peak = peak_boost_db(&d, fs);
         d.auto_db = if self.auto_preamp { -peak.max(0.0) } else { 0.0 };
@@ -184,7 +198,7 @@ impl EqConfig {
 /// Highest boost of the combined bands, found on a dense log grid plus each band's own
 /// centre (where peaks sit). This is the designed response, so it is exact for the filters
 /// in use, unlike a plain sum of the positive gains.
-pub fn peak_boost_db(d: &EqDesign, fs: f64) -> f64 {
+pub fn peak_boost_db<const N: usize>(d: &Cascade<N>, fs: f64) -> f64 {
     if d.count == 0 {
         return 0.0;
     }
@@ -322,34 +336,34 @@ pub fn from_file_json(text: &str) -> Result<EqPreset, String> {
     Ok(p)
 }
 
-/// Runs an `EqDesign` on interleaved stereo. A new design crossfades from the old one
+/// Runs a `Cascade` on interleaved stereo. A new design crossfades from the old one
 /// over 20 ms (both run during the fade), so changing a band never clicks or zips. A
 /// design that arrives during a fade waits for it to finish (only the newest is kept), so
 /// dragging a control never cuts a fade short.
-pub struct EqProcessor {
-    cur: EqDesign,
-    prev: EqDesign,
-    pending: Option<EqDesign>,
-    st: [[State; MAX_BANDS]; 2],
-    st_prev: [[State; MAX_BANDS]; 2],
+pub struct CascadeProcessor<const N: usize> {
+    cur: Cascade<N>,
+    prev: Cascade<N>,
+    pending: Option<Cascade<N>>,
+    st: [[State; N]; 2],
+    st_prev: [[State; N]; 2],
     fade: usize,
     fade_len: usize,
 }
 
-impl EqProcessor {
+impl<const N: usize> CascadeProcessor<N> {
     pub fn new(fs: f64) -> Self {
-        EqProcessor {
-            cur: EqDesign::IDENTITY,
-            prev: EqDesign::IDENTITY,
+        CascadeProcessor {
+            cur: Cascade::IDENTITY,
+            prev: Cascade::IDENTITY,
             pending: None,
-            st: [[State::default(); MAX_BANDS]; 2],
-            st_prev: [[State::default(); MAX_BANDS]; 2],
+            st: [[State::default(); N]; 2],
+            st_prev: [[State::default(); N]; 2],
             fade: 0,
             fade_len: ((fs * 0.02) as usize).max(1),
         }
     }
 
-    pub fn set(&mut self, d: &EqDesign) {
+    pub fn set(&mut self, d: &Cascade<N>) {
         if self.fade > 0 {
             self.pending = if *d == self.cur { None } else { Some(*d) };
             return;
@@ -360,7 +374,7 @@ impl EqProcessor {
         self.start(d);
     }
 
-    fn start(&mut self, d: &EqDesign) {
+    fn start(&mut self, d: &Cascade<N>) {
         self.prev = self.cur;
         self.st_prev = self.st;
         self.cur = *d;
@@ -407,10 +421,13 @@ impl EqProcessor {
         }
         if self.cur.is_identity() && self.fade == 0 {
             // flat again: start clean next time
-            self.st = [[State::default(); MAX_BANDS]; 2];
+            self.st = [[State::default(); N]; 2];
         }
     }
 }
+
+/// The Soundstage EQ's processor.
+pub type EqProcessor = CascadeProcessor<MAX_BANDS>;
 
 #[cfg(test)]
 mod tests {

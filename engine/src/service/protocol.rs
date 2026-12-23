@@ -62,6 +62,7 @@ const CAPABILITIES: &[&str] = &[
     "devices.presets",
     "calibration.listeningTest",
     "calibration.history",
+    "calibration.headphoneCorrection",
     "mixer.sessions",
     "mixer.groups",
 ];
