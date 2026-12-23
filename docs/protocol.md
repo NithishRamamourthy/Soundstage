@@ -218,6 +218,45 @@ whose app is playing wins. Both commands answer:
 The same `status` object is the `autoProfile` field of `state` and the data of the `autoProfile` event, sent
 whenever it changes. An automatic switch also sends `profiles` (the active profile changed).
 
+### Use Soundstage defaults
+
+One switch that plays the default sound settings while keeping the user's own. Both engines
+have it (capability `sound.defaults`); what it covers depends on the engine.
+
+| Command | Arguments | Reply result | Effect |
+| --- | --- | --- | --- |
+| `defaults.get` | none | the `useDefaults` object below | Nothing changes. |
+| `defaults.set` | `enabled` (bool, required) | the `useDefaults` object below | Switches the defaults on or off, saves `UseDefaults.Enabled` and puts the sound settings in effect at once; a `state` follows (and, from the Rust engine, `fx` and `correction`). A value that is not a boolean is `invalid_argument`. |
+
+While it is on, the engine plays: measured ear responses with the default ear profile
+(`mit-kemar`), the built-in room at 15 % and match direct on (both engines), plus a fresh
+processing chain with the Soundstage EQ off and no headphone correction (Rust engine). Every
+stored setting stays as it was: `state.settings`, `fx` and `correction` keep reporting the
+user's values, and commands that change them (`setSetting`, `fx.set`, `room.set`,
+`correction.set`...) keep changing the stored values, which play once the switch is off.
+Applying a profile, by hand or automatically, also changes only the stored values: the switch
+is not part of a profile. Devices, head tracking, the speaker layout, delay, the mixer and
+the headphones' own settings are never covered.
+
+`state.useDefaults` and the replies:
+
+```json
+{"enabled": true,
+ "covers": ["earProfile", "measuredModel", "room", "matchDirect", "processing", "headphoneCorrection"],
+ "defaultEarProfile": "mit-kemar", "defaultEarProfileName": "KEMAR dummy head (MIT)",
+ "previousEarProfile": "sadie-d2", "previousEarProfileName": "Neumann KU 100 dummy head",
+ "effective": {"measuredModel": true, "earProfile": "mit-kemar", "roomPercent": 15, "matchDirect": true,
+               "processing": "defaults", "headphoneCorrection": false}}
+```
+
+`covers` lists what the switch stands in for (the classic engine lists the first four).
+`effective` is what plays now; `processing` is `"defaults"` or `"yours"` (`"none"` from the
+classic engine, which has no processing chain). `previousEarProfile` is the profile chosen
+before the user picked the default one by hand (`setSetting earProfile`), for a "Back to"
+shortcut; picking any other profile clears it, and it is `null` when that profile is no
+longer installed or is the current one. Only the ear profile is remembered this way: the EQ
+and the headphone correction have their own on/off switches.
+
 ### Feature commands (Rust engine only)
 
 These groups are documented in full with their own subsystem. The classic engine answers
@@ -261,12 +300,15 @@ Sent whenever something the window shows changes.
                    "recommended": true, "itdUs": 709, "origin": "builtIn"}],
   "settings": {"tracking": true, "autoCenter": true, "predictionMs": 100, "measuredModel": true, "earProfile": "mit-kemar",
                "roomPercent": 15, "matchDirect": true, "autoSwitchOutput": true, "closeToTray": true, "hotkeys": true,
-               "checkForUpdates": true, "latency": 0, "engine": 0}
+               "checkForUpdates": true, "latency": 0, "engine": 0},
+  "useDefaults": {"enabled": false, "covers": ["…"], "defaultEarProfile": "mit-kemar", "previousEarProfile": null, "effective": {"…": "…"}}
 }
 ```
 
 `engine` is `"rust"` or `"classic"`. `statusKind` is `idle`, `ok`, `warn` or `error`. `layout` and `update` may be
-`null`. `error` also carries a problem found when loading the settings file (see configuration.md).
+`null`. `settings` always holds the user's stored values; `useDefaults` (see
+[Use Soundstage defaults](#use-soundstage-defaults)) says whether the defaults play instead, and is absent from
+older engines. `error` also carries a problem found when loading the settings file (see configuration.md).
 
 ### `status`
 
@@ -310,8 +352,8 @@ Sent in answer to every `hello`, and the `result` of a `hello` with an id:
 `capabilities` lists what this engine supports (the Rust engine's full list is `capabilities()` in
 `engine/src/service/protocol.rs`; the feature groups are in the table above); clients should check it rather than the
 engine name. The classic
-engine lists `protocol.ids`, `protocol.errors`, `protocol.health`, `settings.schema` and `headphones`. Other
-features add their own strings.
+engine lists `protocol.ids`, `protocol.errors`, `protocol.health`, `settings.schema`, `headphones` and
+`sound.defaults`. Other features add their own strings.
 
 ### `health` (protocol 2)
 

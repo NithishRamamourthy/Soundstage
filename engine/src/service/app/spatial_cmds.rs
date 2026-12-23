@@ -210,7 +210,7 @@ impl AppService {
             return;
         }
         if let Some(layout) = self.engine.layout() {
-            match ProfileBundle::prepare(&self.settings.ear_profile, rate, &layout, &resolved) {
+            match ProfileBundle::prepare(&self.sound().ear_profile, rate, &layout, &resolved) {
                 Ok(b) if b.taps() == spatial.session_taps() => spatial.publish_profile(b),
                 Ok(_) => {}
                 Err(e) => log(&format!("tone match not updated for the new layout: {}", e)),
@@ -222,16 +222,18 @@ impl AppService {
     /// stopping audio. False if that is not possible (nothing running, the head model,
     /// or the profile failed to load), so the caller restarts instead.
     pub(super) fn switch_profile_live(&mut self) -> bool {
-        if !self.engine.is_running() || !self.settings.measured_model {
+        // The ear model in effect (the defaults' while "Use Soundstage defaults" is on).
+        let sound = self.sound();
+        if !self.engine.is_running() || !sound.measured_model {
             return false;
         }
         let spatial = &self.engine.render.spatial;
         let rate = spatial.session_rate();
         let Some(layout) = self.engine.layout().filter(|_| rate != 0) else { return false };
-        match ProfileBundle::prepare(&self.settings.ear_profile, rate, &layout, &spatial.current_layout()) {
+        match ProfileBundle::prepare(&sound.ear_profile, rate, &layout, &spatial.current_layout()) {
             Ok(b) if b.taps() == spatial.session_taps() => {
                 spatial.publish_profile(b);
-                log(&format!("Sound  : switched to {} while playing", hrtf_set::profile_name(&self.settings.ear_profile)));
+                log(&format!("Sound  : switched to {} while playing", hrtf_set::profile_name(&sound.ear_profile)));
                 true
             }
             Ok(_) => false,

@@ -136,7 +136,21 @@ out of range, more than 20 filters. Nothing is guessed or clamped.
 - a model id chosen by hand (`"WH-1000XM5"`): that model, whatever is connected.
 - `"none"`: no correction.
 
-The model's correction applies when one was imported and it is switched on.
+The model's correction applies when one was imported and it is switched on, and *Use
+Soundstage defaults* is off.
+
+### Use Soundstage defaults
+
+*Use Soundstage defaults* ([configuration.md](configuration.md#use-soundstage-defaults)),
+on the Spatial audio page's Sound card and mirrored as the Calibration page's first card,
+turns the correction off along with the user's EQ, room and ear profile, without touching
+them: every imported correction, its on/off switch, its measured mode and the model choice
+stay stored, `correction.*` commands keep changing them, and the correction applies again
+as soon as the switch goes off. While it is on the state's `active` is false, `defaultsOn`
+is true and the first note says why. The ear profile the listening test applies (`calib.apply`)
+is stored the same way and plays once the defaults are off; the listening test itself
+always plays the profiles it compares. To turn only the correction off, use its own switch
+or choose *None*.
 
 ### Sound modes: what is checked, what is not claimed
 
@@ -178,6 +192,7 @@ ids; without one a command acts on the model in use.
 
 The state (`correction` event): `{supported, model, manual, detected: {model, from:
 "output"|"headphones", name} | null, effective, active, compare, processingEnabled,
+defaultsOn,
 headset: {model, noiseMode, noiseUnreadable, eqFlat, eqPreset}, notes: [string], models:
 [{id, builtIn: false, shareable: false, note, published: [string], correction: null |
 {enabled, name, format, source, measuredMode, measuredModeLabel, preampDb, appliedPreampDb,

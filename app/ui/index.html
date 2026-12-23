@@ -244,6 +244,11 @@
 
           <div class="card" style="--i:3">
             <div class="card-head"><h2>Sound</h2></div>
+            <div class="row" id="useDefaultsRow" hidden>
+              <div class="row-text"><div class="row-title">Use Soundstage defaults</div><div class="row-sub" id="useDefaultsSub">Plays the default sound. Your own choices stay saved and come back when you switch this off.</div></div>
+              <label class="switch"><input type="checkbox" id="useDefaults" aria-label="Use Soundstage defaults"><span></span></label>
+            </div>
+            <div class="callout defaults-note" id="useDefaultsNote" role="note" hidden>Soundstage defaults are playing. The settings below are your own, saved for when you switch the defaults off.</div>
             <div class="row">
               <div class="row-text"><div class="row-title">Measured ear responses</div><div class="row-sub">Real ear measurements. Off uses a simple head model.</div></div>
               <label class="switch"><input type="checkbox" data-setting="measuredModel"><span></span></label>
@@ -259,6 +264,7 @@
                   <svg viewBox="0 0 24 24"><path d="M9.5 6.5 15 12l-5.5 5.5"/></svg>
                 </button>
               </div>
+              <button class="link-btn ear-quick" id="earQuick" hidden></button>
               <p class="hint">Everyone's ears are shaped differently. Start with the recommended dummy heads at the top of the list, play the test sound, step through the profiles, and keep the one where sounds behind you seem to come from behind. The Calibration page can compare a few for you.</p>
             </div>
             <div class="row">
@@ -535,6 +541,7 @@
   <script src="shell.js"></script>
   <script src="hp-access.js"></script>
   <script src="ear-groups.js"></script>
+  <script src="use-defaults.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

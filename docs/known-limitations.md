@@ -113,6 +113,11 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
   approximated by 31 filters (the fit error is shown; largest near the top octave at
   44.1 kHz). Equalizer APO's per-channel and conditional commands are not supported. Not
   heard on real headphones yet.
+- **Use Soundstage defaults** covers Soundstage's own sound settings only: the headphones'
+  own EQ, noise control and other settings live in the headphones and are not overlaid
+  (set them on the Headphones page). With the classic engine it covers the ear profile,
+  room and match direct (that engine has no processing chain or correction). Not heard on
+  real headphones yet ([configuration.md](configuration.md#use-soundstage-defaults)).
 
 ## Engines and settings
 

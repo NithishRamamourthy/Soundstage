@@ -78,7 +78,18 @@ state with every model listed and none with built-in data; a made-up ParametricE
 imports for a named model; choosing the model by hand applies it; compare and switching it
 off stop applying it; it is saved under `HeadphoneCorrection`; a file with an out-of-range
 gain, a relative path, a model outside the table and a bad choice are refused and change
-nothing; clear removes it.
+nothing; *Use Soundstage defaults* stops it applying and keeps it, and switching the
+defaults off applies it again; clear removes it.
+
+Both engines, *Use Soundstage defaults* (`defaults.*`): the state reports the switch off
+with the user's settings in effect; on, the defaults play (`mit-kemar`, measured responses,
+15 % room, match direct) while `state.settings` and `settings.json` keep the user's values
+(the Rust engine's `Processing` too) and `UseDefaults.Enabled` is saved; a change made
+while on is stored and does not play; choosing the default ear profile offers the way back
+and going back clears it; the Rust engine's `fx` event says the defaults play and shows
+the user's chain; a non-boolean value is `invalid_argument`; the switch survives a restart,
+off plays the user's settings again (the change made meanwhile included), and `engineInfo`
+lists `sound.defaults`.
 
 To know that a reported state already reflects a command, the suite sends
 `directCompare` with an alternating value after it and waits for the state that echoes
