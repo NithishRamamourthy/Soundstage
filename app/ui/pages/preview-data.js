@@ -1,4 +1,5 @@
-// Browser preview only: made-up engine answers for the speakers, eq, room, hrtf and devices pages,
+// Browser preview only: made-up engine answers for the speakers, eq, room, hrtf and devices
+// pages and the Calibration page's headphone correction,
 // so their design can be worked on in a plain browser without Windows or the engine.
 // Nothing here runs inside the Soundstage app: it registers only when bridge.js runs its
 // preview (window.Bridge.preview === true) and offers the preview hooks
@@ -380,4 +381,72 @@
   R["devices.applyPreset"] = notInPreview;
   R["devices.deletePreset"] = notInPreview;
   emitDevices();
+
+  // ------------------------------------------------------------ correction.*
+  // Headphone correction as the Rust engine reports it (service/hp_correction.rs). No model
+  // has built-in data; files cannot be read in the browser, so import is refused. With
+  // ?hpc=1 the previewed model starts with a made-up correction (not a measurement) so the
+  // loaded view can be designed.
+  const HPC_MODELS = [
+    ["WH-1000XM6", ["oratory1990", "Kuulokenurkka", "Super Review (Bluetooth, and analog cable)"]],
+    ["WH-1000XM5", ["oratory1990", "Super Review", "Rtings (Br\u00fcel & Kj\u00e6r 5128)"]],
+    ["WH-1000XM4", ["oratory1990", "crinacle (GRAS 43AG-7)", "Rtings (Br\u00fcel & Kj\u00e6r 5128)", "HypetheSonics (noise cancelling on, and off)"]],
+  ];
+  const hpcQuery = new URLSearchParams((typeof location !== "undefined" && location.search) || "");
+  const MODE_LABEL = { unknown: "not stated", nc: "noise cancelling on", ambient: "ambient sound on", off: "noise cancelling off", wired: "headphone cable" };
+  const madeUp = () => ({
+    enabled: true, name: "Preview (made-up values)", format: "ParametricEQ", source: "", measuredMode: "unknown", measuredModeLabel: MODE_LABEL.unknown,
+    preampDb: -4, appliedPreampDb: -4.6, maxBoostDb: 4.6, fitErrorDb: null,
+    filters: [{ kind: "LSC", freq: 105, gainDb: -3, q: 0.7 }, { kind: "PK", freq: 2500, gainDb: 3, q: 1.4 }, { kind: "HSC", freq: 9000, gainDb: 2, q: 0.7 }],
+    points: 0, bands: 3, importedAt: Math.round(Date.now() / 1000) - 3600,
+    curve: Array.from({ length: 48 }, (_, i) => { const f = 20 * Math.pow(1000, i / 47), x = Math.log10(f); return [Math.round(f), Math.round((-4.6 - 3 / (1 + Math.exp((x - 2.1) * 6)) + 3 * Math.exp(-Math.pow((x - 3.4) / 0.25, 2)) + 2 / (1 + Math.exp(-(x - 3.95) * 6))) * 100) / 100]; }),
+  });
+  const hpc = { model: "auto", compare: false, corrections: {} };
+  if (hpcQuery.get("hpc") === "1" && inTable) hpc.corrections[model] = madeUp();
+  function hpcData() {
+    const detected = devicesState.connected && inTable ? { model, from: "headphones", name: model } : null;
+    const effective = hpc.model === "auto" ? (detected ? detected.model : null) : hpc.model === "none" ? null : hpc.model;
+    const cur = effective ? hpc.corrections[effective] : null;
+    const readable = model === "WH-1000XM6" || devicesState.allowUnverified;
+    const headset = devicesState.connected ? { model, noiseMode: readable ? "nc" : null, noiseUnreadable: readable ? null : "Not verified on this model.", eqFlat: readable ? true : null, eqPreset: readable ? "Off" : null } : { model: null, noiseMode: null, noiseUnreadable: null, eqFlat: null, eqPreset: null };
+    const notes = [];
+    if (cur && cur.enabled) {
+      if (cur.measuredMode === "unknown") notes.push("You have not said which noise control mode this correction was measured in. Noise cancelling and ambient sound change the headphones' sound, so it may fit only one mode.");
+      else if (cur.measuredMode === "wired") notes.push("This correction was measured through the headphone cable. Soundstage plays over Bluetooth, where the headphones may sound different.");
+      else if (headset.model === effective && headset.noiseMode && headset.noiseMode !== cur.measuredMode) notes.push("This correction was measured with " + MODE_LABEL[cur.measuredMode] + ", but the headphones are set to " + MODE_LABEL[headset.noiseMode] + ". It fits only the mode it was measured in.");
+      else if (headset.model === effective && !headset.noiseMode) notes.push("This correction was measured with " + MODE_LABEL[cur.measuredMode] + ". Soundstage cannot read the headphones' noise control mode here (Not verified on this model), so check that it matches.");
+    }
+    return {
+      supported: true, model: hpc.model, manual: hpc.model !== "auto", detected, effective, active: !!(cur && cur.enabled) && !hpc.compare, compare: hpc.compare, processingEnabled: true,
+      headset, notes,
+      models: HPC_MODELS.map(([id, published]) => ({ id, builtIn: false, shareable: false, published, correction: hpc.corrections[id] ? copy(hpc.corrections[id]) : null,
+        note: "No shareable measurement for the " + id + " is built in. Published measurements and correction EQs exist, but none comes with a licence that lets Soundstage include it. Import a correction file you obtained yourself (ParametricEQ, FixedBandEQ or GraphicEQ text file), or shape the sound by hand with the Soundstage EQ." })),
+      otherModels: [], formats: ["ParametricEQ", "FixedBandEQ", "GraphicEQ"], measuredModes: ["unknown", "nc", "ambient", "off", "wired"], maxFileBytes: 65536, latencyMs: 0,
+    };
+  }
+  const hpcReply = () => { const d = hpcData(); setTimeout(() => emit("correction", d), 10); return d; };
+  const hpcTarget = (a) => {
+    if (a.model) { if (!HPC_MODELS.some(([id]) => id === a.model)) refuse("invalid_argument", "\u201c" + a.model + "\u201d is not a model Soundstage can correct."); return a.model; }
+    const d = hpcData();
+    return d.effective || refuse("invalid_argument", "No headphone model is in use. Choose your model first (Calibration page, Headphone model).");
+  };
+  R["correction.get"] = () => hpcData();
+  R["correction.set"] = (a) => {
+    if ("choice" in a) {
+      if (!["auto", "none"].concat(HPC_MODELS.map(([id]) => id)).includes(a.choice)) refuse("invalid_argument", "\u201c" + a.choice + "\u201d is not a model Soundstage can correct.");
+      hpc.model = a.choice;
+    }
+    if ("enabled" in a || "measuredMode" in a || "source" in a) {
+      const id = hpcTarget(a);
+      const c = hpc.corrections[id] || refuse("not_found", "There is no correction for the " + id + ". Import one first.");
+      if ("enabled" in a) c.enabled = !!a.enabled;
+      if ("measuredMode" in a) { if (!MODE_LABEL[a.measuredMode]) refuse("invalid_argument", "\"measuredMode\" must be unknown, nc, ambient, off or wired."); c.measuredMode = a.measuredMode; c.measuredModeLabel = MODE_LABEL[a.measuredMode]; }
+      if ("source" in a) c.source = String(a.source).slice(0, 80);
+    }
+    return hpcReply();
+  };
+  R["correction.import"] = notInPreview;
+  R["correction.clear"] = (a) => { const id = hpcTarget(a); if (!hpc.corrections[id]) refuse("not_found", "There is no correction for the " + id + "."); delete hpc.corrections[id]; return hpcReply(); };
+  R["correction.compare"] = (a) => { hpc.compare = !!a.on; return hpcReply(); };
+  B.on("headphones", () => setTimeout(() => emit("correction", hpcData()), 20));
 })();

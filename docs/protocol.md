@@ -232,6 +232,7 @@ each with `unknown_command`; check `capabilities` in `engineInfo` before using t
 | `mixer.` | `mixer.sessions`, `mixer.groups`, `mixer.processLoopback` (Windows build 20348 or later) | `mixer.list`, `mixer.subscribe`, `mixer.setVolume`, `mixer.setMute`, `mixer.setSolo`, `mixer.setApp`, `mixer.setGroup`, `mixer.removeGroup`, `mixer.setRule` | `mixer` | [app-mixer.md](app-mixer.md) |
 | `devices.` | `devices.management`, `devices.capabilities`, `devices.batteryAlerts`, `devices.presets` | `devices.list`, `devices.select` {deviceId}, `devices.capabilities`, `devices.setBatteryAlerts`, `devices.setAllowUnverified`, `devices.savePreset`, `devices.applyPreset`, `devices.deletePreset` | `devices`, `devices.batteryAlert` | [hardware-abstraction.md](hardware-abstraction.md) |
 | `calib.` | `calibration.listeningTest`, `calibration.history` | `calib.status`, `calib.start`, `calib.answer`, `calib.next`, `calib.replay`, `calib.stop`, `calib.result` {runId?}, `calib.history`, `calib.apply` | `calibration` | [calibration.md](calibration.md) |
+| `correction.` | `calibration.headphoneCorrection` | `correction.get`, `correction.set` {choice?, enabled?, measuredMode?, source?, model?}, `correction.import` {path, model?, measuredMode?, source?}, `correction.clear` {model?}, `correction.compare` {on} (every reply carries the state) | `correction` | [calibration.md](calibration.md#correction-protocol-rust-engine) |
 
 With an `id`, a refused feature command replies `invalid_argument` with the reason, and an
 unknown name under one of these prefixes replies `unknown_command`. Because `id` is the request
@@ -282,7 +283,7 @@ second), `tracked`, `inputDb`, `outputDb`, `peaks` (per channel), `bufferMs`, `u
 | `captureMs` | the last captured packet (its first sample waited that long) | measured packet size; planned 10 ms (2 ms for the test sound) until the first packet |
 | `queueMs` | audio in the queue between processing and output | measured fill; the resampler reads inside the queue, so it adds nothing on top |
 | `outputBufferMs` | audio in the headphones' Windows buffer | measured (`GetCurrentPadding`) after the last write; planned size until then |
-| `processingMs` | the processing chain: one convolution block (256, 512 or 1024 samples) while an impulse response plays, plus look-ahead + 8 samples while the limiter is on | computed from the running settings; 0 in the direct comparison and in the classic engine (no chain) |
+| `processingMs` | the processing chain: one convolution block (256, 512 or 1024 samples) while an impulse response plays, plus look-ahead + 8 samples while the limiter is on; the Soundstage EQ and the headphone correction add nothing (biquads, sample by sample) | computed from the running settings; 0 in the direct comparison and in the classic engine (no chain) |
 | `renderMs` | the renderer, for a source straight ahead: delay-line offset, response pre-roll and the nearer ear's delay (measured responses; about 0.4 ms), or the head radius over the speed of sound (simple head model, 0.255 ms); plus 256 samples while Match direct sound is on | computed from the running settings and ear profile; 0 in the direct comparison |
 
 Bluetooth transmission and Windows' own mixing beyond the reported buffer are not included anywhere (Windows does not
@@ -336,6 +337,13 @@ The same data as the `profile.list` result, after each change.
 
 What automatic profile switching is doing, whenever that changes: the `status` object of
 [`profile.autoGet`](#automatic-switching-capability-profilesauto). `state.autoProfile` carries the same object.
+
+### `correction` (Rust engine)
+
+The headphone correction's state: which model is in use, each model's imported correction
+and the notes about sound modes. Sent after `hello`, after every `correction.*` change and
+when the headphones in use or what they report changes (checked once a second). Layout in
+[calibration.md](calibration.md#correction-protocol-rust-engine).
 
 ### `error`, `fatal`, `bye`
 

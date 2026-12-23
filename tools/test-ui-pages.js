@@ -2,7 +2,8 @@
 // Unit tests for the pure parts of the page modules (app/ui/pages): the diagnostics
 // troubleshooting rules and report privacy, the profiles name and path checks, and the
 // Headphones page's control states (hp-access.js) with the browser preview's devices data
-// (pages/preview-data.js) for each previewed model, and automatic switching rule edits.
+// (pages/preview-data.js) for each previewed model, automatic switching rule edits, and the
+// Calibration page's headphone correction helpers and preview answers.
 // Node only, no packages: node tools/test-ui-pages.js [path/to/app/ui]
 "use strict";
 const fs = require("fs");
@@ -99,6 +100,26 @@ ok(pv.R["devices.list"]().capabilities.find((c) => c.id === "headTracking").stat
 pv = previewFor("WF-1000XM5", true);
 ok(HA.forFeature(pv.R["devices.list"](), "noiseControl").state === "unverified" && pv.R["devices.list"]().modelInTable === false, "preview model not in table, allowed: marked");
 ok(pv.R["devices.list"]().capabilities.find((c) => c.id === "firmwareUpdate").status === "unsupported", "preview: firmware update never offered");
+// Calibration page: headphone correction helpers and the preview's correction.* answers.
+vm.runInContext(fs.readFileSync(path.join(ui, "pages", "calibration.js"), "utf8"), ctxv);
+const C = win.SoundstagePages.calibration._test;
+ok(!C.corrPathProblem("C:\\Users\\x\\Downloads\\Sony WH-1000XM5 ParametricEQ.txt") && !C.corrPathProblem("/home/x/eq.TXT"), "correction path: absolute .txt accepted");
+ok(C.corrPathProblem("") && C.corrPathProblem("eq.txt") && C.corrPathProblem("C:\\a\\eq.json") && C.corrPathProblem("\\\\srv\\s\\eq.txt") && C.corrPathProblem("C:\\a\\..\\eq.txt"), "correction path: relative, wrong type, network and .. refused");
+const ch = C.corrChoices({ detected: { model: "WH-1000XM5", from: "output", name: "Headphones (WH-1000XM5)" }, models: [{ id: "WH-1000XM6" }, { id: "WH-1000XM5" }, { id: "WH-1000XM4" }] });
+ok(ch.length === 5 && ch[0][0] === "auto" && /WH-1000XM5, from the output device/.test(ch[0][1]) && ch[4][0] === "none", "correction model choices: automatic names the detected model, then each model, then none");
+ok(/no supported headphones/.test(C.corrChoices(null)[0][1]), "correction model choices without a detection");
+const cp = C.curvePath([[20, 0], [20000, 12]], 300, 100, 12);
+ok(cp === "M0.0 50.0 L300.0 0.0" && C.curvePath([], 300, 100, 12) === "" && C.curvePath([[1000, 99], [2000, -99]], 300, 100, 12).endsWith(" 100.0"), "correction curve path: log axis, clamped to the range");
+pv = previewFor("WH-1000XM5", false);
+let hc = pv.R["correction.get"]();
+ok(hc.supported && hc.effective === "WH-1000XM5" && hc.detected.from === "headphones" && hc.models.length === 3 && hc.models.every((m) => m.builtIn === false && /No shareable measurement/.test(m.note)), "preview correction: XM5 detected, no built-in data for any model");
+ok(hc.headset.noiseMode === null && /Not verified/.test(hc.headset.noiseUnreadable), "preview correction: XM5's noise mode is not read (not verified)");
+let threw = null; try { pv.R["correction.import"]({ path: "C:\\x.txt" }); } catch (e) { threw = e; }
+ok(threw && threw.code === "unsupported", "preview correction: import refused in the browser");
+threw = null; try { pv.R["correction.set"]({ enabled: true }); } catch (e) { threw = e; }
+ok(threw && threw.code === "not_found", "preview correction: nothing to switch before an import");
+ok(pv.R["correction.set"]({ choice: "WH-1000XM6" }).effective === "WH-1000XM6" && pv.R["correction.set"]({ choice: "none" }).effective === null, "preview correction: a hand choice wins, none turns it off");
+ok(pv.events.some((e) => e[0] === "correction"), "preview sends a correction event");
 // Ear profile grouping (ear-groups.js) and the preview's profile lists.
 vm.runInContext(fs.readFileSync(path.join(ui, "ear-groups.js"), "utf8"), ctxv);
 const EG = win.EarGroups;

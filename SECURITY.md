@@ -85,10 +85,12 @@ window (WebView2, app/ui) --Tauri IPC--> shell (app/src-tauri) --stdin/stdout pi
 - **Profile import/export paths** must be absolute, end in `.json`, contain no `..` and not be network (UNC) or
   device paths. Imports are capped at 256 KiB and must be valid Soundstage profiles; their app-only keys are
   dropped. Exports go only into an existing folder and never replace a file that is not itself a Soundstage profile.
-- **Other files the user names** (EQ files, WAV impulse responses, ear profile packs) go through the same kind of
-  checks: absolute path, no `..`, no device namespaces or reserved names, the right extension, a regular file and a
-  size limit ([dsp-and-room.md](docs/dsp-and-room.md), [hrtf-library.md](docs/hrtf-library.md)). An imported ear
-  profile is copied into Soundstage's own folder under a name Soundstage chooses.
+- **Other files the user names** (EQ files, WAV impulse responses, ear profile packs, headphone correction files)
+  go through the same kind of checks: absolute path, no `..`, no device namespaces or reserved names, the right
+  extension, a regular file and a size limit ([dsp-and-room.md](docs/dsp-and-room.md),
+  [hrtf-library.md](docs/hrtf-library.md), [calibration.md](docs/calibration.md#file-formats-import)). An imported
+  ear profile is copied into Soundstage's own folder under a name Soundstage chooses. A headphone correction file
+  (64 KiB at most) is parsed strictly, line by line, and only the parsed filters are kept, in settings.json.
 - **Listening test results** hold the test plan, each trial's target and answer, and the result; no audio
   ([calibration.md](docs/calibration.md#results-history)). At most 50 are kept.
 
