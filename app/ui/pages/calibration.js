@@ -45,6 +45,7 @@
   let view = "auto"; // "auto" follows the engine; "history" or "past" are local
   let history = null;
   let past = null; // a saved run's result being viewed: { runId, result }
+  let trialUi = null; // updates the trial shown to match `answer`, keeping its elements
   let answer = { az: null, el: 0, distance: null, trial: -1 };
   const options = { mode: "top", picked: [], trials: 16, tests: TESTS.map((t) => t[0]) };
   let onVisibility = null;
@@ -140,9 +141,11 @@
 
   // ---------------------------------------------------------------- trial
 
-  function picker(trialActive) {
+  // The answer changes without a full render: replacing the slider or the circle would end
+  // the drag that is changing it.
+  function picker() {
     const R = 100;
-    const svg = s("svg", { viewBox: "-130 -130 260 260", class: "pg-calib-picker", role: "slider", tabindex: "0", "aria-label": "Direction you heard: azimuth", "aria-valuemin": "-180", "aria-valuemax": "180", "aria-valuenow": answer.az === null ? "0" : String(Math.round(answer.az)), "aria-valuetext": answer.az === null ? "not chosen" : describeAz(answer.az) });
+    const svg = s("svg", { viewBox: "-130 -130 260 260", class: "pg-calib-picker", role: "slider", tabindex: "0", "aria-label": "Direction you heard: azimuth", "aria-valuemin": "-180", "aria-valuemax": "180" });
     svg.append(
       s("circle", { cx: 0, cy: 0, r: R, class: "ring" }),
       s("circle", { cx: 0, cy: 0, r: R * 0.5, class: "ring faint" }),
@@ -158,32 +161,36 @@
       s("ellipse", { cx: -27, cy: 0, rx: 4, ry: 8, class: "head" }),
       s("ellipse", { cx: 27, cy: 0, rx: 4, ry: 8, class: "head" }),
     );
-    if (answer.az !== null) {
+    const mark = s("g");
+    svg.append(mark);
+    const update = () => {
+      svg.setAttribute("aria-valuenow", answer.az === null ? "0" : String(Math.round(answer.az)));
+      svg.setAttribute("aria-valuetext", answer.az === null ? "not chosen" : describeAz(answer.az));
+      if (answer.az === null) { mark.replaceChildren(); return; }
       const r = R * Math.cos((answer.el * Math.PI) / 180);
       const a = (answer.az * Math.PI) / 180;
       const x = r * Math.sin(a), y = -r * Math.cos(a);
-      svg.append(s("line", { x1: 0, y1: 0, x2: x.toFixed(1), y2: y.toFixed(1), class: "ray" }), s("circle", { cx: x.toFixed(1), cy: y.toFixed(1), r: 9, class: "mark" + (answer.el < 0 ? " below" : "") }));
-    }
+      mark.replaceChildren(s("line", { x1: 0, y1: 0, x2: x.toFixed(1), y2: y.toFixed(1), class: "ray" }), s("circle", { cx: x.toFixed(1), cy: y.toFixed(1), r: 9, class: "mark" + (answer.el < 0 ? " below" : "") }));
+    };
     const setFromEvent = (ev) => {
       const pt = svg.getBoundingClientRect();
       const x = ((ev.clientX - pt.left) / pt.width) * 260 - 130;
       const y = ((ev.clientY - pt.top) / pt.height) * 260 - 130;
       if (Math.hypot(x, y) < 6) return;
       answer.az = Math.round((Math.atan2(x, -y) * 180) / Math.PI);
-      render(true);
+      trialUi();
     };
-    if (trialActive) {
-      let dragging = false;
-      svg.addEventListener("pointerdown", (ev) => { dragging = true; svg.setPointerCapture(ev.pointerId); setFromEvent(ev); });
-      svg.addEventListener("pointermove", (ev) => { if (dragging) setFromEvent(ev); });
-      svg.addEventListener("pointerup", () => { dragging = false; });
-      svg.addEventListener("keydown", (ev) => {
-        const step = ev.shiftKey ? 15 : 5;
-        if (ev.key === "ArrowLeft" || ev.key === "ArrowDown") { answer.az = wrapAz((answer.az || 0) - step); ev.preventDefault(); render(true); }
-        else if (ev.key === "ArrowRight" || ev.key === "ArrowUp") { answer.az = wrapAz((answer.az || 0) + step); ev.preventDefault(); render(true); }
-      });
-    }
-    return svg;
+    let dragging = false;
+    svg.addEventListener("pointerdown", (ev) => { dragging = true; svg.setPointerCapture(ev.pointerId); setFromEvent(ev); });
+    svg.addEventListener("pointermove", (ev) => { if (dragging) setFromEvent(ev); });
+    svg.addEventListener("pointerup", () => { dragging = false; });
+    svg.addEventListener("pointercancel", () => { dragging = false; });
+    svg.addEventListener("keydown", (ev) => {
+      const step = ev.shiftKey ? 15 : 5;
+      if (ev.key === "ArrowLeft" || ev.key === "ArrowDown") { answer.az = wrapAz((answer.az || 0) - step); ev.preventDefault(); trialUi(); }
+      else if (ev.key === "ArrowRight" || ev.key === "ArrowUp") { answer.az = wrapAz((answer.az || 0) + step); ev.preventDefault(); trialUi(); }
+    });
+    return { svg, update };
   }
 
   function describeAz(az) {
@@ -205,19 +212,40 @@
     const done = c.trial || 0;
     const playing = c.phase === "playing";
     const needsDistance = !!c.asksDistance;
-    const ready = answer.az !== null && (!needsDistance || answer.distance);
+    const ready = () => answer.az !== null && (!needsDistance || !!answer.distance);
     const submit = async () => {
-      if (!ready) return;
+      if (!ready()) return;
       const args = { trial: c.trial, azimuth: answer.az, elevation: answer.el };
       if (needsDistance) args.distanceBin = answer.distance;
       const ok = await run("calib.answer", args);
       if (ok) await run("calib.next");
     };
     const elev = h("input", {
-      type: "range", class: "slider", min: "-45", max: "90", step: "5", value: String(answer.el), "aria-label": "Height you heard, degrees", "aria-valuetext": describeEl(answer.el),
-      style: "--p:" + (((answer.el + 45) / 135) * 100).toFixed(1) + "%",
-      oninput: (e) => { answer.el = Number(e.target.value); render(true); },
+      type: "range", class: "slider", min: "-45", max: "90", step: "5", value: String(answer.el), "aria-label": "Height you heard, degrees",
+      oninput: (e) => { answer.el = Number(e.target.value); trialUi(); },
     });
+    const circle = picker();
+    const dirText = h("span", { class: "v" });
+    const heightText = h("span", { class: "v" });
+    const heightPill = h("div", { class: "value-pill" });
+    const flip = h("button", { class: "btn small", onclick: () => { answer.az = wrapAz(180 - answer.az); trialUi(); }, text: "Flip front / back" });
+    const distance = ["near", "far"].map((d) => h("button", { role: "radio", onclick: () => { answer.distance = d; trialUi(); }, text: d === "near" ? "Near" : "Far" }));
+    const submitBtn = h("button", { class: "btn primary", onclick: submit, text: "Submit and continue" });
+    trialUi = () => {
+      circle.update();
+      dirText.textContent = answer.az === null ? "click the circle" : describeAz(answer.az);
+      heightText.textContent = heightPill.textContent = describeEl(answer.el);
+      elev.setAttribute("aria-valuetext", describeEl(answer.el));
+      elev.style.setProperty("--p", (((answer.el + 45) / 135) * 100).toFixed(1) + "%");
+      flip.disabled = answer.az === null;
+      distance.forEach((b, i) => {
+        const on = answer.distance === ["near", "far"][i];
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-checked", String(on));
+      });
+      submitBtn.disabled = busy || !ready();
+    };
+    trialUi();
     return [
       h("div", { class: "card pg-calib-trial", style: "--i:0" },
         h("div", { class: "card-head" },
@@ -229,25 +257,25 @@
           h("span", { class: "pg-calib-dot", "aria-hidden": "true" }),
           h("span", { text: playing ? "Listening… the bursts repeat until you answer." : c.currentAnswered ? "Answer recorded." : "Not playing. Press Play to hear this trial." })),
         h("div", { class: "pg-calib-answer" },
-          h("div", { class: "pg-calib-picker-wrap" }, picker(true)),
+          h("div", { class: "pg-calib-picker-wrap" }, circle.svg),
           h("div", { class: "pg-calib-controls" },
             h("div", { class: "pg-calib-readout" },
-              h("div", {}, h("span", { class: "k", text: "Direction" }), h("span", { class: "v", text: answer.az === null ? "click the circle" : describeAz(answer.az) })),
-              h("div", {}, h("span", { class: "k", text: "Height" }), h("span", { class: "v", text: describeEl(answer.el) }))),
-            h("button", { class: "btn small", disabled: answer.az === null, onclick: () => { answer.az = wrapAz(180 - answer.az); render(true); }, text: "Flip front / back" }),
-            h("div", { class: "row column" }, h("div", { class: "row-line" }, h("div", { class: "row-title", text: "Height" }), h("div", { class: "value-pill", text: describeEl(answer.el) })), elev),
+              h("div", {}, h("span", { class: "k", text: "Direction" }), dirText),
+              h("div", {}, h("span", { class: "k", text: "Height" }), heightText)),
+            flip,
+            h("div", { class: "row column" }, h("div", { class: "row-line" }, h("div", { class: "row-title", text: "Height" }), heightPill), elev),
             needsDistance
               ? h("div", { class: "pg-calib-distance" },
                   h("span", { class: "field-label", text: "Did it sound near or far?" }),
                   h("div", { class: "segmented two small", role: "radiogroup", "aria-label": "Distance" },
-                    ["near", "far"].map((d) => h("button", { role: "radio", "aria-checked": String(answer.distance === d), class: answer.distance === d ? "on" : "", onclick: () => { answer.distance = d; render(true); }, text: d === "near" ? "Near" : "Far" }))))
+                    distance))
               : null)),
         h("div", { class: "pg-calib-buttons" },
           h("button", { class: "btn ghost", disabled: busy, onclick: () => { if (window.confirm("Stop the test? Answers so far are saved to the history.")) run("calib.stop"); }, text: "Stop test" }),
           h("span", { class: "spacer" }),
           h("button", { class: "btn", disabled: busy, onclick: () => run("calib.replay"), text: playing ? "Restart sound" : "Play" }),
           h("button", { class: "btn", disabled: busy, title: "Skip this trial (it will not count)", onclick: () => run("calib.next"), text: "Skip" }),
-          h("button", { class: "btn primary", disabled: busy || !ready, onclick: submit, text: "Submit and continue" }))),
+          submitBtn)),
     ];
   }
 

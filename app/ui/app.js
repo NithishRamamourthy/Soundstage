@@ -696,6 +696,7 @@
   B.on("status", renderStatus);
   B.on("error", (e) => toast(e.message || "Something went wrong.", "error"));
   B.on("down", (e) => toast(e.message, "error"));
+  B.on("devices.batteryAlert", (a) => toast((a && a.message) || "Headphone battery is low.", "warn"));
   B.on("notice", (e) => { forcedClassic = true; toast(e.message); });
   window.addEventListener("error", (e) => toast("Something went wrong in the window: " + e.message, "error"));
   window.addEventListener("unhandledrejection", (e) => toast(String(e.reason), "error"));
