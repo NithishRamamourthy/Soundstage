@@ -51,7 +51,12 @@ impl Tracker {
             .name("tracker".into())
             .spawn(move || run(pose2, stop2, log))
             .ok();
-        Tracker { stop, thread, pose, finished: false }
+        Tracker {
+            stop,
+            thread,
+            pose,
+            finished: false,
+        }
     }
 
     pub fn stop(mut self) {
@@ -118,12 +123,18 @@ fn run(pose: Arc<HeadPose>, stop: Arc<AtomicBool>, log: Box<dyn Fn(String) + Sen
         };
         said_missing = false;
         search.reset();
-        let name = if candidate.product.is_empty() { "headphones".to_string() } else { candidate.product.clone() };
+        let name = if candidate.product.is_empty() {
+            "headphones".to_string()
+        } else {
+            candidate.product.clone()
+        };
         pose.set_link(LinkState::Connecting, Some(name.clone()));
         let reader_stop = Arc::new(AtomicBool::new(false));
         let pose2 = pose.clone();
         let mut filter = OrientationFilter::new(FilterConfig::unsmoothed());
-        let result = hid::connect(&candidate, reader_stop.clone(), move |sample| deliver(&pose2, &mut filter, &sample));
+        let result = hid::connect(&candidate, reader_stop.clone(), move |sample| {
+            deliver(&pose2, &mut filter, &sample)
+        });
         match result {
             Ok(reader) => {
                 pose.set_link(LinkState::Connected, None);
@@ -142,7 +153,10 @@ fn run(pose: Arc<HeadPose>, stop: Arc<AtomicBool>, log: Box<dyn Fn(String) + Sen
                 if !stop.load(Ordering::Relaxed) {
                     pose.set_link(LinkState::Disconnected, None);
                     if silent {
-                        log(format!("Tracker: the motion sensor sent nothing for {:.0} s; reopening it", SILENT_RECONNECT_SECONDS));
+                        log(format!(
+                            "Tracker: the motion sensor sent nothing for {:.0} s; reopening it",
+                            SILENT_RECONNECT_SECONDS
+                        ));
                     } else {
                         log("Tracker: the motion sensor went away; looking again".into());
                     }
@@ -208,12 +222,37 @@ mod tests {
         let clock = ManualClock::default();
         let pose = HeadPose::with_clock(Box::new(clock.clone()));
         let mut f = OrientationFilter::new(FilterConfig::unsmoothed());
-        let good = MotionSample { rotation_vector: Vec3::new(0.0, 0.0, 0.2), angular_velocity: Some(Vec3::default()), received_at: 0.0 };
+        let good = MotionSample {
+            rotation_vector: Vec3::new(0.0, 0.0, 0.2),
+            angular_velocity: Some(Vec3::default()),
+            received_at: 0.0,
+        };
         deliver(&pose, &mut f, &good);
         clock.advance(0.02);
-        deliver(&pose, &mut f, &MotionSample { rotation_vector: Vec3::new(f64::NAN, 0.0, 0.0), ..good });
-        deliver(&pose, &mut f, &MotionSample { rotation_vector: Vec3::new(0.0, 0.0, 9.0), ..good });
-        deliver(&pose, &mut f, &MotionSample { angular_velocity: Some(Vec3::new(f64::INFINITY, 0.0, 0.0)), ..good });
+        deliver(
+            &pose,
+            &mut f,
+            &MotionSample {
+                rotation_vector: Vec3::new(f64::NAN, 0.0, 0.0),
+                ..good
+            },
+        );
+        deliver(
+            &pose,
+            &mut f,
+            &MotionSample {
+                rotation_vector: Vec3::new(0.0, 0.0, 9.0),
+                ..good
+            },
+        );
+        deliver(
+            &pose,
+            &mut f,
+            &MotionSample {
+                angular_velocity: Some(Vec3::new(f64::INFINITY, 0.0, 0.0)),
+                ..good
+            },
+        );
         let d = pose.diagnostics();
         assert_eq!(d.counters.accepted, 1);
         assert_eq!(d.counters.non_finite, 2);

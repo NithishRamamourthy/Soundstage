@@ -21,7 +21,10 @@ impl FilterConfig {
     /// by default, but no smoothing here, because the head pose runs its own adaptive
     /// (One-Euro) filter and smoothing twice would only add delay.
     pub fn unsmoothed() -> Self {
-        FilterConfig { smoothing: 1.0, ..FilterConfig::default() }
+        FilterConfig {
+            smoothing: 1.0,
+            ..FilterConfig::default()
+        }
     }
 }
 
@@ -31,7 +34,10 @@ impl Default for FilterConfig {
             smoothing: 0.18,
             fast_movement_radians_per_second: 2.5,
             drift_correction_per_second: 0.002,
-            axes: AxisMapping { source: [1, 0, 2], sign: [-1.0, 1.0, -1.0] },
+            axes: AxisMapping {
+                source: [1, 0, 2],
+                sign: [-1.0, 1.0, -1.0],
+            },
         }
     }
 }
@@ -60,7 +66,10 @@ pub struct OrientationFilter {
 
 impl OrientationFilter {
     pub fn new(config: FilterConfig) -> Self {
-        OrientationFilter { config, ..Default::default() }
+        OrientationFilter {
+            config,
+            ..Default::default()
+        }
     }
 
     /// Returns the head orientation for a sample, as Euler angles in degrees.
@@ -74,7 +83,10 @@ impl OrientationFilter {
         let rotation = remap(sample.rotation_vector, &self.config.axes);
         // Missing angular velocity counts as zero for the still-detection heuristic, so an
         // orientation-only device simply goes without drift correction.
-        let angular = sample.angular_velocity.map(|v| remap(v, &self.config.axes)).unwrap_or_default();
+        let angular = sample
+            .angular_velocity
+            .map(|v| remap(v, &self.config.axes))
+            .unwrap_or_default();
         let raw = rotation_vector_to_quaternion(rotation);
         if !self.initialized {
             self.filtered = raw;
@@ -93,7 +105,8 @@ impl OrientationFilter {
         self.last = sample.received_at;
         let speed = angular.length();
         let fast = (speed / self.config.fast_movement_radians_per_second.max(0.01)).clamp(0.0, 1.0);
-        let alpha = (self.config.smoothing + (1.0 - self.config.smoothing) * fast).clamp(0.001, 1.0);
+        let alpha =
+            (self.config.smoothing + (1.0 - self.config.smoothing) * fast).clamp(0.001, 1.0);
         self.filtered = slerp(self.filtered, raw, alpha);
         // Estimate only a tiny gyro bias while nearly still. Never pull a deliberately held
         // pose toward the centre.
@@ -107,7 +120,10 @@ impl OrientationFilter {
             self.integrated_drift.z += self.gyro_bias.z * dt;
             self.drift = rotation_vector_to_quaternion(self.integrated_drift);
         }
-        let orientation = multiply(conjugate(self.drift), multiply(conjugate(self.center), self.filtered));
+        let orientation = multiply(
+            conjugate(self.drift),
+            multiply(conjugate(self.center), self.filtered),
+        );
         (raw, orientation)
     }
 }
@@ -117,7 +133,11 @@ mod tests {
     use super::*;
 
     fn sample(v: Vec3, t: f64) -> MotionSample {
-        MotionSample { rotation_vector: v, angular_velocity: Some(Vec3::default()), received_at: t }
+        MotionSample {
+            rotation_vector: v,
+            angular_velocity: Some(Vec3::default()),
+            received_at: t,
+        }
     }
 
     #[test]

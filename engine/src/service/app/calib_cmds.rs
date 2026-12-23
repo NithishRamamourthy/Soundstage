@@ -8,14 +8,26 @@
 
 use super::AppService;
 use crate::calibration::scoring::{Dir, DistanceBin};
-use crate::calibration::{self, Plan, Session, TestKind, ALL_TESTS, DEFAULT_PROFILES, DEFAULT_TRIALS};
+use crate::calibration::{
+    self, Plan, Session, TestKind, ALL_TESTS, DEFAULT_PROFILES, DEFAULT_TRIALS,
+};
 use crate::dsp::hrtf_set;
 use crate::engine::{DemoSignal, EngineOptions};
 use crate::service::protocol::{emit, log, Args, CmdError, Code};
 use serde_json::{json, Value};
 
 /// Every `calib.` command this engine knows.
-pub(super) const CALIB_COMMANDS: &[&str] = &["calib.status", "calib.start", "calib.answer", "calib.next", "calib.replay", "calib.stop", "calib.result", "calib.history", "calib.apply"];
+pub(super) const CALIB_COMMANDS: &[&str] = &[
+    "calib.status",
+    "calib.start",
+    "calib.answer",
+    "calib.next",
+    "calib.replay",
+    "calib.stop",
+    "calib.result",
+    "calib.history",
+    "calib.apply",
+];
 
 /// The calibration run in progress (if any) and what the test sound is doing for it.
 #[derive(Default)]
@@ -28,7 +40,10 @@ pub(super) struct CalibState {
 }
 
 fn now_secs() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn name_of(id: &str) -> String {
@@ -80,7 +95,9 @@ impl AppService {
 
     fn calibration_json(&self) -> Value {
         match &self.calib.session {
-            None => json!({ "active": false, "phase": "idle", "lastSaved": self.calib.last_saved, "disclaimer": calibration::DISCLAIMER }),
+            None => {
+                json!({ "active": false, "phase": "idle", "lastSaved": self.calib.last_saved, "disclaimer": calibration::DISCLAIMER })
+            }
             Some(s) => {
                 let phase = if s.finished {
                     "finished"
@@ -105,12 +122,23 @@ impl AppService {
     /// Plays the current trial (restarting the test session for it).
     fn calib_play(&mut self) -> Result<(), CmdError> {
         if self.is_on || self.recovery.is_recovering() {
-            return Err(CmdError::invalid("Turn spatial audio off first: the calibration test plays on its own."));
+            return Err(CmdError::invalid(
+                "Turn spatial audio off first: the calibration test plays on its own.",
+            ));
         }
         if self.output.is_none() {
-            return Err(CmdError::new(Code::DeviceNotFound, "Choose your headphones first."));
+            return Err(CmdError::new(
+                Code::DeviceNotFound,
+                "Choose your headphones first.",
+            ));
         }
-        if self.calib.session.as_ref().and_then(|s| s.current_trial()).is_none() {
+        if self
+            .calib
+            .session
+            .as_ref()
+            .and_then(|s| s.current_trial())
+            .is_none()
+        {
             return Err(CmdError::invalid("There is no trial to play."));
         }
         self.speaker_test_next = None;
@@ -120,7 +148,10 @@ impl AppService {
         self.emit_state();
         if !self.testing {
             self.calib.playing = false;
-            let why = self.error.clone().unwrap_or_else(|| "The test sound could not start.".into());
+            let why = self
+                .error
+                .clone()
+                .unwrap_or_else(|| "The test sound could not start.".into());
             return Err(CmdError::new(Code::Internal, why));
         }
         Ok(())
@@ -171,10 +202,26 @@ impl AppService {
             "calib.start" => {
                 let all = hrtf_set::profiles();
                 let installed: Vec<String> = all.iter().map(|p| p.id.clone()).collect();
-                let recommended: Vec<String> = all.iter().filter(|p| p.recommended).map(|p| p.id.clone()).collect();
+                let recommended: Vec<String> = all
+                    .iter()
+                    .filter(|p| p.recommended)
+                    .map(|p| p.id.clone())
+                    .collect();
                 let profiles = match a.0.get("profiles").and_then(Value::as_array) {
-                    Some(list) => list.iter().map(|v| v.as_str().map(str::to_string).ok_or_else(|| CmdError::invalid("\"profiles\" must be a list of ear profile ids."))).collect::<Result<Vec<_>, _>>()?,
-                    None => calibration::default_profiles(&self.settings.ear_profile, &installed, &recommended, DEFAULT_PROFILES),
+                    Some(list) => list
+                        .iter()
+                        .map(|v| {
+                            v.as_str().map(str::to_string).ok_or_else(|| {
+                                CmdError::invalid("\"profiles\" must be a list of ear profile ids.")
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                    None => calibration::default_profiles(
+                        &self.settings.ear_profile,
+                        &installed,
+                        &recommended,
+                        DEFAULT_PROFILES,
+                    ),
                 };
                 let tests = match a.0.get("tests").and_then(Value::as_array) {
                     Some(list) => list
@@ -189,48 +236,89 @@ impl AppService {
                         tests_unique.push(t);
                     }
                 }
-                let trials = a.num("trials").map(|v| v.round().max(0.0) as usize).unwrap_or(DEFAULT_TRIALS);
-                let plan = Plan { profiles, trials_per_profile: trials, tests: tests_unique };
+                let trials = a
+                    .num("trials")
+                    .map(|v| v.round().max(0.0) as usize)
+                    .unwrap_or(DEFAULT_TRIALS);
+                let plan = Plan {
+                    profiles,
+                    trials_per_profile: trials,
+                    tests: tests_unique,
+                };
                 plan.validate(&installed).map_err(CmdError::invalid)?;
                 if self.is_on || self.recovery.is_recovering() {
-                    return Err(CmdError::invalid("Turn spatial audio off first: the calibration test plays on its own."));
+                    return Err(CmdError::invalid(
+                        "Turn spatial audio off first: the calibration test plays on its own.",
+                    ));
                 }
                 if self.output.is_none() {
-                    return Err(CmdError::new(Code::DeviceNotFound, "Choose your headphones first."));
+                    return Err(CmdError::new(
+                        Code::DeviceNotFound,
+                        "Choose your headphones first.",
+                    ));
                 }
                 // Every profile must load: the renderer would otherwise fall back to the
                 // built-in one and the comparison would be wrong.
                 for p in &plan.profiles {
                     if let Err(e) = crate::dsp::hrtf_set::HrtfSet::for_profile(p, 48000) {
-                        return Err(CmdError::invalid(format!("The ear profile \"{}\" cannot be used: {}", name_of(p), e)));
+                        return Err(CmdError::invalid(format!(
+                            "The ear profile \"{}\" cannot be used: {}",
+                            name_of(p),
+                            e
+                        )));
                     }
                 }
                 // A run that was going is replaced (and saved if it has answers).
-                if self.calib.session.as_ref().map(|s| !s.finished).unwrap_or(false) {
+                if self
+                    .calib
+                    .session
+                    .as_ref()
+                    .map(|s| !s.finished)
+                    .unwrap_or(false)
+                {
                     self.calib_silence();
                     self.calib_save();
                 }
                 let now = now_secs();
-                let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(now) | 1;
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos() as u64)
+                    .unwrap_or(now)
+                    | 1;
                 self.calib.session = Some(Session::new(plan, seed, now));
                 self.calib_play()?;
                 Ok(self.calibration_json())
             }
             "calib.answer" => {
-                let trial = a.num("trial").map(|v| v.round().max(0.0) as usize).unwrap_or(usize::MAX);
+                let trial = a
+                    .num("trial")
+                    .map(|v| v.round().max(0.0) as usize)
+                    .unwrap_or(usize::MAX);
                 let az = a.num("azimuth").unwrap_or(f64::NAN);
                 let el = a.num("elevation").unwrap_or(f64::NAN);
                 let distance = match a.str("distanceBin") {
-                    Some(s) => Some(DistanceBin::from_code(&s).ok_or_else(|| CmdError::invalid("\"distanceBin\" must be \"near\" or \"far\"."))?),
+                    Some(s) => Some(DistanceBin::from_code(&s).ok_or_else(|| {
+                        CmdError::invalid("\"distanceBin\" must be \"near\" or \"far\".")
+                    })?),
                     None => None,
                 };
-                let session = self.calib.session.as_mut().ok_or_else(|| CmdError::invalid("No calibration is running."))?;
-                session.answer(trial, Dir::new(az, el), distance).map_err(CmdError::invalid)?;
+                let session = self
+                    .calib
+                    .session
+                    .as_mut()
+                    .ok_or_else(|| CmdError::invalid("No calibration is running."))?;
+                session
+                    .answer(trial, Dir::new(az, el), distance)
+                    .map_err(CmdError::invalid)?;
                 self.calib_silence();
                 Ok(self.calibration_json())
             }
             "calib.next" => {
-                let session = self.calib.session.as_mut().ok_or_else(|| CmdError::invalid("No calibration is running."))?;
+                let session = self
+                    .calib
+                    .session
+                    .as_mut()
+                    .ok_or_else(|| CmdError::invalid("No calibration is running."))?;
                 if session.finished {
                     return Err(CmdError::invalid("The calibration has finished."));
                 }
@@ -252,23 +340,43 @@ impl AppService {
             }
             "calib.stop" => {
                 self.calib_silence();
-                let saved = if self.calib.session.as_ref().map(|s| !s.finished).unwrap_or(false) { self.calib_save() } else { None };
+                let saved = if self
+                    .calib
+                    .session
+                    .as_ref()
+                    .map(|s| !s.finished)
+                    .unwrap_or(false)
+                {
+                    self.calib_save()
+                } else {
+                    None
+                };
                 self.calib.session = None;
                 Ok(json!({ "stopped": true, "saved": saved }))
             }
             "calib.result" => match a.str("runId") {
                 Some(id) => {
-                    let dir = calibration::history_dir().ok_or_else(|| CmdError::new(Code::Io, "No settings folder is available."))?;
-                    let doc = calibration::read_history(&dir, &id).map_err(|e| CmdError::new(Code::NotFound, e))?;
+                    let dir = calibration::history_dir().ok_or_else(|| {
+                        CmdError::new(Code::Io, "No settings folder is available.")
+                    })?;
+                    let doc = calibration::read_history(&dir, &id)
+                        .map_err(|e| CmdError::new(Code::NotFound, e))?;
                     Ok(doc.get("result").cloned().unwrap_or(Value::Null))
                 }
                 None => {
-                    let s = self.calib.session.as_ref().ok_or_else(|| CmdError::new(Code::NotFound, "No calibration in this session; pass the id of a saved one."))?;
+                    let s = self.calib.session.as_ref().ok_or_else(|| {
+                        CmdError::new(
+                            Code::NotFound,
+                            "No calibration in this session; pass the id of a saved one.",
+                        )
+                    })?;
                     Ok(s.result_json(&name_of))
                 }
             },
             "calib.history" => {
-                let list = calibration::history_dir().map(|d| calibration::history_summaries(&d)).unwrap_or_default();
+                let list = calibration::history_dir()
+                    .map(|d| calibration::history_summaries(&d))
+                    .unwrap_or_default();
                 Ok(json!({ "history": list, "max": calibration::MAX_HISTORY }))
             }
             "calib.apply" => {
@@ -277,23 +385,38 @@ impl AppService {
                 let profile = a.str("profile").unwrap_or_default();
                 let compared: Vec<String> = match a.str("runId") {
                     Some(id) => {
-                        let dir = calibration::history_dir().ok_or_else(|| CmdError::new(Code::Io, "No settings folder is available."))?;
-                        let doc = calibration::read_history(&dir, &id).map_err(|e| CmdError::new(Code::NotFound, e))?;
+                        let dir = calibration::history_dir().ok_or_else(|| {
+                            CmdError::new(Code::Io, "No settings folder is available.")
+                        })?;
+                        let doc = calibration::read_history(&dir, &id)
+                            .map_err(|e| CmdError::new(Code::NotFound, e))?;
                         calibration::history_profiles(&doc)
                     }
-                    None => self.calib.session.as_ref().map(|s| s.plan.profiles.clone()).unwrap_or_default(),
+                    None => self
+                        .calib
+                        .session
+                        .as_ref()
+                        .map(|s| s.plan.profiles.clone())
+                        .unwrap_or_default(),
                 };
                 if !compared.contains(&profile) {
-                    return Err(CmdError::invalid("That ear profile was not part of this calibration."));
+                    return Err(CmdError::invalid(
+                        "That ear profile was not part of this calibration.",
+                    ));
                 }
                 self.calib_silence();
                 self.set_ear_profile(&profile);
                 if let Some(reason) = crate::service::protocol::take_rejected() {
                     return Err(CmdError::invalid(reason));
                 }
-                Ok(json!({ "earProfile": self.settings.ear_profile, "name": name_of(&self.settings.ear_profile) }))
+                Ok(
+                    json!({ "earProfile": self.settings.ear_profile, "name": name_of(&self.settings.ear_profile) }),
+                )
             }
-            other => Err(CmdError::new(Code::UnknownCommand, format!("unknown command: {}", other))),
+            other => Err(CmdError::new(
+                Code::UnknownCommand,
+                format!("unknown command: {}", other),
+            )),
         }
     }
 }

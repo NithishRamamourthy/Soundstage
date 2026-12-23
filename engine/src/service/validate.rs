@@ -13,8 +13,8 @@ pub const MAX_NAME_CHARS: usize = 64;
 /// Names Windows reserves for devices, in any folder and with any extension
 /// ("CON.json" opens the console, not a file).
 const RESERVED: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2",
-    "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
 /// Characters Windows does not allow in a file name.
@@ -53,7 +53,11 @@ pub fn json_depth(text: &str) -> usize {
 /// True for CON, NUL, COM1 and the like, also with an extension ("nul.txt") or trailing
 /// spaces and dots, which Windows ignores.
 pub fn is_reserved_windows_name(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or("").trim_end_matches([' ', '.']);
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches([' ', '.']);
     RESERVED.iter().any(|r| r.eq_ignore_ascii_case(stem))
 }
 
@@ -66,16 +70,27 @@ pub fn profile_name(raw: &str) -> Result<String, String> {
         return Err("A profile needs a name.".into());
     }
     if name.chars().count() > MAX_NAME_CHARS {
-        return Err(format!("Profile names can be at most {} characters long.", MAX_NAME_CHARS));
+        return Err(format!(
+            "Profile names can be at most {} characters long.",
+            MAX_NAME_CHARS
+        ));
     }
-    if name.chars().any(|c| c.is_control() || FORBIDDEN.contains(&c)) {
-        return Err("Profile names can't contain control characters or any of < > : \" / \\ | ? *".into());
+    if name
+        .chars()
+        .any(|c| c.is_control() || FORBIDDEN.contains(&c))
+    {
+        return Err(
+            "Profile names can't contain control characters or any of < > : \" / \\ | ? *".into(),
+        );
     }
     if name.starts_with('.') || name.ends_with('.') {
         return Err("Profile names can't start or end with a dot.".into());
     }
     if is_reserved_windows_name(name) {
-        return Err(format!("\"{}\" is a name Windows reserves; choose another.", name));
+        return Err(format!(
+            "\"{}\" is a name Windows reserves; choose another.",
+            name
+        ));
     }
     Ok(name.to_string())
 }
@@ -96,7 +111,9 @@ pub fn user_json_path(raw: &str) -> Result<PathBuf, String> {
     }
     let path = PathBuf::from(raw);
     if !path.is_absolute() {
-        return Err("The path must be a full path, such as C:\\Users\\you\\Documents\\profile.json.".into());
+        return Err(
+            "The path must be a full path, such as C:\\Users\\you\\Documents\\profile.json.".into(),
+        );
     }
     for part in path.components() {
         match part {
@@ -105,7 +122,8 @@ pub fn user_json_path(raw: &str) -> Result<PathBuf, String> {
                 let p = p.to_string_lossy();
                 // On Windows "file.json:stream" names an alternate data stream; the drive
                 // ("C:") is a prefix component, not a normal one.
-                let bad_char = p.contains(['<', '>', '"', '|', '?', '*']) || (cfg!(windows) && p.contains(':'));
+                let bad_char = p.contains(['<', '>', '"', '|', '?', '*'])
+                    || (cfg!(windows) && p.contains(':'));
                 if bad_char || is_reserved_windows_name(&p) {
                     return Err("The path contains a name Windows does not allow.".into());
                 }
@@ -113,7 +131,10 @@ pub fn user_json_path(raw: &str) -> Result<PathBuf, String> {
             _ => {}
         }
     }
-    let ext_ok = path.extension().map(|e| e.eq_ignore_ascii_case("json")).unwrap_or(false);
+    let ext_ok = path
+        .extension()
+        .map(|e| e.eq_ignore_ascii_case("json"))
+        .unwrap_or(false);
     if !ext_ok {
         return Err("The file must end in .json.".into());
     }
@@ -128,7 +149,9 @@ pub fn read_capped(path: &Path, max: u64) -> Result<String, String> {
         return Err("That is not a regular file.".into());
     }
     let mut bytes = Vec::new();
-    file.take(max + 1).read_to_end(&mut bytes).map_err(|e| format!("Could not read the file: {}", e))?;
+    file.take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Could not read the file: {}", e))?;
     if bytes.len() as u64 > max {
         return Err(format!("The file is larger than {} KB.", max / 1024));
     }
@@ -139,8 +162,14 @@ pub fn read_capped(path: &Path, max: u64) -> Result<String, String> {
 /// Writes a file through a temporary file in the same folder and a rename, so a crash or
 /// a full disk never leaves a half-written file in place.
 pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let temp = path.with_file_name(format!("{}.{}.{}.tmp", name, std::process::id(), nonce));
     let result = (|| {
         if let Some(dir) = path.parent() {
@@ -164,8 +193,17 @@ pub mod tests {
         use std::sync::atomic::{AtomicU32, Ordering};
         static N: AtomicU32 = AtomicU32::new(0);
         let n = N.fetch_add(1, Ordering::SeqCst);
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!("soundstage-test-{}-{}-{}-{}", tag, std::process::id(), n, nanos));
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "soundstage-test-{}-{}-{}-{}",
+            tag,
+            std::process::id(),
+            n,
+            nanos
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -194,9 +232,26 @@ pub mod tests {
     #[test]
     fn profile_names() {
         assert_eq!(profile_name("  Gaming  ").unwrap(), "Gaming");
-        assert_eq!(profile_name("Movies (night) #2").unwrap(), "Movies (night) #2");
+        assert_eq!(
+            profile_name("Movies (night) #2").unwrap(),
+            "Movies (night) #2"
+        );
         assert_eq!(profile_name("Música").unwrap(), "Música");
-        for bad in ["", "   ", "a/b", "a\\b", "..", ".hidden", "trailing.", "CON", "nul", "a:b", "what?", "tab\there", "x*"] {
+        for bad in [
+            "",
+            "   ",
+            "a/b",
+            "a\\b",
+            "..",
+            ".hidden",
+            "trailing.",
+            "CON",
+            "nul",
+            "a:b",
+            "what?",
+            "tab\there",
+            "x*",
+        ] {
             assert!(profile_name(bad).is_err(), "{:?} should be refused", bad);
         }
         assert!(profile_name(&"x".repeat(64)).is_ok());
@@ -205,7 +260,11 @@ pub mod tests {
 
     #[test]
     fn user_paths() {
-        let base = if cfg!(windows) { "C:\\Users\\me\\Documents\\" } else { "/home/me/" };
+        let base = if cfg!(windows) {
+            "C:\\Users\\me\\Documents\\"
+        } else {
+            "/home/me/"
+        };
         assert!(user_json_path(&format!("{}profile.json", base)).is_ok());
         assert!(user_json_path(&format!("{}profile.JSON", base)).is_ok());
         assert!(user_json_path(&format!("{}profile.txt", base)).is_err());

@@ -257,7 +257,7 @@ namespace Soundstage.Engine
                 }
                 _quit = false;
                 _session++;
-                _thread = new Thread(delegate() { Run(options); });
+                _thread = new Thread(delegate () { Run(options); });
                 _thread.IsBackground = true;
                 _thread.Name = "engine";
                 _thread.Start();
@@ -477,10 +477,10 @@ namespace Soundstage.Engine
 
                 IAudioClient srcClientLocal = srcClient, outClientLocal = outClient;
                 tIn = opt.Demo
-                    ? new Thread(delegate() { DemoLoop(srcFmt.SampleRate, layout, dsp, ring); })
-                    : new Thread(delegate() { CaptureLoop(srcClientLocal, capture, srcFmt, dsp, ring, captureEvent); });
+                    ? new Thread(delegate () { DemoLoop(srcFmt.SampleRate, layout, dsp, ring); })
+                    : new Thread(delegate () { CaptureLoop(srcClientLocal, capture, srcFmt, dsp, ring, captureEvent); });
                 double outputMs = plan.OutputMs;
-                tOut = new Thread(delegate() { RenderLoop(outClientLocal, render, outFmt, srcFmt.SampleRate, ring, outputMs); });
+                tOut = new Thread(delegate () { RenderLoop(outClientLocal, render, outFmt, srcFmt.SampleRate, ring, outputMs); });
                 tIn.Priority = ThreadPriority.Highest; tOut.Priority = ThreadPriority.Highest;
                 tIn.IsBackground = true; tOut.IsBackground = true;
                 tIn.Name = "dsp"; tOut.Name = "render";
@@ -494,7 +494,7 @@ namespace Soundstage.Engine
                     Wasapi.Check(feedClient.GetService(ref iidFeed, out o), "GetService(feed)");
                     IAudioRenderClient feedRender = (IAudioRenderClient)o;
                     int feedChannel = opt.FeedChannel;
-                    Thread tFeed = new Thread(delegate() { FeedLoop(feedClient, feedRender, feedFmt, feedChannel); });
+                    Thread tFeed = new Thread(delegate () { FeedLoop(feedClient, feedRender, feedFmt, feedChannel); });
                     tFeed.IsBackground = true;
                     tFeed.Name = "feed";
                     tFeed.Start();
@@ -657,7 +657,7 @@ namespace Soundstage.Engine
         {
             List<int> order = new List<int>();
             for (int i = 0; i < layout.Count; i++) if (!layout.IsLfe[i]) order.Add(i);
-            order.Sort(delegate(int a, int b)
+            order.Sort(delegate (int a, int b)
             {
                 double ka = (layout.Azimuth[a] + 30 + 360) % 360, kb = (layout.Azimuth[b] + 30 + 360) % 360;
                 return ka.CompareTo(kb);
@@ -1193,7 +1193,8 @@ namespace Soundstage.Engine
         }
 
         /// <summary>How much faster than real time a full 7.1 mix with the room renders.</summary>
-        static void Speed()        {
+        static void Speed()
+        {
             const int sr = 48000, n = 48000;
             SpeakerLayout layout = SpeakerLayout.FromMask(8, 0x63F);
             HrtfBinaural dsp = new HrtfBinaural(sr, layout, new FixedHead(), new RenderSettings { Room = 1 });

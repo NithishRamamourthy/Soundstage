@@ -171,8 +171,17 @@ impl Published {
         let flags = w[8];
         let bit = |b: u32| flags & (1 << b) != 0;
         Published {
-            rel: Quaternion { w: f(0), x: f(1), y: f(2), z: f(3) },
-            omega: Vec3 { x: f(4), y: f(5), z: f(6) },
+            rel: Quaternion {
+                w: f(0),
+                x: f(1),
+                y: f(2),
+                z: f(3),
+            },
+            omega: Vec3 {
+                x: f(4),
+                y: f(5),
+                z: f(6),
+            },
             sample_time: f(7),
             has_sample: bit(0),
             enabled: bit(1),
@@ -198,7 +207,10 @@ struct SeqLock {
 impl SeqLock {
     fn new(p: Published) -> Self {
         let w = p.to_words();
-        SeqLock { seq: AtomicU64::new(0), words: std::array::from_fn(|i| AtomicU64::new(w[i])) }
+        SeqLock {
+            seq: AtomicU64::new(0),
+            words: std::array::from_fn(|i| AtomicU64::new(w[i])),
+        }
     }
 
     fn write(&self, p: Published) {
@@ -248,7 +260,7 @@ fn one_euro_alpha(hz: f64, dt: f64) -> f64 {
 /// `q` turned on by `omega` for `ahead` seconds, with the rate and angle clamped so a
 /// sudden movement cannot fling the scene.
 fn predict(q: Quaternion, omega: Vec3, ahead: f64) -> Quaternion {
-    if !(ahead > 0.0) {
+    if ahead.is_nan() || ahead <= 0.0 {
         return q;
     }
     let mut w = omega;
@@ -276,7 +288,11 @@ fn target_at(p: &Published, now: f64) -> Quaternion {
     if age < STALL_SECONDS {
         // Extrapolate through the gap since the last sample plus the latency budget, fading
         // out as the sample gets late.
-        let fade = if age <= PREDICT_FADE_START { 1.0 } else { (STALL_SECONDS - age) / (STALL_SECONDS - PREDICT_FADE_START) };
+        let fade = if age <= PREDICT_FADE_START {
+            1.0
+        } else {
+            (STALL_SECONDS - age) / (STALL_SECONDS - PREDICT_FADE_START)
+        };
         let ahead = ((age + p.horizon) * p.prediction_strength).min(MAX_AHEAD) * fade;
         predict(p.rel, p.omega, ahead)
     } else if age < EASE_AFTER_SECONDS {
@@ -289,7 +305,11 @@ fn target_at(p: &Published, now: f64) -> Quaternion {
 
 /// Sensitivity, inversion and axis enables; returns (yaw, pitch, roll) in degrees.
 fn map_output(p: &Published, q: Quaternion) -> (f64, f64, f64) {
-    let q = if (p.sensitivity - 1.0).abs() > 1e-9 { power(q, p.sensitivity) } else { q };
+    let q = if (p.sensitivity - 1.0).abs() > 1e-9 {
+        power(q, p.sensitivity)
+    } else {
+        q
+    };
     let sign = |inv: bool| if inv { -1.0 } else { 1.0 };
     if !p.pitch_on && !p.roll_on {
         // Yaw only: the turn about the vertical, which stays well defined at any tilt.
@@ -297,8 +317,16 @@ fn map_output(p: &Published, q: Quaternion) -> (f64, f64, f64) {
         return (sign(p.invert[0]) * e.yaw, 0.0, 0.0);
     }
     let e = quaternion_to_euler(q);
-    let pitch = if p.pitch_on { sign(p.invert[1]) * e.pitch } else { 0.0 };
-    let roll = if p.roll_on { sign(p.invert[2]) * e.roll } else { 0.0 };
+    let pitch = if p.pitch_on {
+        sign(p.invert[1]) * e.pitch
+    } else {
+        0.0
+    };
+    let roll = if p.roll_on {
+        sign(p.invert[2]) * e.roll
+    } else {
+        0.0
+    };
     (sign(p.invert[0]) * e.yaw, pitch, roll)
 }
 
@@ -384,7 +412,11 @@ impl State {
             output_tau: self.tuning.output_tau,
             resume_at: self.resume_at,
             sensitivity: self.tuning.sensitivity,
-            invert: [self.tuning.invert_yaw, self.tuning.invert_pitch, self.tuning.invert_roll],
+            invert: [
+                self.tuning.invert_yaw,
+                self.tuning.invert_pitch,
+                self.tuning.invert_roll,
+            ],
             pitch_on: self.tuning.pitch_enabled,
             roll_on: self.tuning.roll_enabled,
         }
@@ -436,7 +468,8 @@ impl HeadPose {
             clock,
             state: Mutex::new(State::default()),
             published: SeqLock::new(Published::default()),
-            out_q: [identity.w, identity.x, identity.y, identity.z].map(|v| AtomicU64::new(v.to_bits())),
+            out_q: [identity.w, identity.x, identity.y, identity.z]
+                .map(|v| AtomicU64::new(v.to_bits())),
             out_angles: [0.0f64; 3].map(|v| AtomicU64::new(v.to_bits())),
             samples: AtomicU32::new(0),
         }
@@ -465,7 +498,12 @@ impl HeadPose {
 
     fn load_output_q(&self) -> Quaternion {
         let f = |i: usize| f64::from_bits(self.out_q[i].load(Ordering::Relaxed));
-        normalize(Quaternion { w: f(0), x: f(1), y: f(2), z: f(3) })
+        normalize(Quaternion {
+            w: f(0),
+            x: f(1),
+            y: f(2),
+            z: f(3),
+        })
     }
 
     /// Valid deliveries so far (used samples and duplicates); the engine derives the
@@ -479,7 +517,11 @@ impl HeadPose {
         let mut s = self.lock();
         s.enabled = enabled;
         s.auto_center = auto_center;
-        s.horizon = if predict_seconds.is_finite() { predict_seconds.clamp(0.0, MAX_HORIZON) } else { 0.10 };
+        s.horizon = if predict_seconds.is_finite() {
+            predict_seconds.clamp(0.0, MAX_HORIZON)
+        } else {
+            0.10
+        };
         self.publish(&s);
     }
 
@@ -572,9 +614,17 @@ impl HeadPose {
             let inst = angular_velocity(s.raw, q, dt);
             s.raw = q;
             let inst_speed = inst.length();
-            let tau = if inst_speed < s.omega.length() { DECEL_TAU } else { VELOCITY_TAU };
+            let tau = if inst_speed < s.omega.length() {
+                DECEL_TAU
+            } else {
+                VELOCITY_TAU
+            };
             let a = 1.0 - (-dt / tau).exp();
-            s.omega = Vec3::new(s.omega.x + (inst.x - s.omega.x) * a, s.omega.y + (inst.y - s.omega.y) * a, s.omega.z + (inst.z - s.omega.z) * a);
+            s.omega = Vec3::new(
+                s.omega.x + (inst.x - s.omega.x) * a,
+                s.omega.y + (inst.y - s.omega.y) * a,
+                s.omega.z + (inst.z - s.omega.z) * a,
+            );
             // One-Euro: the cutoff rises with (filtered) angular speed.
             s.speed += (inst_speed - s.speed) * one_euro_alpha(ONE_EURO_SPEED_CUTOFF, dt);
             s.cutoff_hz = s.tuning.min_cutoff_hz + ONE_EURO_BETA * s.speed;
@@ -623,7 +673,10 @@ impl HeadPose {
         }
         if device.is_some() {
             s.device = device;
-        } else if matches!(link, LinkState::Off | LinkState::Unavailable | LinkState::Searching) {
+        } else if matches!(
+            link,
+            LinkState::Off | LinkState::Unavailable | LinkState::Searching
+        ) {
             s.device = None;
         }
         s.link = link;
@@ -688,19 +741,30 @@ impl HeadPose {
         let filter_delay_ms = 1000.0 / (2.0 * std::f64::consts::PI * s.cutoff_hz.max(1e-6));
         let output_smoothing_ms = s.tuning.output_tau * 1000.0;
         let strength = s.tuning.prediction_strength;
-        let prediction_ms = if s.enabled { s.horizon * strength * 1000.0 } else { 0.0 };
+        let prediction_ms = if s.enabled {
+            s.horizon * strength * 1000.0
+        } else {
+            0.0
+        };
         // On average a sample is half a period old; extrapolating across that gap covers
         // `strength` of it.
-        let estimated_delay_ms = period
-            .filter(|_| s.enabled && s.has_sample)
-            .map(|m| m * 500.0 * (1.0 - strength.min(1.0)) + filter_delay_ms + output_smoothing_ms - prediction_ms);
+        let estimated_delay_ms = period.filter(|_| s.enabled && s.has_sample).map(|m| {
+            m * 500.0 * (1.0 - strength.min(1.0)) + filter_delay_ms + output_smoothing_ms
+                - prediction_ms
+        });
         TrackingSnapshot {
-            state: Some(derive_state(s.link, now - s.link_since, s.connection_last_sample.map(|t| now - t))),
+            state: Some(derive_state(
+                s.link,
+                now - s.link_since,
+                s.connection_last_sample.map(|t| now - t),
+            )),
             device: s.device.clone(),
             enabled: s.enabled,
             sensor: s.sensor.map(|q| Orientation { q }),
             filtered: s.has_sample.then_some(Orientation { q: p.rel }),
-            predicted: s.has_sample.then(|| Orientation { q: target_at(&p, now) }),
+            predicted: s.has_sample.then(|| Orientation {
+                q: target_at(&p, now),
+            }),
             output: self.snapshot(),
             rate_hz: s.rate.rate_hz(),
             jitter_ms: s.rate.jitter_ms(),
@@ -729,7 +793,11 @@ impl HeadProvider for HeadPose {
             tau = tau.max(RESUME_TAU);
         }
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
-        let k = if tau <= 0.0 { 1.0 } else { 1.0 - (-dt / tau).exp() };
+        let k = if tau <= 0.0 {
+            1.0
+        } else {
+            1.0 - (-dt / tau).exp()
+        };
         let out = slerp(self.load_output_q(), target, k);
         let angles = map_output(&p, out);
         self.store_output(out, angles);
@@ -747,7 +815,14 @@ pub fn selftest_check() -> (bool, String) {
     let mut last = 0.0;
     for i in 0..=400 {
         let yaw = i as f64 * 1.8; // two full turns at 180 deg/s, 100 Hz
-        let _ = pose.on_orientation(euler_to_quaternion(Euler { yaw, pitch: 0.0, roll: 0.0 }), None);
+        let _ = pose.on_orientation(
+            euler_to_quaternion(Euler {
+                yaw,
+                pitch: 0.0,
+                roll: 0.0,
+            }),
+            None,
+        );
         for _ in 0..10 {
             clock.advance(0.001);
             let (y, _, _) = pose.get_pose(0.001);
@@ -762,7 +837,13 @@ pub fn selftest_check() -> (bool, String) {
     clock.advance(1.0);
     let held = pose.get_pose(0.01).0;
     let ok = worst_step < 3.0 && y0.abs() < 1e-9 && held.abs() < 1.0;
-    (ok, format!("head pose: worst step over 720 deg {:.2} deg, recenter {:.1}, held {:.1}", worst_step, y0, held))
+    (
+        ok,
+        format!(
+            "head pose: worst step over 720 deg {:.2} deg, recenter {:.1}, held {:.1}",
+            worst_step, y0, held
+        ),
+    )
 }
 
 #[cfg(test)]
@@ -792,7 +873,13 @@ mod tests {
     }
 
     /// Feeds a constant orientation at `hz` for `seconds`, running audio in between.
-    fn hold_at(clock: &ManualClock, pose: &HeadPose, q: Quaternion, hz: f64, seconds: f64) -> (f64, f64, f64) {
+    fn hold_at(
+        clock: &ManualClock,
+        pose: &HeadPose,
+        q: Quaternion,
+        hz: f64,
+        seconds: f64,
+    ) -> (f64, f64, f64) {
         let n = (seconds * hz).round() as usize;
         let mut last = pose.snapshot();
         for _ in 0..n {
@@ -811,7 +898,11 @@ mod tests {
         let (clock, pose) = rig();
         pose.configure(true, false, 0.1);
         let a = hold_at(&clock, &pose, q_euler(70.0, 10.0, 5.0), 50.0, 0.5);
-        assert!(a.0.abs() < 1e-6 && a.1.abs() < 1e-6 && a.2.abs() < 1e-6, "{:?}", a);
+        assert!(
+            a.0.abs() < 1e-6 && a.1.abs() < 1e-6 && a.2.abs() < 1e-6,
+            "{:?}",
+            a
+        );
         let b = hold_at(&clock, &pose, q_euler(100.0, 10.0, 5.0), 50.0, 1.0);
         assert!((b.0 - 30.0).abs() < 0.5, "{:?}", b);
         pose.configure(false, false, 0.1);
@@ -887,7 +978,10 @@ mod tests {
         let q = predict(Quaternion::default(), Vec3::new(0.0, 0.0, 50.0), 0.25);
         assert!((angle_between(q, Quaternion::default()) - MAX_PREDICT_ANGLE).abs() < 1e-9);
         // Zero prediction strength: no lead.
-        pose.set_tuning(&TrackingConfig { prediction_strength: 0.0, ..Default::default() });
+        pose.set_tuning(&TrackingConfig {
+            prediction_strength: 0.0,
+            ..Default::default()
+        });
         let d = pose.diagnostics();
         assert!(angle_between(d.filtered.unwrap().q, d.predicted.unwrap().q) < 1e-9);
     }
@@ -918,15 +1012,27 @@ mod tests {
         pose.configure(true, false, 0.1);
         hold_at(&clock, &pose, q_euler(0.0, 0.0, 0.0), 50.0, 0.2);
         let base = hold_at(&clock, &pose, q_euler(20.0, 0.0, 0.0), 50.0, 1.0);
-        assert_eq!(pose.on_orientation(Quaternion::new(f64::NAN, 0.0, 0.0, 0.0), None), Err(Invalid::NonFinite));
-        assert_eq!(pose.on_orientation(Quaternion::new(0.7, 0.0, 0.0, 0.0), None), Err(Invalid::OutOfRange));
+        assert_eq!(
+            pose.on_orientation(Quaternion::new(f64::NAN, 0.0, 0.0, 0.0), None),
+            Err(Invalid::NonFinite)
+        );
+        assert_eq!(
+            pose.on_orientation(Quaternion::new(0.7, 0.0, 0.0, 0.0), None),
+            Err(Invalid::OutOfRange)
+        );
         // A single spike 150 deg away 20 ms after the last sample: rejected.
         clock.advance(0.02);
-        assert_eq!(pose.on_orientation(q_euler(170.0, 0.0, 0.0), None), Err(Invalid::Jump));
+        assert_eq!(
+            pose.on_orientation(q_euler(170.0, 0.0, 0.0), None),
+            Err(Invalid::Jump)
+        );
         let after = hold_at(&clock, &pose, q_euler(20.0, 0.0, 0.0), 50.0, 0.2);
         assert!((after.0 - base.0).abs() < 0.2, "{:?} vs {:?}", after, base);
         let c = pose.diagnostics().counters;
-        assert_eq!((c.non_finite, c.out_of_range, c.jumps, c.discontinuities), (1, 1, 1, 0));
+        assert_eq!(
+            (c.non_finite, c.out_of_range, c.jumps, c.discontinuities),
+            (1, 1, 1, 0)
+        );
         pose.note_invalid(Invalid::NonFinite);
         assert_eq!(pose.diagnostics().counters.non_finite, 2);
     }
@@ -943,9 +1049,17 @@ mod tests {
             results.push(pose.on_orientation(q_euler(145.0, 0.0, 0.0), None));
             run_audio(&clock, &pose, 0.02);
         }
-        assert_eq!(results.iter().filter(|r| r.is_err()).count() as u32, JUMPS_BEFORE_DISCONTINUITY - 1);
+        assert_eq!(
+            results.iter().filter(|r| r.is_err()).count() as u32,
+            JUMPS_BEFORE_DISCONTINUITY - 1
+        );
         let after = hold_at(&clock, &pose, q_euler(145.0, 0.0, 0.0), 50.0, 0.5);
-        assert!((after.0 - before.0).abs() < 1.0, "{:?} vs {:?}", after, before);
+        assert!(
+            (after.0 - before.0).abs() < 1.0,
+            "{:?} vs {:?}",
+            after,
+            before
+        );
         // Turning on from there still works.
         let turned = hold_at(&clock, &pose, q_euler(155.0, 0.0, 0.0), 50.0, 1.0);
         assert!((turned.0 - before.0 - 10.0).abs() < 1.0, "{:?}", turned);
@@ -1016,7 +1130,12 @@ mod tests {
         pose.set_link(LinkState::Connected, None);
         // The new connection's filter starts from a different centre.
         let after = hold_at(&clock, &pose, q_euler(-80.0, 0.0, 0.0), 50.0, 0.3);
-        assert!((after.0 - before.0).abs() < 1.0 && (after.1 - before.1).abs() < 1.0, "{:?} vs {:?}", after, before);
+        assert!(
+            (after.0 - before.0).abs() < 1.0 && (after.1 - before.1).abs() < 1.0,
+            "{:?} vs {:?}",
+            after,
+            before
+        );
         assert_eq!(pose.diagnostics().counters.reconnects, 1);
     }
 
@@ -1027,19 +1146,45 @@ mod tests {
         hold_at(&clock, &pose, Quaternion::default(), 50.0, 0.2);
         let q = q_euler(30.0, 10.0, -5.0);
         let plain = hold_at(&clock, &pose, q, 50.0, 1.0);
-        assert!((plain.0 - 30.0).abs() < 0.3 && (plain.1 - 10.0).abs() < 0.3 && (plain.2 + 5.0).abs() < 0.3, "{:?}", plain);
-        pose.set_tuning(&TrackingConfig { invert_yaw: true, invert_roll: true, ..Default::default() });
+        assert!(
+            (plain.0 - 30.0).abs() < 0.3
+                && (plain.1 - 10.0).abs() < 0.3
+                && (plain.2 + 5.0).abs() < 0.3,
+            "{:?}",
+            plain
+        );
+        pose.set_tuning(&TrackingConfig {
+            invert_yaw: true,
+            invert_roll: true,
+            ..Default::default()
+        });
         let inv = hold_at(&clock, &pose, q, 50.0, 0.3);
-        assert!((inv.0 + plain.0).abs() < 0.3 && (inv.1 - plain.1).abs() < 0.3 && (inv.2 + plain.2).abs() < 0.3, "{:?}", inv);
-        pose.set_tuning(&TrackingConfig { pitch_enabled: false, ..Default::default() });
+        assert!(
+            (inv.0 + plain.0).abs() < 0.3
+                && (inv.1 - plain.1).abs() < 0.3
+                && (inv.2 + plain.2).abs() < 0.3,
+            "{:?}",
+            inv
+        );
+        pose.set_tuning(&TrackingConfig {
+            pitch_enabled: false,
+            ..Default::default()
+        });
         let no_pitch = hold_at(&clock, &pose, q, 50.0, 0.3);
         assert_eq!(no_pitch.1, 0.0);
         assert!((no_pitch.2 - plain.2).abs() < 0.3);
-        pose.set_tuning(&TrackingConfig { pitch_enabled: false, roll_enabled: false, ..Default::default() });
+        pose.set_tuning(&TrackingConfig {
+            pitch_enabled: false,
+            roll_enabled: false,
+            ..Default::default()
+        });
         let yaw_only = hold_at(&clock, &pose, q, 50.0, 0.3);
         assert_eq!((yaw_only.1, yaw_only.2), (0.0, 0.0));
         assert!((yaw_only.0 - 30.0).abs() < 1.5, "{:?}", yaw_only);
-        pose.set_tuning(&TrackingConfig { sensitivity: 2.0, ..Default::default() });
+        pose.set_tuning(&TrackingConfig {
+            sensitivity: 2.0,
+            ..Default::default()
+        });
         let doubled = hold_at(&clock, &pose, q_euler(30.0, 0.0, 0.0), 50.0, 0.5);
         assert!((doubled.0 - 60.0).abs() < 0.5, "{:?}", doubled);
     }
@@ -1058,7 +1203,13 @@ mod tests {
             hold_at(&clock, &pose, q_euler(2.0, 0.0, 0.0), 100.0, 0.06).0
         };
         let (relaxed, default, fast) = (reach("Relaxed"), reach("Default"), reach("Fast"));
-        assert!(fast > default && default > relaxed, "{} {} {}", fast, default, relaxed);
+        assert!(
+            fast > default && default > relaxed,
+            "{} {} {}",
+            fast,
+            default,
+            relaxed
+        );
     }
 
     #[test]
@@ -1069,7 +1220,12 @@ mod tests {
         let start = hold_at(&clock, &pose, q_euler(30.0, 10.0, 0.0), 25.0, 1.0);
         // Twelve more seconds still: about 1 - e^-1 of the yaw is absorbed.
         let later = hold_at(&clock, &pose, q_euler(30.0, 10.0, 0.0), 25.0, 12.0);
-        assert!(later.0 < start.0 * 0.5 && later.0 > start.0 * 0.25, "{:?} -> {:?}", start, later);
+        assert!(
+            later.0 < start.0 * 0.5 && later.0 > start.0 * 0.25,
+            "{:?} -> {:?}",
+            start,
+            later
+        );
         // Pitch is left alone.
         assert!((later.1 - 10.0).abs() < 1.5, "{:?}", later);
         // Off means off.
@@ -1108,8 +1264,16 @@ mod tests {
         assert_eq!(v["state"], "Streaming");
         assert!(v["sensor"].is_null()); // nothing supplied the raw sensor orientation
         clock.advance(0.02);
-        pose.on_orientation(Quaternion::default(), Some(q_euler(12.0, 0.0, 0.0))).unwrap();
-        assert!((pose.diagnostics().sensor.unwrap().to_json()["yaw"].as_f64().unwrap() - 12.0).abs() < 1e-6);
+        pose.on_orientation(Quaternion::default(), Some(q_euler(12.0, 0.0, 0.0)))
+            .unwrap();
+        assert!(
+            (pose.diagnostics().sensor.unwrap().to_json()["yaw"]
+                .as_f64()
+                .unwrap()
+                - 12.0)
+                .abs()
+                < 1e-6
+        );
         pose.reset();
         assert_eq!(pose.diagnostics().counters, Counters::default());
         assert!(pose.diagnostics().filtered.is_none());
@@ -1117,7 +1281,10 @@ mod tests {
 
     #[test]
     fn seqlock_readers_never_see_torn_snapshots() {
-        let lock = Arc::new(SeqLock::new(Published { horizon: 0.0, ..Default::default() }));
+        let lock = Arc::new(SeqLock::new(Published {
+            horizon: 0.0,
+            ..Default::default()
+        }));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let writer = {
             let (lock, stop) = (lock.clone(), stop.clone());
@@ -1126,7 +1293,12 @@ mod tests {
                 while !stop.load(Ordering::Relaxed) {
                     let a = i as f64 * 0.001;
                     // Every field derived from one value, so a torn read is detectable.
-                    let p = Published { rel: rotation_vector_to_quaternion(Vec3::new(0.0, 0.0, a)), sample_time: a, horizon: a, ..Default::default() };
+                    let p = Published {
+                        rel: rotation_vector_to_quaternion(Vec3::new(0.0, 0.0, a)),
+                        sample_time: a,
+                        horizon: a,
+                        ..Default::default()
+                    };
                     lock.write(p);
                     i += 1;
                 }

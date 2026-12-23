@@ -118,7 +118,9 @@ pub struct DeviceSnapshot {
 impl DeviceSnapshot {
     /// The switch with this raw name, if the headset reported one.
     pub fn switch_named(&self, raw: &str) -> Option<&DeviceSwitch> {
-        self.switches.iter().find(|s| s.raw_name.as_deref() == Some(raw))
+        self.switches
+            .iter()
+            .find(|s| s.raw_name.as_deref() == Some(raw))
     }
 }
 
@@ -132,7 +134,13 @@ pub trait HeadphoneDevice: Send + Sync {
     fn fallback_name(&self) -> &'static str;
     fn snapshot(&self) -> DeviceSnapshot;
     fn refresh_battery(&self);
-    fn set_noise(&self, mode: NoiseMode, ambient_level: i32, focus_on_voice: bool, auto_ambient: bool) -> bool;
+    fn set_noise(
+        &self,
+        mode: NoiseMode,
+        ambient_level: i32,
+        focus_on_voice: bool,
+        auto_ambient: bool,
+    ) -> bool;
     fn set_eq_preset(&self, preset: i32) -> bool;
     fn set_eq_bands(&self, steps: &[i32]) -> bool;
     fn set_speak_to_chat(&self, on: bool) -> bool;
@@ -157,7 +165,10 @@ pub struct DeviceCallbacks {
 }
 
 /// Opens the control channel of a discovered device with the backend for its vendor.
-pub fn connect(candidate: &registry::Candidate, callbacks: DeviceCallbacks) -> Result<Arc<dyn HeadphoneDevice>, String> {
+pub fn connect(
+    candidate: &registry::Candidate,
+    callbacks: DeviceCallbacks,
+) -> Result<Arc<dyn HeadphoneDevice>, String> {
     match candidate.vendor {
         registry::Vendor::Sony => crate::sony::backend::connect(candidate.address, callbacks),
     }

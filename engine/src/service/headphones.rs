@@ -147,37 +147,43 @@ impl HeadphonesService {
         *q = Some(tx);
         drop(q);
         let inner = self.inner.clone();
-        let _ = std::thread::Builder::new().name("headphones".into()).spawn(move || {
-            while let Ok(job) = rx.recv() {
-                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&inner))).is_err() {
-                    log("headphones: a command failed");
+        let _ = std::thread::Builder::new()
+            .name("headphones".into())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&inner)))
+                        .is_err()
+                    {
+                        log("headphones: a command failed");
+                    }
                 }
-            }
-        });
+            });
         self.try_connect();
         // Reconnect when the headphones come back, and keep the battery reading fresh.
         let me = self.clone();
-        let _ = std::thread::Builder::new().name("headphones-timer".into()).spawn(move || {
-            let mut ticks = 0u32;
-            loop {
-                std::thread::sleep(Duration::from_secs(5));
-                if me.inner.stopped.load(Ordering::Relaxed) {
-                    break;
-                }
-                let connected = me.inner.device.lock().map(|d| d.is_some()).unwrap_or(false);
-                if !connected {
-                    me.try_connect();
-                } else {
-                    ticks += 1;
-                    if ticks % 12 == 0 {
-                        me.act(None, |d| {
-                            d.refresh_battery();
-                            true
-                        });
+        let _ = std::thread::Builder::new()
+            .name("headphones-timer".into())
+            .spawn(move || {
+                let mut ticks = 0u32;
+                loop {
+                    std::thread::sleep(Duration::from_secs(5));
+                    if me.inner.stopped.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let connected = me.inner.device.lock().map(|d| d.is_some()).unwrap_or(false);
+                    if !connected {
+                        me.try_connect();
+                    } else {
+                        ticks += 1;
+                        if ticks % 12 == 0 {
+                            me.act(None, |d| {
+                                d.refresh_battery();
+                                true
+                            });
+                        }
                     }
                 }
-            }
-        });
+            });
     }
 
     fn queue(&self, job: impl FnOnce(&Inner) + Send + 'static) {
@@ -195,7 +201,14 @@ impl HeadphonesService {
     }
 
     fn try_connect(&self) {
-        if self.inner.connecting.load(Ordering::SeqCst) || self.inner.device.lock().map(|d| d.is_some()).unwrap_or(false) {
+        if self.inner.connecting.load(Ordering::SeqCst)
+            || self
+                .inner
+                .device
+                .lock()
+                .map(|d| d.is_some())
+                .unwrap_or(false)
+        {
             return;
         }
         self.inner.connecting.store(true, Ordering::SeqCst);
@@ -224,7 +237,10 @@ impl HeadphonesService {
                                 alerts.1.reset();
                             }
                             drop(alerts);
-                            *lock(&inner.device) = Some(Active { device, candidate: found.clone() });
+                            *lock(&inner.device) = Some(Active {
+                                device,
+                                candidate: found.clone(),
+                            });
                             set_status("Connected".into());
                         }
                         Err(e) => set_status(format!("{}: {}", found.name, first_line(&e))),
@@ -248,7 +264,11 @@ impl HeadphonesService {
     /// Queues a command for the connected headphones; the state they report back
     /// afterwards is sent to the app. With `feature`, the command is refused (with an
     /// `error` event) when that feature is not enabled for the connected model.
-    fn act(&self, feature: Option<Feature>, action: impl FnOnce(&dyn HeadphoneDevice) -> bool + Send + 'static) {
+    fn act(
+        &self,
+        feature: Option<Feature>,
+        action: impl FnOnce(&dyn HeadphoneDevice) -> bool + Send + 'static,
+    ) {
         let me = self.clone();
         self.queue(move |inner| {
             let active = lock(&inner.device).clone();
@@ -277,7 +297,10 @@ impl HeadphonesService {
             "hp.noise" => {
                 let mode = NoiseMode::from_code(a.str("mode").as_deref());
                 let level = a.int_or("ambientLevel", 10);
-                let (voice, auto) = (a.bool_or("focusOnVoice", false), a.bool_or("autoAmbient", false));
+                let (voice, auto) = (
+                    a.bool_or("focusOnVoice", false),
+                    a.bool_or("autoAmbient", false),
+                );
                 self.act(feature, move |d| d.set_noise(mode, level, voice, auto));
             }
             "hp.toggleNoise" => self.act(feature, |d| {
@@ -285,14 +308,19 @@ impl HeadphonesService {
                 if !s.supported {
                     return true;
                 }
-                let next = if s.mode == NoiseMode::NoiseCancelling { NoiseMode::Ambient } else { NoiseMode::NoiseCancelling };
+                let next = if s.mode == NoiseMode::NoiseCancelling {
+                    NoiseMode::Ambient
+                } else {
+                    NoiseMode::NoiseCancelling
+                };
                 d.set_noise(next, s.ambient_level, s.focus_on_voice, s.auto_ambient)
             }),
             "hp.setNoiseMode" => {
                 let mode = NoiseMode::from_code(a.str("mode").as_deref());
                 self.act(feature, move |d| {
                     let s = d.snapshot().noise;
-                    !s.supported || d.set_noise(mode, s.ambient_level, s.focus_on_voice, s.auto_ambient)
+                    !s.supported
+                        || d.set_noise(mode, s.ambient_level, s.focus_on_voice, s.auto_ambient)
                 });
             }
             "hp.eqPreset" => {
@@ -346,12 +374,18 @@ impl HeadphonesService {
         let active = lock(&self.inner.device).clone();
         let status = lock(&self.inner.status).clone();
         let Some(active) = active else {
-            emit("headphones", json!({ "connected": false, "connecting": self.inner.connecting.load(Ordering::SeqCst), "status": status }));
+            emit(
+                "headphones",
+                json!({ "connected": false, "connecting": self.inner.connecting.load(Ordering::SeqCst), "status": status }),
+            );
             self.emit_devices();
             return;
         };
         let s = active.device.snapshot();
-        emit("headphones", headphones_json(&status, &s, active.device.fallback_name()));
+        emit(
+            "headphones",
+            headphones_json(&status, &s, active.device.fallback_name()),
+        );
         self.check_battery(&active, &s);
         self.emit_devices();
     }
@@ -383,7 +417,9 @@ impl HeadphonesService {
 
     /// Takes the persisted `Devices` settings (at startup and after every change).
     pub fn set_config(&self, config: &DevicesConfig) {
-        lock(&self.inner.alerts).1.configure(config.battery_alerts, &config.battery_thresholds);
+        lock(&self.inner.alerts)
+            .1
+            .configure(config.battery_alerts, &config.battery_thresholds);
         let reselect = {
             let mut c = lock(&self.inner.config);
             let changed = c.selected != config.selected;
@@ -449,7 +485,10 @@ impl HeadphonesService {
         }
         let candidates = lock(&self.inner.candidates).clone();
         let model = match Selection::from_setting(config.selected.as_deref()) {
-            Selection::Device(id) => candidates.iter().find(|c| c.id == id).map(|c| c.model.clone()),
+            Selection::Device(id) => candidates
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| c.model.clone()),
             Selection::Auto => candidates.first().map(|c| c.model.clone()),
         }
         .unwrap_or(Model::Unknown);
@@ -468,7 +507,9 @@ impl HeadphonesService {
 
     /// What applying a preset will send; queues the commands on the Bluetooth thread.
     pub fn apply_preset(&self, values: &PresetValues) -> Result<(usize, Vec<String>), String> {
-        let Some((_, snapshot, _)) = self.active() else { return Err("Connect the headphones first.".into()) };
+        let Some((_, snapshot, _)) = self.active() else {
+            return Err("Connect the headphones first.".into());
+        };
         let (_, caps) = self.capabilities();
         let (steps, skipped) = presets::plan(values, &caps, &snapshot);
         let count = steps.len();
@@ -477,7 +518,12 @@ impl HeadphonesService {
                 let mut ok = true;
                 for step in &steps {
                     ok &= match step {
-                        Step::Noise { mode, ambient_level, focus_on_voice, auto_ambient } => d.set_noise(*mode, *ambient_level, *focus_on_voice, *auto_ambient),
+                        Step::Noise {
+                            mode,
+                            ambient_level,
+                            focus_on_voice,
+                            auto_ambient,
+                        } => d.set_noise(*mode, *ambient_level, *focus_on_voice, *auto_ambient),
                         Step::EqPreset(p) => d.set_eq_preset(*p),
                         Step::EqBands(b) => d.set_eq_bands(b),
                         Step::Dsee(v) => d.set_dsee(*v),
@@ -603,8 +649,16 @@ mod tests {
             pause_when_removed: Some(false),
             volume: -1,
             switches: vec![
-                SonySwitch { slot: 0xD1, name: Some("MULTIPOINT_SETTING".into()), on: Some(true) },
-                SonySwitch { slot: 0xD2, name: Some("TOUCH_PANEL_SETTING".into()), on: None },
+                SonySwitch {
+                    slot: 0xD1,
+                    name: Some("MULTIPOINT_SETTING".into()),
+                    on: Some(true),
+                },
+                SonySwitch {
+                    slot: 0xD2,
+                    name: Some("TOUCH_PANEL_SETTING".into()),
+                    on: None,
+                },
             ],
         };
         let got = headphones_json("Connected", &snapshot_of(&st), "Sony headphones");
@@ -635,7 +689,15 @@ mod tests {
             "switches": [{ "slot": 0xD1, "name": "Connect to 2 devices at once", "on": true }],
         });
         assert_eq!(got, expected);
-        let unknown_codec = headphones_json("Connected", &snapshot_of(&SonyState { codec: 0x7F, model: Some("WH-1000XM6".into()), ..Default::default() }), "Sony headphones");
+        let unknown_codec = headphones_json(
+            "Connected",
+            &snapshot_of(&SonyState {
+                codec: 0x7F,
+                model: Some("WH-1000XM6".into()),
+                ..Default::default()
+            }),
+            "Sony headphones",
+        );
         assert_eq!(unknown_codec["codec"], "");
         assert_eq!(unknown_codec["model"], "WH-1000XM6");
         assert_eq!(unknown_codec["noise"]["mode"], "nc");

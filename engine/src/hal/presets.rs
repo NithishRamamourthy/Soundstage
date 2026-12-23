@@ -72,7 +72,13 @@ pub struct DevicesConfig {
 
 impl Default for DevicesConfig {
     fn default() -> Self {
-        DevicesConfig { selected: None, battery_alerts: true, battery_thresholds: vec![20, 10], allow_unverified: false, known: BTreeMap::new() }
+        DevicesConfig {
+            selected: None,
+            battery_alerts: true,
+            battery_thresholds: vec![20, 10],
+            allow_unverified: false,
+            known: BTreeMap::new(),
+        }
     }
 }
 
@@ -83,7 +89,10 @@ pub fn clean_name(name: &str) -> Result<String, String> {
         return Err("A preset needs a name.".into());
     }
     if name.chars().count() > MAX_NAME_CHARS {
-        return Err(format!("Preset names can be at most {} characters.", MAX_NAME_CHARS));
+        return Err(format!(
+            "Preset names can be at most {} characters.",
+            MAX_NAME_CHARS
+        ));
     }
     if name.chars().any(char::is_control) {
         return Err("Preset names cannot contain control characters.".into());
@@ -103,21 +112,35 @@ pub fn capture(s: &DeviceSnapshot, caps: &[Capability]) -> PresetValues {
         noise_mode: noise.then(|| s.noise.mode.code().to_string()),
         ambient_level: (noise && on(Feature::AmbientLevel)).then_some(s.noise.ambient_level),
         focus_on_voice: (noise && on(Feature::FocusOnVoice)).then_some(s.noise.focus_on_voice),
-        auto_ambient: (noise && on(Feature::AutoAmbient) && s.noise.auto_ambient_supported).then_some(s.noise.auto_ambient),
+        auto_ambient: (noise && on(Feature::AutoAmbient) && s.noise.auto_ambient_supported)
+            .then_some(s.noise.auto_ambient),
         eq_preset: (on(Feature::EqPresets) && s.eq.supported).then_some(s.eq.preset),
-        eq_bands: if on(Feature::Equalizer) && s.eq.supported { s.eq.bands.clone() } else { Vec::new() },
+        eq_bands: if on(Feature::Equalizer) && s.eq.supported {
+            s.eq.bands.clone()
+        } else {
+            Vec::new()
+        },
         dsee: s.dsee.filter(|_| on(Feature::Dsee)),
         speak_to_chat: s.speak_to_chat.filter(|_| on(Feature::SpeakToChat)),
-        pause_when_removed: s.pause_when_removed.filter(|_| on(Feature::PauseWhenRemoved)),
+        pause_when_removed: s
+            .pause_when_removed
+            .filter(|_| on(Feature::PauseWhenRemoved)),
         auto_power_off: s.auto_power_off.filter(|_| on(Feature::AutoPowerOff)),
-        connection_priority: s.connection_priority.filter(|_| on(Feature::ConnectionPriority)),
+        connection_priority: s
+            .connection_priority
+            .filter(|_| on(Feature::ConnectionPriority)),
     }
 }
 
 /// One command to send when applying a preset.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
-    Noise { mode: NoiseMode, ambient_level: i32, focus_on_voice: bool, auto_ambient: bool },
+    Noise {
+        mode: NoiseMode,
+        ambient_level: i32,
+        focus_on_voice: bool,
+        auto_ambient: bool,
+    },
     EqPreset(i32),
     EqBands(Vec<i32>),
     Dsee(bool),
@@ -130,7 +153,11 @@ pub enum Step {
 /// What applying a preset to the connected headset will send, and what it skips (feature
 /// not enabled on this headset now) with the reason. `current` fills noise values the
 /// preset does not carry, since noise control is one message.
-pub fn plan(values: &PresetValues, caps: &[Capability], current: &DeviceSnapshot) -> (Vec<Step>, Vec<String>) {
+pub fn plan(
+    values: &PresetValues,
+    caps: &[Capability],
+    current: &DeviceSnapshot,
+) -> (Vec<Step>, Vec<String>) {
     let mut steps = Vec::new();
     let mut skipped = Vec::new();
     fn want(caps: &[Capability], skipped: &mut Vec<String>, f: Feature, present: bool) -> bool {
@@ -140,19 +167,46 @@ pub fn plan(values: &PresetValues, caps: &[Capability], current: &DeviceSnapshot
         if enabled(caps, f) {
             return true;
         }
-        skipped.push(format!("{}: not available on these headphones now", f.label()));
+        skipped.push(format!(
+            "{}: not available on these headphones now",
+            f.label()
+        ));
         false
     }
-    if want(caps, &mut skipped, Feature::NoiseControl, values.noise_mode.is_some()) {
+    if want(
+        caps,
+        &mut skipped,
+        Feature::NoiseControl,
+        values.noise_mode.is_some(),
+    ) {
         steps.push(Step::Noise {
             mode: NoiseMode::from_code(values.noise_mode.as_deref()),
-            ambient_level: values.ambient_level.unwrap_or(current.noise.ambient_level).clamp(1, 20),
-            focus_on_voice: values.focus_on_voice.unwrap_or(current.noise.focus_on_voice),
+            ambient_level: values
+                .ambient_level
+                .unwrap_or(current.noise.ambient_level)
+                .clamp(1, 20),
+            focus_on_voice: values
+                .focus_on_voice
+                .unwrap_or(current.noise.focus_on_voice),
             auto_ambient: values.auto_ambient.unwrap_or(current.noise.auto_ambient),
         });
     }
-    let custom = values.eq_preset.map(|p| current.eq.presets.iter().any(|x| x.value == p && x.name == "Custom")).unwrap_or(false);
-    if want(caps, &mut skipped, Feature::EqPresets, values.eq_preset.is_some()) {
+    let custom = values
+        .eq_preset
+        .map(|p| {
+            current
+                .eq
+                .presets
+                .iter()
+                .any(|x| x.value == p && x.name == "Custom")
+        })
+        .unwrap_or(false);
+    if want(
+        caps,
+        &mut skipped,
+        Feature::EqPresets,
+        values.eq_preset.is_some(),
+    ) {
         if custom && !values.eq_bands.is_empty() && enabled(caps, Feature::Equalizer) {
             // Setting the bands selects the custom preset with them in one message.
             steps.push(Step::EqBands(values.eq_bands.clone()));
@@ -160,24 +214,43 @@ pub fn plan(values: &PresetValues, caps: &[Capability], current: &DeviceSnapshot
             steps.push(Step::EqPreset(p));
         }
     }
-    if let Some(v) = values.dsee.filter(|_| want(caps, &mut skipped, Feature::Dsee, true)) {
+    if let Some(v) = values
+        .dsee
+        .filter(|_| want(caps, &mut skipped, Feature::Dsee, true))
+    {
         steps.push(Step::Dsee(v));
     }
-    if let Some(v) = values.speak_to_chat.filter(|_| want(caps, &mut skipped, Feature::SpeakToChat, true)) {
+    if let Some(v) = values
+        .speak_to_chat
+        .filter(|_| want(caps, &mut skipped, Feature::SpeakToChat, true))
+    {
         steps.push(Step::SpeakToChat(v));
     }
-    if let Some(v) = values.pause_when_removed.filter(|_| want(caps, &mut skipped, Feature::PauseWhenRemoved, true)) {
+    if let Some(v) = values
+        .pause_when_removed
+        .filter(|_| want(caps, &mut skipped, Feature::PauseWhenRemoved, true))
+    {
         steps.push(Step::PauseWhenRemoved(v));
     }
-    if let Some(v) = values.auto_power_off.filter(|_| want(caps, &mut skipped, Feature::AutoPowerOff, true)) {
+    if let Some(v) = values
+        .auto_power_off
+        .filter(|_| want(caps, &mut skipped, Feature::AutoPowerOff, true))
+    {
         // Only codes this headset offers.
-        if current.auto_power_off_options.is_empty() || current.auto_power_off_options.contains(&v) {
+        if current.auto_power_off_options.is_empty() || current.auto_power_off_options.contains(&v)
+        {
             steps.push(Step::AutoPowerOff(v));
         } else {
-            skipped.push(format!("{}: this headset does not offer that choice", Feature::AutoPowerOff.label()));
+            skipped.push(format!(
+                "{}: this headset does not offer that choice",
+                Feature::AutoPowerOff.label()
+            ));
         }
     }
-    if let Some(v) = values.connection_priority.filter(|_| want(caps, &mut skipped, Feature::ConnectionPriority, true)) {
+    if let Some(v) = values
+        .connection_priority
+        .filter(|_| want(caps, &mut skipped, Feature::ConnectionPriority, true))
+    {
         steps.push(Step::ConnectionPriority(v));
     }
     (steps, skipped)
@@ -225,32 +298,68 @@ impl DevicesConfig {
     }
 
     pub fn presets(&self, id: &str) -> &[DevicePreset] {
-        self.known.get(id).map(|d| d.presets.as_slice()).unwrap_or(&[])
+        self.known
+            .get(id)
+            .map(|d| d.presets.as_slice())
+            .unwrap_or(&[])
     }
 
     /// Saves (or replaces, by case-insensitive name) a preset for a device. Returns the
     /// stored name and whether it was new.
-    pub fn save_preset(&mut self, id: &str, name: &str, model: &str, values: PresetValues, now: u64) -> Result<(String, bool), String> {
+    pub fn save_preset(
+        &mut self,
+        id: &str,
+        name: &str,
+        model: &str,
+        values: PresetValues,
+        now: u64,
+    ) -> Result<(String, bool), String> {
         let name = clean_name(name)?;
         let d = self.known.entry(id.to_string()).or_default();
-        if let Some(p) = d.presets.iter_mut().find(|p| p.name.eq_ignore_ascii_case(&name)) {
-            *p = DevicePreset { name: name.clone(), saved_at: now, model: model.to_string(), values };
+        if let Some(p) = d
+            .presets
+            .iter_mut()
+            .find(|p| p.name.eq_ignore_ascii_case(&name))
+        {
+            *p = DevicePreset {
+                name: name.clone(),
+                saved_at: now,
+                model: model.to_string(),
+                values,
+            };
             return Ok((name, false));
         }
         if d.presets.len() >= MAX_PRESETS_PER_DEVICE {
-            return Err(format!("A device can keep at most {} presets; delete one first.", MAX_PRESETS_PER_DEVICE));
+            return Err(format!(
+                "A device can keep at most {} presets; delete one first.",
+                MAX_PRESETS_PER_DEVICE
+            ));
         }
-        d.presets.push(DevicePreset { name: name.clone(), saved_at: now, model: model.to_string(), values });
+        d.presets.push(DevicePreset {
+            name: name.clone(),
+            saved_at: now,
+            model: model.to_string(),
+            values,
+        });
         Ok((name, true))
     }
 
     pub fn find_preset(&self, id: &str, name: &str) -> Option<&DevicePreset> {
-        self.presets(id).iter().find(|p| p.name.eq_ignore_ascii_case(name.trim()))
+        self.presets(id)
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
     }
 
     pub fn delete_preset(&mut self, id: &str, name: &str) -> Result<String, String> {
-        let d = self.known.get_mut(id).ok_or_else(|| "These headphones have no presets.".to_string())?;
-        let i = d.presets.iter().position(|p| p.name.eq_ignore_ascii_case(name.trim())).ok_or_else(|| format!("No preset named \"{}\".", name.trim()))?;
+        let d = self
+            .known
+            .get_mut(id)
+            .ok_or_else(|| "These headphones have no presets.".to_string())?;
+        let i = d
+            .presets
+            .iter()
+            .position(|p| p.name.eq_ignore_ascii_case(name.trim()))
+            .ok_or_else(|| format!("No preset named \"{}\".", name.trim()))?;
         Ok(d.presets.remove(i).name)
     }
 
@@ -274,13 +383,29 @@ mod tests {
     fn snapshot() -> DeviceSnapshot {
         DeviceSnapshot {
             battery: Some(50),
-            noise: NoiseState { supported: true, mode: NoiseMode::Ambient, ambient_level: 12, focus_on_voice: true, auto_ambient_supported: false, auto_ambient: false },
+            noise: NoiseState {
+                supported: true,
+                mode: NoiseMode::Ambient,
+                ambient_level: 12,
+                focus_on_voice: true,
+                auto_ambient_supported: false,
+                auto_ambient: false,
+            },
             eq: EqState {
                 supported: true,
                 preset: 0xA0,
                 bands: vec![6, 7, 8, 6, 6, 6, 6, 6, 6, 6],
                 centre: 6,
-                presets: vec![EqPreset { value: 0, name: "Off".into() }, EqPreset { value: 0xA0, name: "Custom".into() }],
+                presets: vec![
+                    EqPreset {
+                        value: 0,
+                        name: "Off".into(),
+                    },
+                    EqPreset {
+                        value: 0xA0,
+                        name: "Custom".into(),
+                    },
+                ],
             },
             dsee: Some(true),
             speak_to_chat: None,
@@ -313,16 +438,35 @@ mod tests {
     fn plan_sends_enabled_values_and_reports_skips() {
         let s = snapshot();
         let caps = resolve(&Model::Wh1000Xm6, Some(&s), None, false);
-        let values = PresetValues { speak_to_chat: Some(true), auto_power_off: Some(0x02), ..capture(&s, &caps) };
+        let values = PresetValues {
+            speak_to_chat: Some(true),
+            auto_power_off: Some(0x02),
+            ..capture(&s, &caps)
+        };
         let (steps, skipped) = plan(&values, &caps, &s);
-        assert_eq!(steps[0], Step::Noise { mode: NoiseMode::Ambient, ambient_level: 12, focus_on_voice: true, auto_ambient: false });
+        assert_eq!(
+            steps[0],
+            Step::Noise {
+                mode: NoiseMode::Ambient,
+                ambient_level: 12,
+                focus_on_voice: true,
+                auto_ambient: false
+            }
+        );
         assert!(steps.contains(&Step::EqBands(vec![6, 7, 8, 6, 6, 6, 6, 6, 6, 6])));
         assert!(!steps.iter().any(|s| matches!(s, Step::EqPreset(_))));
         assert!(steps.contains(&Step::Dsee(true)));
         assert!(!steps.iter().any(|s| matches!(s, Step::SpeakToChat(_))));
         assert_eq!(skipped.len(), 2, "{:?}", skipped);
         // A plain preset is selected by value.
-        let (steps, _) = plan(&PresetValues { eq_preset: Some(0), ..Default::default() }, &caps, &s);
+        let (steps, _) = plan(
+            &PresetValues {
+                eq_preset: Some(0),
+                ..Default::default()
+            },
+            &caps,
+            &s,
+        );
         assert_eq!(steps, vec![Step::EqPreset(0)]);
         // Unverified model: nothing is sent.
         let caps5 = resolve(&Model::Wh1000Xm5, Some(&s), None, false);
@@ -334,19 +478,48 @@ mod tests {
     #[test]
     fn presets_are_stored_per_device_and_bounded() {
         let mut c = DevicesConfig::default();
-        let (n, new) = c.save_preset("dev1", " Commute ", "WH-1000XM6", PresetValues::default(), 10).unwrap();
+        let (n, new) = c
+            .save_preset(
+                "dev1",
+                " Commute ",
+                "WH-1000XM6",
+                PresetValues::default(),
+                10,
+            )
+            .unwrap();
         assert_eq!((n.as_str(), new), ("Commute", true));
-        let (_, new) = c.save_preset("dev1", "commute", "WH-1000XM6", PresetValues { dsee: Some(true), ..Default::default() }, 11).unwrap();
+        let (_, new) = c
+            .save_preset(
+                "dev1",
+                "commute",
+                "WH-1000XM6",
+                PresetValues {
+                    dsee: Some(true),
+                    ..Default::default()
+                },
+                11,
+            )
+            .unwrap();
         assert!(!new);
         assert_eq!(c.presets("dev1").len(), 1);
-        assert_eq!(c.find_preset("dev1", "COMMUTE").unwrap().values.dsee, Some(true));
+        assert_eq!(
+            c.find_preset("dev1", "COMMUTE").unwrap().values.dsee,
+            Some(true)
+        );
         assert!(c.presets("dev2").is_empty());
-        assert!(c.save_preset("dev1", "", "", PresetValues::default(), 0).is_err());
-        assert!(c.save_preset("dev1", &"x".repeat(49), "", PresetValues::default(), 0).is_err());
+        assert!(c
+            .save_preset("dev1", "", "", PresetValues::default(), 0)
+            .is_err());
+        assert!(c
+            .save_preset("dev1", &"x".repeat(49), "", PresetValues::default(), 0)
+            .is_err());
         for i in 1..MAX_PRESETS_PER_DEVICE {
-            c.save_preset("dev1", &format!("p{}", i), "", PresetValues::default(), 0).unwrap();
+            c.save_preset("dev1", &format!("p{}", i), "", PresetValues::default(), 0)
+                .unwrap();
         }
-        assert!(c.save_preset("dev1", "one too many", "", PresetValues::default(), 0).is_err());
+        assert!(c
+            .save_preset("dev1", "one too many", "", PresetValues::default(), 0)
+            .is_err());
         // Replacing keeps the newer spelling of the name.
         assert_eq!(c.delete_preset("dev1", "COMMUTE").unwrap(), "commute");
         assert!(c.delete_preset("dev1", "commute").is_err());
@@ -356,9 +529,15 @@ mod tests {
     #[test]
     fn known_devices_are_bounded_keeping_ones_with_presets() {
         let mut c = DevicesConfig::default();
-        c.save_preset("keep", "A", "", PresetValues::default(), 0).unwrap();
+        c.save_preset("keep", "A", "", PresetValues::default(), 0)
+            .unwrap();
         for i in 0..MAX_KNOWN_DEVICES + 5 {
-            c.touch(&format!("d{}", i), "WH-1000XM6", "WH-1000XM6", 100 + i as u64);
+            c.touch(
+                &format!("d{}", i),
+                "WH-1000XM6",
+                "WH-1000XM6",
+                100 + i as u64,
+            );
         }
         assert_eq!(c.known.len(), MAX_KNOWN_DEVICES);
         assert!(c.known.contains_key("keep"));
@@ -368,13 +547,26 @@ mod tests {
     #[test]
     fn settings_round_trip_in_pascal_case_with_defaults() {
         let mut c = DevicesConfig::default();
-        c.save_preset("abc", "Office", "WH-1000XM6", PresetValues { noise_mode: Some("nc".into()), ..Default::default() }, 5).unwrap();
+        c.save_preset(
+            "abc",
+            "Office",
+            "WH-1000XM6",
+            PresetValues {
+                noise_mode: Some("nc".into()),
+                ..Default::default()
+            },
+            5,
+        )
+        .unwrap();
         let v = serde_json::to_value(&c).unwrap();
         assert_eq!(v["BatteryThresholds"], json!([20, 10]));
         assert_eq!(v["Known"]["abc"]["Presets"][0]["Values"]["NoiseMode"], "nc");
         let back: DevicesConfig = serde_json::from_value(v).unwrap();
         assert_eq!(back, c);
-        let partial: DevicesConfig = serde_json::from_value(json!({ "AllowUnverified": true, "BatteryThresholds": [5, 300, 50] })).unwrap();
+        let partial: DevicesConfig = serde_json::from_value(
+            json!({ "AllowUnverified": true, "BatteryThresholds": [5, 300, 50] }),
+        )
+        .unwrap();
         assert!(partial.battery_alerts);
         assert!(partial.allow_unverified);
         let mut p = partial.clone();

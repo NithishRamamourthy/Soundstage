@@ -41,7 +41,11 @@ pub fn device_id(address: u64) -> String {
 
 /// The address with all but its last two bytes hidden, for display: "••:••:••:••:AB:CD".
 pub fn short_address(address: u64) -> String {
-    format!("••:••:••:••:{:02X}:{:02X}", (address >> 8) & 0xFF, address & 0xFF)
+    format!(
+        "••:••:••:••:{:02X}:{:02X}",
+        (address >> 8) & 0xFF,
+        address & 0xFF
+    )
 }
 
 /// The paired devices a backend exists for, connected ones first (stable otherwise).
@@ -49,7 +53,14 @@ pub fn candidates(paired: &[crate::bt::PairedDevice]) -> Vec<Candidate> {
     let mut list: Vec<Candidate> = paired
         .iter()
         .filter(|d| d.looks_like_sony())
-        .map(|d| Candidate { address: d.address, name: d.name.clone(), connected: d.connected, vendor: Vendor::Sony, model: detect(&d.name), id: device_id(d.address) })
+        .map(|d| Candidate {
+            address: d.address,
+            name: d.name.clone(),
+            connected: d.connected,
+            vendor: Vendor::Sony,
+            model: detect(&d.name),
+            id: device_id(d.address),
+        })
         .collect();
     list.sort_by_key(|c| !c.connected);
     list
@@ -103,7 +114,11 @@ mod tests {
     use crate::bt::PairedDevice;
 
     fn paired(address: u64, name: &str, connected: bool) -> PairedDevice {
-        PairedDevice { address, name: name.into(), connected }
+        PairedDevice {
+            address,
+            name: name.into(),
+            connected,
+        }
     }
 
     #[test]
@@ -120,7 +135,12 @@ mod tests {
 
     #[test]
     fn only_sony_devices_are_candidates_and_connected_come_first() {
-        let list = candidates(&[paired(1, "Keyboard", true), paired(2, "WH-1000XM5", false), paired(3, "WH-1000XM6", true), paired(4, "WF-1000XM5", false)]);
+        let list = candidates(&[
+            paired(1, "Keyboard", true),
+            paired(2, "WH-1000XM5", false),
+            paired(3, "WH-1000XM6", true),
+            paired(4, "WF-1000XM5", false),
+        ]);
         let names: Vec<&str> = list.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["WH-1000XM6", "WH-1000XM5", "WF-1000XM5"]);
         assert_eq!(list[0].model, Model::Wh1000Xm6);
@@ -130,12 +150,23 @@ mod tests {
 
     #[test]
     fn selection_picks_the_right_device() {
-        let list = candidates(&[paired(2, "WH-1000XM5", true), paired(3, "WH-1000XM6", true), paired(4, "WH-1000XM4", false)]);
+        let list = candidates(&[
+            paired(2, "WH-1000XM5", true),
+            paired(3, "WH-1000XM6", true),
+            paired(4, "WH-1000XM4", false),
+        ]);
         assert_eq!(choose(&list, &Selection::Auto).unwrap().address, 2);
-        assert_eq!(choose(&list, &Selection::Device(device_id(3))).unwrap().address, 3);
+        assert_eq!(
+            choose(&list, &Selection::Device(device_id(3)))
+                .unwrap()
+                .address,
+            3
+        );
         let e = choose(&list, &Selection::Device(device_id(4))).unwrap_err();
         assert!(e.contains("WH-1000XM4 is not connected"));
-        assert!(choose(&list, &Selection::Device("0000".into())).unwrap_err().contains("no longer paired"));
+        assert!(choose(&list, &Selection::Device("0000".into()))
+            .unwrap_err()
+            .contains("no longer paired"));
         assert!(choose(&[], &Selection::Auto).is_err());
     }
 

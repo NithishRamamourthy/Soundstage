@@ -46,7 +46,11 @@ pub struct CalibSignal {
 
 impl Default for CalibSignal {
     fn default() -> Self {
-        CalibSignal { distance_m: crate::dsp::layouts::REFERENCE_DISTANCE, gain_db: 0.0, seed: 1 }
+        CalibSignal {
+            distance_m: crate::dsp::layouts::REFERENCE_DISTANCE,
+            gain_db: 0.0,
+            seed: 1,
+        }
     }
 }
 
@@ -66,7 +70,17 @@ struct Biquad {
 
 impl Biquad {
     fn new(b: [f64; 3], a: [f64; 3]) -> Biquad {
-        Biquad { b0: b[0] / a[0], b1: b[1] / a[0], b2: b[2] / a[0], a1: a[1] / a[0], a2: a[2] / a[0], x1: 0.0, x2: 0.0, y1: 0.0, y2: 0.0 }
+        Biquad {
+            b0: b[0] / a[0],
+            b1: b[1] / a[0],
+            b2: b[2] / a[0],
+            a1: a[1] / a[0],
+            a2: a[2] / a[0],
+            x1: 0.0,
+            x2: 0.0,
+            y1: 0.0,
+            y2: 0.0,
+        }
     }
 
     /// Butterworth (Q = 1/sqrt 2) high- or low-pass.
@@ -84,7 +98,9 @@ impl Biquad {
 
     #[inline]
     fn run(&mut self, x: f64) -> f64 {
-        let y = self.b0 * x + self.b1 * self.x1 + self.b2 * self.x2 - self.a1 * self.y1 - self.a2 * self.y2;
+        let y = self.b0 * x + self.b1 * self.x1 + self.b2 * self.x2
+            - self.a1 * self.y1
+            - self.a2 * self.y2;
         self.x2 = self.x1;
         self.x1 = x;
         self.y2 = self.y1;
@@ -115,8 +131,13 @@ impl BurstGenerator {
         let sr = sample_rate.max(8000) as f64;
         let ms = |v: u32| (sr * v as f64 / 1000.0).round() as u64;
         let (burst, gap) = (ms(BURST_MS), ms(GAP_MS));
-        let distance = signal.distance_m.clamp(crate::dsp::layouts::MIN_DISTANCE, crate::dsp::layouts::MAX_DISTANCE);
-        let scale = BASE_SCALE * distance_gain(distance) * 10f64.powf(signal.gain_db.clamp(-40.0, 12.0) / 20.0);
+        let distance = signal.distance_m.clamp(
+            crate::dsp::layouts::MIN_DISTANCE,
+            crate::dsp::layouts::MAX_DISTANCE,
+        );
+        let scale = BASE_SCALE
+            * distance_gain(distance)
+            * 10f64.powf(signal.gain_db.clamp(-40.0, 12.0) / 20.0);
         let mut g = BurstGenerator {
             rng: Rng::new(signal.seed),
             pink: [0.0; 7],
@@ -202,7 +223,9 @@ mod tests {
         let sr = 48000.0;
         let ms = |v: u32| (sr * v as f64 / 1000.0) as usize;
         let x = render(CalibSignal::default(), ms(4000));
-        let rms = |a: usize, b: usize| (x[a..b].iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / (b - a) as f64).sqrt();
+        let rms = |a: usize, b: usize| {
+            (x[a..b].iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / (b - a) as f64).sqrt()
+        };
         // Inside the first burst there is sound; in the gap and the pause there is none.
         assert!(rms(ms(50), ms(200)) > 0.005);
         assert_eq!(rms(ms(BURST_MS) + 10, ms(BURST_MS + GAP_MS) - 10), 0.0);
@@ -218,16 +241,28 @@ mod tests {
 
     fn band_energy(x: &[f32], sr: f64, lo: f64, hi: f64) -> f64 {
         let n = 1 << 15;
-        let mut a: Vec<Complex> = x[..n].iter().map(|&v| Complex::new(v as f64, 0.0)).collect();
+        let mut a: Vec<Complex> = x[..n]
+            .iter()
+            .map(|&v| Complex::new(v as f64, 0.0))
+            .collect();
         fft(&mut a, false);
         let bin = sr / n as f64;
-        (1..n / 2).filter(|&k| (k as f64 * bin) >= lo && (k as f64 * bin) < hi).map(|k| a[k].norm_sqr()).sum()
+        (1..n / 2)
+            .filter(|&k| (k as f64 * bin) >= lo && (k as f64 * bin) < hi)
+            .map(|k| a[k].norm_sqr())
+            .sum()
     }
 
     #[test]
     fn spectrum_is_pink_and_band_limited() {
         // A long stretch of bursts (the gaps only scale every band alike).
-        let x = render(CalibSignal { seed: 7, ..Default::default() }, 48000 * 2);
+        let x = render(
+            CalibSignal {
+                seed: 7,
+                ..Default::default()
+            },
+            48000 * 2,
+        );
         let e = |lo, hi| band_energy(&x, 48000.0, lo, hi);
         let mid1 = e(500.0, 1000.0);
         let mid2 = e(2000.0, 4000.0);
@@ -244,7 +279,14 @@ mod tests {
     #[test]
     fn distance_changes_level_by_the_layout_law() {
         let rms = |d: f64| {
-            let x = render(CalibSignal { distance_m: d, seed: 3, ..Default::default() }, 48000);
+            let x = render(
+                CalibSignal {
+                    distance_m: d,
+                    seed: 3,
+                    ..Default::default()
+                },
+                48000,
+            );
             (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt()
         };
         let near_db = 20.0 * (rms(1.0) / rms(4.0)).log10();
@@ -254,7 +296,37 @@ mod tests {
 
     #[test]
     fn the_same_seed_gives_the_same_signal() {
-        assert_eq!(render(CalibSignal { seed: 9, ..Default::default() }, 2000), render(CalibSignal { seed: 9, ..Default::default() }, 2000));
-        assert_ne!(render(CalibSignal { seed: 9, ..Default::default() }, 2000), render(CalibSignal { seed: 10, ..Default::default() }, 2000));
+        assert_eq!(
+            render(
+                CalibSignal {
+                    seed: 9,
+                    ..Default::default()
+                },
+                2000
+            ),
+            render(
+                CalibSignal {
+                    seed: 9,
+                    ..Default::default()
+                },
+                2000
+            )
+        );
+        assert_ne!(
+            render(
+                CalibSignal {
+                    seed: 9,
+                    ..Default::default()
+                },
+                2000
+            ),
+            render(
+                CalibSignal {
+                    seed: 10,
+                    ..Default::default()
+                },
+                2000
+            )
+        );
     }
 }

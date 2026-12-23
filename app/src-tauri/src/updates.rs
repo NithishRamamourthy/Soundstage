@@ -57,14 +57,21 @@ pub fn mode(windows: bool, installed: bool, pubkey: &str) -> Mode {
 /// prove the key is the right one; the updater checks the signature with it, and a wrong
 /// key only means every download is refused (the window then offers the release page).
 pub fn pubkey_looks_valid(pubkey: &str) -> bool {
-    let Some(bytes) = base64_decode(pubkey.trim()) else { return false };
-    let Ok(text) = String::from_utf8(bytes) else { return false };
+    let Some(bytes) = base64_decode(pubkey.trim()) else {
+        return false;
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
+        return false;
+    };
     let mut lines = text.lines();
     let comment = lines.next().unwrap_or("");
     let key = lines.next().unwrap_or("").trim();
     // A minisign public key is 42 bytes, 56 base64 characters. The comment check also keeps
     // a pasted private key (whose comment says "secret key") from counting.
-    comment.starts_with("untrusted comment:") && comment.contains("public key") && key.starts_with("RW") && key.len() == 56
+    comment.starts_with("untrusted comment:")
+        && comment.contains("public key")
+        && key.starts_with("RW")
+        && key.len() == 56
 }
 
 /// Standard base64 (with or without padding). None for anything else, including "".
@@ -111,7 +118,10 @@ mod tests {
         const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut s = String::new();
         for chunk in b.chunks(3) {
-            let n = chunk.iter().enumerate().fold(0u32, |a, (i, &x)| a | (x as u32) << (16 - 8 * i));
+            let n = chunk
+                .iter()
+                .enumerate()
+                .fold(0u32, |a, (i, &x)| a | (x as u32) << (16 - 8 * i));
             for i in 0..4 {
                 if i <= chunk.len() {
                     s.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
@@ -138,7 +148,9 @@ mod tests {
         assert!(pubkey_looks_valid(&format!("  {}\n", sample_pubkey())));
         assert!(!pubkey_looks_valid(""));
         assert!(!pubkey_looks_valid("PUT-THE-PUBLIC-KEY-HERE"));
-        assert!(!pubkey_looks_valid(&encode(b"untrusted comment: x\nnot a key\n")));
+        assert!(!pubkey_looks_valid(&encode(
+            b"untrusted comment: x\nnot a key\n"
+        )));
         // A private key file (or anything else) is not accepted as the public key.
         assert!(!pubkey_looks_valid(&encode(b"untrusted comment: rsign encrypted secret key\nRWRTY0IyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n")));
     }
@@ -156,7 +168,8 @@ mod tests {
 
     #[test]
     fn installed_means_uninstaller_next_to_the_exe() {
-        let dir = std::env::temp_dir().join(format!("soundstage-updates-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("soundstage-updates-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(!is_installed(&dir));
         std::fs::write(dir.join(UNINSTALLER), b"MZ").unwrap();

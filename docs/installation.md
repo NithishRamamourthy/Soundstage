@@ -57,7 +57,9 @@ stay behind (see below); delete them by hand for a clean removal.
 
 Unzip `Soundstage-portable.zip` anywhere and run `Soundstage.exe`. Keep these next to it:
 `soundstage-engine.exe`, `soundstage-engine-classic.exe` and the `ear-profiles` folder (and
-the licence files). The portable build uses the same settings file as the installed one.
+the licence files: `LICENSE`, `NOTICE.md`, `THIRD-PARTY-NOTICES.txt` and
+`sony-head-tracker.LICENSE.txt`; the installer puts the same files in the install folder,
+with `LICENSE` as `LICENSE.txt`). The portable build uses the same settings file as the installed one.
 
 The portable copy can't update itself. When a newer version is out, its pill reads
 **Download vX.Y.Z** and opens the release page. Unzip the new `Soundstage-portable.zip`

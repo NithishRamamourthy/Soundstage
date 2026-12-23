@@ -49,11 +49,17 @@ const MAX_ATTR_BYTES: u64 = 1024 * 1024;
 const SIGNATURE: &[u8; 8] = b"\x89HDF\r\n\x1a\n";
 
 fn damaged(what: &str) -> String {
-    format!("The file is damaged or is not a complete HDF5/netCDF-4 file ({}).", what)
+    format!(
+        "The file is damaged or is not a complete HDF5/netCDF-4 file ({}).",
+        what
+    )
 }
 
 fn unsupported(what: &str) -> String {
-    format!("This SOFA file uses an HDF5 feature that Soundstage cannot read: {}.", what)
+    format!(
+        "This SOFA file uses an HDF5 feature that Soundstage cannot read: {}.",
+        what
+    )
 }
 
 // ------------------------------------------------------------------ cursor
@@ -73,8 +79,14 @@ impl<'a> Cur<'a> {
         self.d.len().saturating_sub(self.p)
     }
     fn bytes(&mut self, n: usize) -> R<&'a [u8]> {
-        let end = self.p.checked_add(n).ok_or_else(|| damaged("a length overflows"))?;
-        let s = self.d.get(self.p..end).ok_or_else(|| damaged("a structure runs past its end"))?;
+        let end = self
+            .p
+            .checked_add(n)
+            .ok_or_else(|| damaged("a length overflows"))?;
+        let s = self
+            .d
+            .get(self.p..end)
+            .ok_or_else(|| damaged("a structure runs past its end"))?;
         self.p = end;
         Ok(s)
     }
@@ -124,17 +136,32 @@ fn log2_exact(v: u64) -> Option<u32> {
 /// An element type, as far as the reader understands it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Dtype {
-    Float { size: usize, big: bool },
-    Int { size: usize, big: bool, signed: bool },
-    FixedString { size: usize },
+    Float {
+        size: usize,
+        big: bool,
+    },
+    Int {
+        size: usize,
+        big: bool,
+        signed: bool,
+    },
+    FixedString {
+        size: usize,
+    },
     VarString,
-    Other { class: u8, size: usize },
+    Other {
+        class: u8,
+        size: usize,
+    },
 }
 
 impl Dtype {
     pub fn size(&self, offset_size: usize) -> usize {
         match *self {
-            Dtype::Float { size, .. } | Dtype::Int { size, .. } | Dtype::FixedString { size } | Dtype::Other { size, .. } => size,
+            Dtype::Float { size, .. }
+            | Dtype::Int { size, .. }
+            | Dtype::FixedString { size }
+            | Dtype::Other { size, .. } => size,
             Dtype::VarString => 4 + offset_size + 4,
         }
     }
@@ -145,11 +172,19 @@ impl Dtype {
         match *self {
             Dtype::Float { size: 8, big } => {
                 let a: [u8; 8] = b[..8].try_into().unwrap_or([0; 8]);
-                if big { f64::from_be_bytes(a) } else { f64::from_le_bytes(a) }
+                if big {
+                    f64::from_be_bytes(a)
+                } else {
+                    f64::from_le_bytes(a)
+                }
             }
             Dtype::Float { size: 4, big } => {
                 let a: [u8; 4] = b[..4].try_into().unwrap_or([0; 4]);
-                (if big { f32::from_be_bytes(a) } else { f32::from_le_bytes(a) }) as f64
+                (if big {
+                    f32::from_be_bytes(a)
+                } else {
+                    f32::from_le_bytes(a)
+                }) as f64
             }
             Dtype::Int { size, big, signed } => {
                 let bytes = &b[..size];
@@ -166,7 +201,11 @@ impl Dtype {
                 if signed && size < 8 && v & (1u64 << (size * 8 - 1)) != 0 {
                     v |= !0u64 << (size * 8);
                 }
-                if signed { v as i64 as f64 } else { v as f64 }
+                if signed {
+                    v as i64 as f64
+                } else {
+                    v as f64
+                }
             }
             _ => f64::NAN,
         }
@@ -189,7 +228,11 @@ fn parse_dtype(b: &[u8]) -> R<Dtype> {
             if offset != 0 || precision as usize != size * 8 {
                 return Err(unsupported("integers with padding bits"));
             }
-            Dtype::Int { size, big: bits[0] & 1 != 0, signed: bits[0] & 8 != 0 }
+            Dtype::Int {
+                size,
+                big: bits[0] & 1 != 0,
+                signed: bits[0] & 8 != 0,
+            }
         }
         1 => {
             if bits[0] & 0x40 != 0 {
@@ -200,12 +243,21 @@ fn parse_dtype(b: &[u8]) -> R<Dtype> {
             let (eloc, esize, mloc, msize) = (c.u8()?, c.u8()?, c.u8()?, c.u8()?);
             let bias = c.u32()?;
             let ieee = match size {
-                8 => (offset, precision, eloc, esize, mloc, msize, bias) == (0, 64, 52, 11, 0, 52, 1023),
-                4 => (offset, precision, eloc, esize, mloc, msize, bias) == (0, 32, 23, 8, 0, 23, 127),
+                8 => {
+                    (offset, precision, eloc, esize, mloc, msize, bias)
+                        == (0, 64, 52, 11, 0, 52, 1023)
+                }
+                4 => {
+                    (offset, precision, eloc, esize, mloc, msize, bias)
+                        == (0, 32, 23, 8, 0, 23, 127)
+                }
                 _ => false,
             };
             if !ieee {
-                return Err(unsupported(&format!("a {}-byte floating-point format that is not IEEE 754", size)));
+                return Err(unsupported(&format!(
+                    "a {}-byte floating-point format that is not IEEE 754",
+                    size
+                )));
             }
             Dtype::Float { size, big }
         }
@@ -232,7 +284,10 @@ impl Space {
     pub fn count(&self) -> R<u64> {
         match &self.dims {
             None => Ok(0),
-            Some(d) => d.iter().try_fold(1u64, |a, &x| a.checked_mul(x)).ok_or_else(|| damaged("dataspace size overflows")),
+            Some(d) => d
+                .iter()
+                .try_fold(1u64, |a, &x| a.checked_mul(x))
+                .ok_or_else(|| damaged("dataspace size overflows")),
         }
     }
 }
@@ -254,7 +309,12 @@ fn parse_space(b: &[u8], sl: usize) -> R<Space> {
             }
             t == 2
         }
-        _ => return Err(unsupported(&format!("dataspace message version {}", version))),
+        _ => {
+            return Err(unsupported(&format!(
+                "dataspace message version {}",
+                version
+            )))
+        }
     };
     if rank > 32 {
         return Err(damaged("dataspace rank above 32"));
@@ -264,7 +324,9 @@ fn parse_space(b: &[u8], sl: usize) -> R<Space> {
         dims.push(c.uv(sl)?);
     }
     let _ = flags;
-    Ok(Space { dims: if null { None } else { Some(dims) } })
+    Ok(Space {
+        dims: if null { None } else { Some(dims) },
+    })
 }
 
 // ------------------------------------------------------------------ messages
@@ -312,7 +374,10 @@ enum Layout {
 #[derive(Clone, Debug)]
 enum ChunkIndex {
     BTreeV1(Option<u64>),
-    Single { addr: Option<u64>, filtered: Option<(u64, u32)> },
+    Single {
+        addr: Option<u64>,
+        filtered: Option<(u64, u32)>,
+    },
     Implicit(Option<u64>),
     FixedArray(Option<u64>),
 }
@@ -343,7 +408,10 @@ pub struct File<'a> {
 impl<'a> File<'a> {
     /// Opens the file: finds and reads the superblock.
     pub fn open(data: &'a [u8]) -> R<File<'a>> {
-        if data.starts_with(b"CDF\x01") || data.starts_with(b"CDF\x02") || data.starts_with(b"CDF\x05") {
+        if data.starts_with(b"CDF\x01")
+            || data.starts_with(b"CDF\x02")
+            || data.starts_with(b"CDF\x05")
+        {
             return Err("This is a netCDF classic file, not netCDF-4 (HDF5). SOFA files are netCDF-4; convert it with the SOFA toolbox first.".into());
         }
         let mut at = 0usize;
@@ -351,7 +419,12 @@ impl<'a> File<'a> {
             if data.get(at..at + 8) == Some(&SIGNATURE[..]) {
                 break at;
             }
-            at = if at == 0 { 512 } else { at.checked_mul(2).ok_or_else(|| "Not an HDF5 file.".to_string())? };
+            at = if at == 0 {
+                512
+            } else {
+                at.checked_mul(2)
+                    .ok_or_else(|| "Not an HDF5 file.".to_string())?
+            };
             if at + 8 > data.len() {
                 return Err("This is not a SOFA file: it has no HDF5 signature (SOFA files are netCDF-4/HDF5).".into());
             }
@@ -359,7 +432,15 @@ impl<'a> File<'a> {
         let mut c = Cur::new(&data[start..]);
         c.skip(8)?;
         let version = c.u8()?;
-        let mut file = File { data, base: 0, so: 8, sl: 8, root: 0, budget: Cell::new(MAX_DECOMPRESSED), items: Cell::new(MAX_ITEMS) };
+        let mut file = File {
+            data,
+            base: 0,
+            so: 8,
+            sl: 8,
+            root: 0,
+            budget: Cell::new(MAX_DECOMPRESSED),
+            items: Cell::new(MAX_ITEMS),
+        };
         match version {
             0 | 1 => {
                 c.skip(4)?; // free-space, root symbol table, reserved, shared header versions
@@ -374,7 +455,7 @@ impl<'a> File<'a> {
                 file.check_sizes()?;
                 let base = c.uv(file.so)?;
                 c.skip(file.so * 3)?; // free space, end of file, driver info
-                // Root group symbol table entry.
+                                      // Root group symbol table entry.
                 c.skip(file.so)?;
                 file.root = c.uv(file.so)?;
                 file.base = base;
@@ -401,13 +482,20 @@ impl<'a> File<'a> {
 
     fn check_sizes(&self) -> R<()> {
         if ![2, 4, 8].contains(&self.so) || ![2, 4, 8].contains(&self.sl) {
-            return Err(unsupported(&format!("{}-byte addresses or {}-byte lengths", self.so, self.sl)));
+            return Err(unsupported(&format!(
+                "{}-byte addresses or {}-byte lengths",
+                self.so, self.sl
+            )));
         }
         Ok(())
     }
 
     fn is_undef(&self, a: u64) -> bool {
-        a == if self.so == 8 { u64::MAX } else { (1u64 << (self.so * 8)) - 1 }
+        a == if self.so == 8 {
+            u64::MAX
+        } else {
+            (1u64 << (self.so * 8)) - 1
+        }
     }
 
     fn addr(&self, c: &mut Cur) -> R<Option<u64>> {
@@ -431,7 +519,10 @@ impl<'a> File<'a> {
 
     /// The bytes from relative address `a` to the end of the file.
     fn at(&self, a: u64) -> R<&'a [u8]> {
-        let abs = self.base.checked_add(a).ok_or_else(|| damaged("an address overflows"))?;
+        let abs = self
+            .base
+            .checked_add(a)
+            .ok_or_else(|| damaged("an address overflows"))?;
         if abs >= self.data.len() as u64 {
             return Err(damaged("an address points past the end of the file"));
         }
@@ -471,18 +562,28 @@ impl<'a> File<'a> {
             }
             corder = flags & 0x04 != 0;
             let size = c.uv(1 << (flags & 3))?;
-            let msgs = self.slice(addr.checked_add(c.p as u64).ok_or_else(|| damaged("address overflow"))?, size)?;
+            let msgs = self.slice(
+                addr.checked_add(c.p as u64)
+                    .ok_or_else(|| damaged("address overflow"))?,
+                size,
+            )?;
             self.parse_v2_block(msgs, corder, &mut out, &mut blocks)?;
         } else {
             let mut c = Cur::new(start);
             if c.u8()? != 1 {
-                return Err(unsupported("object header version other than 1 or 2 (or a damaged header)"));
+                return Err(unsupported(
+                    "object header version other than 1 or 2 (or a damaged header)",
+                ));
             }
             c.skip(1)?;
             let _count = c.u16()?;
             c.skip(4)?; // reference count
             let size = c.u32()? as u64;
-            let msgs = self.slice(addr.checked_add(16).ok_or_else(|| damaged("address overflow"))?, size)?;
+            let msgs = self.slice(
+                addr.checked_add(16)
+                    .ok_or_else(|| damaged("address overflow"))?,
+                size,
+            )?;
             self.parse_v1_block(msgs, &mut out, &mut blocks)?;
         }
         let mut done = 0;
@@ -506,13 +607,20 @@ impl<'a> File<'a> {
 
     fn continuation(&self, m: &Msg<'a>, blocks: &mut Vec<(u64, u64)>) -> R<()> {
         let mut c = Cur::new(m.data);
-        let a = self.addr(&mut c)?.ok_or_else(|| damaged("continuation block address missing"))?;
+        let a = self
+            .addr(&mut c)?
+            .ok_or_else(|| damaged("continuation block address missing"))?;
         let n = self.len(&mut c)?;
         blocks.push((a, n));
         Ok(())
     }
 
-    fn parse_v1_block(&self, b: &'a [u8], out: &mut Vec<Msg<'a>>, blocks: &mut Vec<(u64, u64)>) -> R<()> {
+    fn parse_v1_block(
+        &self,
+        b: &'a [u8],
+        out: &mut Vec<Msg<'a>>,
+        blocks: &mut Vec<(u64, u64)>,
+    ) -> R<()> {
         let mut c = Cur::new(b);
         while c.left() >= 8 {
             self.tick(1)?;
@@ -531,7 +639,13 @@ impl<'a> File<'a> {
         Ok(())
     }
 
-    fn parse_v2_block(&self, b: &'a [u8], corder: bool, out: &mut Vec<Msg<'a>>, blocks: &mut Vec<(u64, u64)>) -> R<()> {
+    fn parse_v2_block(
+        &self,
+        b: &'a [u8],
+        corder: bool,
+        out: &mut Vec<Msg<'a>>,
+        blocks: &mut Vec<(u64, u64)>,
+    ) -> R<()> {
         let mut c = Cur::new(b);
         let head = if corder { 6 } else { 4 };
         while c.left() >= head {
@@ -568,7 +682,9 @@ impl<'a> File<'a> {
                 0x11 => {
                     let mut c = Cur::new(m.data);
                     let tree = self.addr(&mut c)?;
-                    let heap = self.addr(&mut c)?.ok_or_else(|| damaged("group heap missing"))?;
+                    let heap = self
+                        .addr(&mut c)?
+                        .ok_or_else(|| damaged("group heap missing"))?;
                     if let Some(tree) = tree {
                         let names = self.local_heap(heap)?;
                         self.group_btree(tree, names, None, &mut out)?;
@@ -593,7 +709,9 @@ impl<'a> File<'a> {
                     if let (Some(heap), Some(index)) = (heap, index) {
                         let heap = FHeap::open(self, heap)?;
                         for rec in self.btree2_records(index, 5)? {
-                            let id = rec.get(4..).ok_or_else(|| damaged("link record too short"))?;
+                            let id = rec
+                                .get(4..)
+                                .ok_or_else(|| damaged("link record too short"))?;
                             if let Some(l) = self.parse_link(heap.object(self, id)?)? {
                                 out.push(l);
                             }
@@ -629,7 +747,9 @@ impl<'a> File<'a> {
         if kind != 0 {
             return Ok(None);
         }
-        let a = self.addr(&mut c)?.ok_or_else(|| damaged("a link has no address"))?;
+        let a = self
+            .addr(&mut c)?
+            .ok_or_else(|| damaged("a link has no address"))?;
         Ok(Some((name, a)))
     }
 
@@ -640,12 +760,20 @@ impl<'a> File<'a> {
         c.skip(4)?;
         let size = self.len(&mut c)?;
         let _free = self.len(&mut c)?;
-        let data = self.addr(&mut c)?.ok_or_else(|| damaged("local heap data missing"))?;
+        let data = self
+            .addr(&mut c)?
+            .ok_or_else(|| damaged("local heap data missing"))?;
         self.slice(data, size)
     }
 
     /// Walks a version 1 B-tree of group nodes. `level` is the level the parent expects.
-    fn group_btree(&self, addr: u64, names: &[u8], level: Option<u8>, out: &mut Vec<(String, u64)>) -> R<()> {
+    fn group_btree(
+        &self,
+        addr: u64,
+        names: &[u8],
+        level: Option<u8>,
+        out: &mut Vec<(String, u64)>,
+    ) -> R<()> {
         self.tick(1)?;
         let mut c = Cur::new(self.at(addr)?);
         c.sig(b"TREE", "group B-tree")?;
@@ -661,7 +789,10 @@ impl<'a> File<'a> {
         let mut children = Vec::with_capacity(entries.min(1024));
         for _ in 0..entries {
             c.skip(self.sl)?; // key
-            children.push(self.addr(&mut c)?.ok_or_else(|| damaged("group B-tree child missing"))?);
+            children.push(
+                self.addr(&mut c)?
+                    .ok_or_else(|| damaged("group B-tree child missing"))?,
+            );
         }
         for child in children {
             if lvl > 0 {
@@ -681,10 +812,17 @@ impl<'a> File<'a> {
         self.tick(n as u64)?;
         for _ in 0..n {
             let name_off = c.uv(self.so)? as usize;
-            let obj = self.addr(&mut c)?.ok_or_else(|| damaged("symbol table entry without object"))?;
+            let obj = self
+                .addr(&mut c)?
+                .ok_or_else(|| damaged("symbol table entry without object"))?;
             c.skip(4 + 4 + 16)?;
-            let tail = names.get(name_off..).ok_or_else(|| damaged("a link name lies outside its heap"))?;
-            let end = tail.iter().position(|&b| b == 0).ok_or_else(|| damaged("a link name is not terminated"))?;
+            let tail = names
+                .get(name_off..)
+                .ok_or_else(|| damaged("a link name lies outside its heap"))?;
+            let end = tail
+                .iter()
+                .position(|&b| b == 0)
+                .ok_or_else(|| damaged("a link name is not terminated"))?;
             if end > 4096 {
                 return Err(damaged("a link name is too long"));
             }
@@ -735,7 +873,9 @@ impl<'a> File<'a> {
                 }
                 let mut kids = Vec::with_capacity(root_n + 1);
                 for _ in 0..=root_n {
-                    let a = self.addr(&mut c)?.ok_or_else(|| damaged("B-tree child missing"))?;
+                    let a = self
+                        .addr(&mut c)?
+                        .ok_or_else(|| damaged("B-tree child missing"))?;
                     let n = c.uv(nsize)? as usize;
                     kids.push((a, n));
                 }
@@ -747,12 +887,23 @@ impl<'a> File<'a> {
                     }
                 }
             }
-            _ => return Err(unsupported("a name index more than one level deep (too many names)")),
+            _ => {
+                return Err(unsupported(
+                    "a name index more than one level deep (too many names)",
+                ))
+            }
         }
         Ok(out)
     }
 
-    fn btree2_leaf(&self, addr: u64, kind: u8, rec_size: usize, n: usize, out: &mut Vec<&'a [u8]>) -> R<()> {
+    fn btree2_leaf(
+        &self,
+        addr: u64,
+        kind: u8,
+        rec_size: usize,
+        n: usize,
+        out: &mut Vec<&'a [u8]>,
+    ) -> R<()> {
         self.tick(1 + n as u64)?;
         let mut c = Cur::new(self.at(addr)?);
         c.sig(b"BTLF", "B-tree leaf")?;
@@ -788,7 +939,10 @@ impl<'a> File<'a> {
                         continue; // a shared attribute message: not used by SOFA writers
                     }
                     self.tick(1)?;
-                    out.push(RawAttr { name: attr_name(m.data)?, msg: m.data });
+                    out.push(RawAttr {
+                        name: attr_name(m.data)?,
+                        msg: m.data,
+                    });
                 }
                 0x15 => {
                     let mut c = Cur::new(m.data);
@@ -804,13 +958,20 @@ impl<'a> File<'a> {
                     if let (Some(heap), Some(index)) = (heap, index) {
                         let heap = FHeap::open(self, heap)?;
                         for rec in self.btree2_records(index, 8)? {
-                            let id = rec.get(..heap.id_len).ok_or_else(|| damaged("attribute record too short"))?;
-                            let flags = *rec.get(heap.id_len).ok_or_else(|| damaged("attribute record too short"))?;
+                            let id = rec
+                                .get(..heap.id_len)
+                                .ok_or_else(|| damaged("attribute record too short"))?;
+                            let flags = *rec
+                                .get(heap.id_len)
+                                .ok_or_else(|| damaged("attribute record too short"))?;
                             if flags & 0x02 != 0 {
                                 continue; // shared
                             }
                             let msg = heap.object(self, id)?;
-                            out.push(RawAttr { name: attr_name(msg)?, msg });
+                            out.push(RawAttr {
+                                name: attr_name(msg)?,
+                                msg,
+                            });
                         }
                     }
                 }
@@ -832,7 +993,10 @@ impl<'a> File<'a> {
             c.skip(1)?;
         }
         if flags & 0x03 != 0 {
-            return Err(unsupported(&format!("a shared datatype or dataspace in attribute \"{}\"", a.name)));
+            return Err(unsupported(&format!(
+                "a shared datatype or dataspace in attribute \"{}\"",
+                a.name
+            )));
         }
         let pad = |n: usize| if version == 1 { n.div_ceil(8) * 8 } else { n };
         c.skip(pad(name_size))?;
@@ -842,9 +1006,14 @@ impl<'a> File<'a> {
         c.skip(pad(ds_size) - ds_size)?;
         let count = ds.count()?;
         let esize = dt.size(self.so) as u64;
-        let total = count.checked_mul(esize).ok_or_else(|| damaged("attribute size overflows"))?;
+        let total = count
+            .checked_mul(esize)
+            .ok_or_else(|| damaged("attribute size overflows"))?;
         if total > MAX_ATTR_BYTES {
-            return Err(format!("The attribute \"{}\" is larger than Soundstage reads ({} bytes).", a.name, total));
+            return Err(format!(
+                "The attribute \"{}\" is larger than Soundstage reads ({} bytes).",
+                a.name, total
+            ));
         }
         let data = c.bytes(total as usize)?;
         Ok(match dt {
@@ -869,13 +1038,19 @@ impl<'a> File<'a> {
                     }
                     let coll = coll.ok_or_else(|| damaged("a string's heap is missing"))?;
                     let obj = self.global_object(coll, idx)?;
-                    let part = obj.get(..n as usize).ok_or_else(|| damaged("a string is longer than its heap object"))?;
+                    let part = obj
+                        .get(..n as usize)
+                        .ok_or_else(|| damaged("a string is longer than its heap object"))?;
                     let end = part.iter().position(|&b| b == 0).unwrap_or(part.len());
                     s.push_str(&String::from_utf8_lossy(&part[..end]));
                 }
                 Value::Text(s)
             }
-            ref t if t.is_numeric() => Value::Numbers((0..count as usize).map(|i| t.number(&data[i * esize as usize..])).collect()),
+            ref t if t.is_numeric() => Value::Numbers(
+                (0..count as usize)
+                    .map(|i| t.number(&data[i * esize as usize..]))
+                    .collect(),
+            ),
             _ => Value::Other,
         })
     }
@@ -929,7 +1104,10 @@ impl<'a> File<'a> {
                 }
                 0x03 => {
                     if shared {
-                        return Err(unsupported(&format!("a committed (shared) datatype in \"{}\"", name)));
+                        return Err(unsupported(&format!(
+                            "a committed (shared) datatype in \"{}\"",
+                            name
+                        )));
                     }
                     dtype = Some(parse_dtype(m.data)?);
                 }
@@ -938,20 +1116,35 @@ impl<'a> File<'a> {
                 _ => {}
             }
         }
-        let dtype = dtype.ok_or_else(|| format!("\"{}\" is not a dataset (it has no datatype).", name))?;
+        let dtype =
+            dtype.ok_or_else(|| format!("\"{}\" is not a dataset (it has no datatype).", name))?;
         let dims = dims.ok_or_else(|| format!("\"{}\" has no dataspace.", name))?;
         let layout = layout.ok_or_else(|| format!("\"{}\" has no data layout.", name))?;
         if dims.len() > MAX_RANK {
-            return Err(format!("\"{}\" has {} dimensions; at most {} are read.", name, dims.len(), MAX_RANK));
+            return Err(format!(
+                "\"{}\" has {} dimensions; at most {} are read.",
+                name,
+                dims.len(),
+                MAX_RANK
+            ));
         }
-        Ok(Dataset { dtype, dims, layout, filters, header: addr })
+        Ok(Dataset {
+            dtype,
+            dims,
+            layout,
+            filters,
+            header: addr,
+        })
     }
 
     fn parse_layout(&self, b: &[u8], name: &str) -> R<Layout> {
         let mut c = Cur::new(b);
         let version = c.u8()?;
         if !(3..=4).contains(&version) {
-            return Err(unsupported(&format!("data layout message version {} in \"{}\"", version, name)));
+            return Err(unsupported(&format!(
+                "data layout message version {} in \"{}\"",
+                version, name
+            )));
         }
         let class = c.u8()?;
         Ok(match class {
@@ -961,25 +1154,37 @@ impl<'a> File<'a> {
                 c.skip(n as usize)?;
                 Layout::Compact { data: (at, n) }
             }
-            1 => Layout::Contiguous { addr: self.addr(&mut c)?, size: self.len(&mut c)? },
+            1 => Layout::Contiguous {
+                addr: self.addr(&mut c)?,
+                size: self.len(&mut c)?,
+            },
             2 if version == 3 => {
                 let nd = c.u8()? as usize;
                 if !(2..=MAX_RANK + 1).contains(&nd) {
-                    return Err(unsupported(&format!("a {}-dimensional chunk in \"{}\"", nd, name)));
+                    return Err(unsupported(&format!(
+                        "a {}-dimensional chunk in \"{}\"",
+                        nd, name
+                    )));
                 }
                 let tree = self.addr(&mut c)?;
                 let mut chunk = Vec::with_capacity(nd);
                 for _ in 0..nd {
                     chunk.push(c.u32()? as u64);
                 }
-                Layout::Chunked { chunk, index: ChunkIndex::BTreeV1(tree) }
+                Layout::Chunked {
+                    chunk,
+                    index: ChunkIndex::BTreeV1(tree),
+                }
             }
             2 => {
                 let flags = c.u8()?;
                 let nd = c.u8()? as usize;
                 let enc = c.u8()? as usize;
                 if !(1..=MAX_RANK + 1).contains(&nd) {
-                    return Err(unsupported(&format!("a {}-dimensional chunk in \"{}\"", nd, name)));
+                    return Err(unsupported(&format!(
+                        "a {}-dimensional chunk in \"{}\"",
+                        nd, name
+                    )));
                 }
                 let mut chunk = Vec::with_capacity(nd);
                 for _ in 0..nd {
@@ -987,16 +1192,33 @@ impl<'a> File<'a> {
                 }
                 let index = match c.u8()? {
                     1 => {
-                        let filtered = if flags & 0x02 != 0 { Some((self.len(&mut c)?, c.u32()?)) } else { None };
-                        ChunkIndex::Single { addr: self.addr(&mut c)?, filtered }
+                        let filtered = if flags & 0x02 != 0 {
+                            Some((self.len(&mut c)?, c.u32()?))
+                        } else {
+                            None
+                        };
+                        ChunkIndex::Single {
+                            addr: self.addr(&mut c)?,
+                            filtered,
+                        }
                     }
                     2 => ChunkIndex::Implicit(self.addr(&mut c)?),
                     3 => {
                         c.skip(1)?;
                         ChunkIndex::FixedArray(self.addr(&mut c)?)
                     }
-                    4 => return Err(unsupported(&format!("an extensible-array chunk index in \"{}\" (an unlimited dimension)", name))),
-                    5 => return Err(unsupported(&format!("a version 2 B-tree chunk index in \"{}\"", name))),
+                    4 => {
+                        return Err(unsupported(&format!(
+                            "an extensible-array chunk index in \"{}\" (an unlimited dimension)",
+                            name
+                        )))
+                    }
+                    5 => {
+                        return Err(unsupported(&format!(
+                            "a version 2 B-tree chunk index in \"{}\"",
+                            name
+                        )))
+                    }
                     t => return Err(damaged(&format!("unknown chunk index type {}", t))),
                 };
                 Layout::Chunked { chunk, index }
@@ -1012,10 +1234,21 @@ impl<'a> File<'a> {
             return Err(format!("\"{}\" does not hold numbers.", name));
         }
         let esize = ds.dtype.size(self.so) as u64;
-        let count = ds.dims.iter().try_fold(1u64, |a, &x| a.checked_mul(x)).ok_or_else(|| damaged("dataset size overflows"))?;
-        let bytes = count.checked_mul(esize).ok_or_else(|| damaged("dataset size overflows"))?;
+        let count = ds
+            .dims
+            .iter()
+            .try_fold(1u64, |a, &x| a.checked_mul(x))
+            .ok_or_else(|| damaged("dataset size overflows"))?;
+        let bytes = count
+            .checked_mul(esize)
+            .ok_or_else(|| damaged("dataset size overflows"))?;
         if bytes > MAX_DATASET_BYTES {
-            return Err(format!("\"{}\" holds {} MB, more than Soundstage reads ({} MB).", name, bytes / 1_000_000, MAX_DATASET_BYTES / 1_000_000));
+            return Err(format!(
+                "\"{}\" holds {} MB, more than Soundstage reads ({} MB).",
+                name,
+                bytes / 1_000_000,
+                MAX_DATASET_BYTES / 1_000_000
+            ));
         }
         let mut out = vec![0f64; count as usize];
         let convert = |raw: &[u8], out: &mut [f64]| {
@@ -1026,18 +1259,28 @@ impl<'a> File<'a> {
         match &ds.layout {
             Layout::Compact { data: (at, n) } => {
                 if *n < bytes {
-                    return Err(damaged(&format!("\"{}\" holds less data than its shape needs", name)));
+                    return Err(damaged(&format!(
+                        "\"{}\" holds less data than its shape needs",
+                        name
+                    )));
                 }
-                let raw = self.data.get(*at as usize..(*at + bytes) as usize).ok_or_else(|| damaged("compact data outside the file"))?;
+                let raw = self
+                    .data
+                    .get(*at as usize..(*at + bytes) as usize)
+                    .ok_or_else(|| damaged("compact data outside the file"))?;
                 convert(raw, &mut out);
             }
             Layout::Contiguous { addr, size } => {
                 if count == 0 {
                     return Ok(out);
                 }
-                let a = addr.ok_or_else(|| format!("\"{}\" has no data stored in the file.", name))?;
+                let a =
+                    addr.ok_or_else(|| format!("\"{}\" has no data stored in the file.", name))?;
                 if *size < bytes {
-                    return Err(damaged(&format!("\"{}\" holds less data than its shape needs", name)));
+                    return Err(damaged(&format!(
+                        "\"{}\" holds less data than its shape needs",
+                        name
+                    )));
                 }
                 if !ds.filters.is_empty() {
                     return Err(unsupported("filters on contiguous data"));
@@ -1051,24 +1294,43 @@ impl<'a> File<'a> {
                 let rank = ds.dims.len();
                 let cdims: Vec<u64> = if chunk.len() == rank + 1 {
                     if chunk[rank] != esize {
-                        return Err(damaged(&format!("\"{}\"'s chunk element size does not match its type", name)));
+                        return Err(damaged(&format!(
+                            "\"{}\"'s chunk element size does not match its type",
+                            name
+                        )));
                     }
                     chunk[..rank].to_vec()
                 } else if chunk.len() == rank {
                     chunk.clone()
                 } else {
-                    return Err(damaged(&format!("\"{}\"'s chunk rank does not match its shape", name)));
+                    return Err(damaged(&format!(
+                        "\"{}\"'s chunk rank does not match its shape",
+                        name
+                    )));
                 };
                 if cdims.contains(&0) {
                     return Err(damaged("a chunk dimension is zero"));
                 }
-                let celems = cdims.iter().try_fold(1u64, |a, &x| a.checked_mul(x)).ok_or_else(|| damaged("chunk size overflows"))?;
-                let cbytes = celems.checked_mul(esize).ok_or_else(|| damaged("chunk size overflows"))?;
+                let celems = cdims
+                    .iter()
+                    .try_fold(1u64, |a, &x| a.checked_mul(x))
+                    .ok_or_else(|| damaged("chunk size overflows"))?;
+                let cbytes = celems
+                    .checked_mul(esize)
+                    .ok_or_else(|| damaged("chunk size overflows"))?;
                 if cbytes > MAX_DATASET_BYTES {
                     return Err(damaged("a chunk is larger than any SOFA file needs"));
                 }
-                let grid: Vec<u64> = ds.dims.iter().zip(&cdims).map(|(&d, &c)| d.div_ceil(c)).collect();
-                let ncells = grid.iter().try_fold(1u64, |a, &x| a.checked_mul(x)).ok_or_else(|| damaged("chunk count overflows"))?;
+                let grid: Vec<u64> = ds
+                    .dims
+                    .iter()
+                    .zip(&cdims)
+                    .map(|(&d, &c)| d.div_ceil(c))
+                    .collect();
+                let ncells = grid
+                    .iter()
+                    .try_fold(1u64, |a, &x| a.checked_mul(x))
+                    .ok_or_else(|| damaged("chunk count overflows"))?;
                 self.tick(ncells)?;
                 let chunks = self.chunks(ds, index, &cdims, &grid, cbytes, ncells)?;
                 let mut seen = vec![false; ncells as usize];
@@ -1079,7 +1341,10 @@ impl<'a> File<'a> {
                     for d in 0..rank {
                         let o = ch.offset[d];
                         if o % cdims[d] != 0 || o >= ds.dims[d] {
-                            return Err(damaged(&format!("a chunk of \"{}\" is outside the dataset", name)));
+                            return Err(damaged(&format!(
+                                "a chunk of \"{}\" is outside the dataset",
+                                name
+                            )));
                         }
                         cell = cell * grid[d] + o / cdims[d];
                     }
@@ -1089,7 +1354,10 @@ impl<'a> File<'a> {
                     scatter(&buf, &cdims, &ch.offset, &ds.dims, &mut out);
                 }
                 if seen.iter().any(|s| !s) {
-                    return Err(format!("Part of \"{}\" is missing from the file (chunks that were never written).", name));
+                    return Err(format!(
+                        "Part of \"{}\" is missing from the file (chunks that were never written).",
+                        name
+                    ));
                 }
             }
         }
@@ -1097,7 +1365,15 @@ impl<'a> File<'a> {
     }
 
     /// The stored chunks of a chunked dataset.
-    fn chunks(&self, ds: &Dataset, index: &ChunkIndex, cdims: &[u64], grid: &[u64], cbytes: u64, ncells: u64) -> R<Vec<Chunk>> {
+    fn chunks(
+        &self,
+        ds: &Dataset,
+        index: &ChunkIndex,
+        cdims: &[u64],
+        grid: &[u64],
+        cbytes: u64,
+        ncells: u64,
+    ) -> R<Vec<Chunk>> {
         let rank = ds.dims.len();
         let grid_offset = |mut cell: u64| {
             let mut off = vec![0u64; rank];
@@ -1109,22 +1385,41 @@ impl<'a> File<'a> {
         };
         let mut out = Vec::new();
         match *index {
-            ChunkIndex::BTreeV1(None) | ChunkIndex::Implicit(None) | ChunkIndex::FixedArray(None) | ChunkIndex::Single { addr: None, .. } => {}
+            ChunkIndex::BTreeV1(None)
+            | ChunkIndex::Implicit(None)
+            | ChunkIndex::FixedArray(None)
+            | ChunkIndex::Single { addr: None, .. } => {}
             ChunkIndex::BTreeV1(Some(a)) => self.chunk_btree(a, rank, None, ncells, &mut out)?,
-            ChunkIndex::Single { addr: Some(a), filtered } => {
+            ChunkIndex::Single {
+                addr: Some(a),
+                filtered,
+            } => {
                 if ncells != 1 {
                     return Err(damaged("a single-chunk dataset has more than one chunk"));
                 }
                 let (size, mask) = filtered.unwrap_or((cbytes, 0));
-                out.push(Chunk { addr: a, size, mask, offset: vec![0; rank] });
+                out.push(Chunk {
+                    addr: a,
+                    size,
+                    mask,
+                    offset: vec![0; rank],
+                });
             }
             ChunkIndex::Implicit(Some(a)) => {
                 if !ds.filters.is_empty() {
                     return Err(damaged("an implicit chunk index with filters"));
                 }
                 for cell in 0..ncells {
-                    let at = cell.checked_mul(cbytes).and_then(|o| o.checked_add(a)).ok_or_else(|| damaged("chunk address overflows"))?;
-                    out.push(Chunk { addr: at, size: cbytes, mask: 0, offset: grid_offset(cell) });
+                    let at = cell
+                        .checked_mul(cbytes)
+                        .and_then(|o| o.checked_add(a))
+                        .ok_or_else(|| damaged("chunk address overflows"))?;
+                    out.push(Chunk {
+                        addr: at,
+                        size: cbytes,
+                        mask: 0,
+                        offset: grid_offset(cell),
+                    });
                 }
             }
             ChunkIndex::FixedArray(Some(a)) => {
@@ -1142,7 +1437,9 @@ impl<'a> File<'a> {
                     return Err(damaged("a fixed array does not match the chunk grid"));
                 }
                 if page_bits < 64 && n > (1u64 << page_bits) {
-                    return Err(unsupported("a paged fixed-array chunk index (a very large dataset)"));
+                    return Err(unsupported(
+                        "a paged fixed-array chunk index (a very large dataset)",
+                    ));
                 }
                 let Some(block) = block else { return Ok(out) };
                 let mut c = Cur::new(self.at(block)?);
@@ -1152,13 +1449,21 @@ impl<'a> File<'a> {
                 for cell in 0..n {
                     let at = self.addr(&mut c)?;
                     let (size, mask) = if client == 1 {
-                        let w = entry.checked_sub(self.so + 4).filter(|w| (1..=8).contains(w)).ok_or_else(|| damaged("fixed array entry size"))?;
+                        let w = entry
+                            .checked_sub(self.so + 4)
+                            .filter(|w| (1..=8).contains(w))
+                            .ok_or_else(|| damaged("fixed array entry size"))?;
                         (c.uv(w)?, c.u32()?)
                     } else {
                         (cbytes, 0)
                     };
                     if let Some(at) = at {
-                        out.push(Chunk { addr: at, size, mask, offset: grid_offset(cell) });
+                        out.push(Chunk {
+                            addr: at,
+                            size,
+                            mask,
+                            offset: grid_offset(cell),
+                        });
                     }
                 }
             }
@@ -1167,7 +1472,14 @@ impl<'a> File<'a> {
     }
 
     /// Walks a version 1 B-tree of chunks.
-    fn chunk_btree(&self, addr: u64, rank: usize, level: Option<u8>, ncells: u64, out: &mut Vec<Chunk>) -> R<()> {
+    fn chunk_btree(
+        &self,
+        addr: u64,
+        rank: usize,
+        level: Option<u8>,
+        ncells: u64,
+        out: &mut Vec<Chunk>,
+    ) -> R<()> {
         self.tick(1)?;
         let mut c = Cur::new(self.at(addr)?);
         c.sig(b"TREE", "chunk B-tree")?;
@@ -1189,7 +1501,9 @@ impl<'a> File<'a> {
                 offset.push(c.uv(8)?);
             }
             c.skip(8)?; // the element-size dimension's offset
-            let child = self.addr(&mut c)?.ok_or_else(|| damaged("chunk B-tree child missing"))?;
+            let child = self
+                .addr(&mut c)?
+                .ok_or_else(|| damaged("chunk B-tree child missing"))?;
             kids.push((size, mask, offset, child));
         }
         for (size, mask, offset, child) in kids {
@@ -1199,7 +1513,12 @@ impl<'a> File<'a> {
                 if out.len() as u64 >= ncells {
                     return Err(damaged("a dataset lists more chunks than it has"));
                 }
-                out.push(Chunk { addr: child, size, mask, offset });
+                out.push(Chunk {
+                    addr: child,
+                    size,
+                    mask,
+                    offset,
+                });
             }
         }
         Ok(())
@@ -1220,17 +1539,29 @@ impl<'a> File<'a> {
                     }
                     self.budget.set(left - cbytes);
                     miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&data, cbytes as usize)
-                        .map_err(|_| damaged("compressed data does not decompress to the size its chunk needs"))?
+                        .map_err(|_| {
+                            damaged(
+                                "compressed data does not decompress to the size its chunk needs",
+                            )
+                        })?
                 }
                 2 => {
-                    let size = cd.first().map(|&s| s as usize).unwrap_or(ds.dtype.size(self.so));
+                    let size = cd
+                        .first()
+                        .map(|&s| s as usize)
+                        .unwrap_or(ds.dtype.size(self.so));
                     unshuffle(&data, size)
                 }
                 3 => return Err(unsupported("the Fletcher-32 checksum filter")),
                 4 => return Err(unsupported("the szip compression filter")),
                 5 => return Err(unsupported("the n-bit filter")),
                 6 => return Err(unsupported("the scale-offset filter")),
-                other => return Err(unsupported(&format!("compression filter {} (only deflate and shuffle are read)", other))),
+                other => {
+                    return Err(unsupported(&format!(
+                        "compression filter {} (only deflate and shuffle are read)",
+                        other
+                    )))
+                }
             };
         }
         if data.len() as u64 != cbytes {
@@ -1250,7 +1581,10 @@ fn attr_name(b: &[u8]) -> R<String> {
     let mut c = Cur::new(b);
     let version = c.u8()?;
     if !(1..=3).contains(&version) {
-        return Err(unsupported(&format!("attribute message version {}", version)));
+        return Err(unsupported(&format!(
+            "attribute message version {}",
+            version
+        )));
     }
     c.skip(1)?;
     let n = c.u16()? as usize;
@@ -1281,7 +1615,11 @@ fn parse_filters(b: &[u8]) -> R<Vec<(u16, Vec<u32>)>> {
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
         let id = c.u16()?;
-        let name_len = if version == 1 || id >= 256 { c.u16()? as usize } else { 0 };
+        let name_len = if version == 1 || id >= 256 {
+            c.u16()? as usize
+        } else {
+            0
+        };
         let _flags = c.u16()?;
         let ncd = c.u16()? as usize;
         if ncd > 64 {
@@ -1404,24 +1742,47 @@ impl FHeap {
         let root = f.addr(&mut c)?;
         let rows = c.u16()? as u64;
         if filters != 0 {
-            return Err(unsupported("compressed attribute or link storage (a filtered fractal heap)"));
+            return Err(unsupported(
+                "compressed attribute or link storage (a filtered fractal heap)",
+            ));
         }
         let (Some(_), Some(ld)) = (log2_exact(start), log2_exact(max_direct)) else {
-            return Err(damaged("a fractal heap has block sizes that are not powers of two"));
+            return Err(damaged(
+                "a fractal heap has block sizes that are not powers of two",
+            ));
         };
-        if !(1..=4096).contains(&width) || start > max_direct || max_direct > 1 << 32 || !(1..=64).contains(&max_heap_bits) || !(1..=64).contains(&id_len) || rows > 64 {
+        if !(1..=4096).contains(&width)
+            || start > max_direct
+            || max_direct > 1 << 32
+            || !(1..=64).contains(&max_heap_bits)
+            || !(1..=64).contains(&id_len)
+            || rows > 64
+        {
             return Err(damaged("a fractal heap has impossible parameters"));
         }
         let off_size = (max_heap_bits as usize).div_ceil(8);
         let len_size = ((ld as usize).div_ceil(8)).min(limit_enc_size(max_obj));
-        Ok(FHeap { id_len, checksummed: flags & 0x02 != 0, max_heap_bits, width, start, max_direct, root, rows, off_size, len_size })
+        Ok(FHeap {
+            id_len,
+            checksummed: flags & 0x02 != 0,
+            max_heap_bits,
+            width,
+            start,
+            max_direct,
+            root,
+            rows,
+            off_size,
+            len_size,
+        })
     }
 
     fn row_size(&self, r: u64) -> R<u64> {
         if r <= 1 {
             Ok(self.start)
         } else {
-            1u64.checked_shl((r - 1) as u32).and_then(|m| self.start.checked_mul(m)).ok_or_else(|| damaged("fractal heap row size overflows"))
+            1u64.checked_shl((r - 1) as u32)
+                .and_then(|m| self.start.checked_mul(m))
+                .ok_or_else(|| damaged("fractal heap row size overflows"))
         }
     }
 
@@ -1432,7 +1793,9 @@ impl FHeap {
     /// The bytes of the managed (or tiny) object named by `id`.
     fn object<'a>(&self, f: &File<'a>, id: &'a [u8]) -> R<&'a [u8]> {
         f.tick(1)?;
-        let id = id.get(..self.id_len).ok_or_else(|| damaged("heap id too short"))?;
+        let id = id
+            .get(..self.id_len)
+            .ok_or_else(|| damaged("heap id too short"))?;
         let first = id[0];
         if first >> 6 != 0 {
             return Err(unsupported("heap id version"));
@@ -1441,7 +1804,9 @@ impl FHeap {
             0 => {}
             2 => {
                 let n = (first & 0x0f) as usize + 1;
-                return id.get(1..1 + n).ok_or_else(|| damaged("tiny heap object too long"));
+                return id
+                    .get(1..1 + n)
+                    .ok_or_else(|| damaged("tiny heap object too long"));
             }
             1 => return Err(unsupported("huge fractal-heap objects")),
             _ => return Err(damaged("unknown heap id type")),
@@ -1449,7 +1814,9 @@ impl FHeap {
         let mut c = Cur::new(&id[1..]);
         let off = c.uv(self.off_size)?;
         let len = c.uv(self.len_size)?;
-        let root = self.root.ok_or_else(|| damaged("an empty heap is referenced"))?;
+        let root = self
+            .root
+            .ok_or_else(|| damaged("an empty heap is referenced"))?;
         let (block, block_off, span) = if self.rows == 0 {
             (root, 0, self.start)
         } else {
@@ -1468,12 +1835,25 @@ impl FHeap {
         if inside < header || inside.checked_add(len).map_or(true, |e| e > span) {
             return Err(damaged("a heap object lies outside its block"));
         }
-        f.slice(block.checked_add(inside).ok_or_else(|| damaged("address overflow"))?, len)
+        f.slice(
+            block
+                .checked_add(inside)
+                .ok_or_else(|| damaged("address overflow"))?,
+            len,
+        )
     }
 
     /// Finds the direct block that holds heap offset `target` under the indirect block at
     /// `addr` (which starts at heap offset `base` and has `rows` rows).
-    fn find(&self, f: &File, addr: u64, rows: u64, base: u64, target: u64, depth: u32) -> R<(u64, u64, u64)> {
+    fn find(
+        &self,
+        f: &File,
+        addr: u64,
+        rows: u64,
+        base: u64,
+        target: u64,
+        depth: u32,
+    ) -> R<(u64, u64, u64)> {
         if depth > MAX_HEAP_DEPTH || rows > 64 {
             return Err(damaged("fractal heap nesting is too deep"));
         }
@@ -1487,15 +1867,23 @@ impl FHeap {
             let span = self.row_size(r)?;
             for _ in 0..self.width {
                 let child = f.addr(&mut c)?;
-                let end = cursor.checked_add(span).ok_or_else(|| damaged("heap offsets overflow"))?;
+                let end = cursor
+                    .checked_add(span)
+                    .ok_or_else(|| damaged("heap offsets overflow"))?;
                 if (cursor..end).contains(&target) {
-                    let child = child.ok_or_else(|| damaged("a heap object's block was never written"))?;
+                    let child =
+                        child.ok_or_else(|| damaged("a heap object's block was never written"))?;
                     if r < dmax {
                         return Ok((child, cursor, span));
                     }
-                    let lw = (self.start.checked_mul(self.width)).and_then(log2_exact).ok_or_else(|| damaged("fractal heap width is not a power of two"))?;
+                    let lw = (self.start.checked_mul(self.width))
+                        .and_then(log2_exact)
+                        .ok_or_else(|| damaged("fractal heap width is not a power of two"))?;
                     let ls = log2_exact(span).ok_or_else(|| damaged("fractal heap row size"))?;
-                    let nrows = (ls as u64).checked_sub(lw as u64).ok_or_else(|| damaged("fractal heap rows"))? + 1;
+                    let nrows = (ls as u64)
+                        .checked_sub(lw as u64)
+                        .ok_or_else(|| damaged("fractal heap rows"))?
+                        + 1;
                     return self.find(f, child, nrows, cursor, target, depth + 1);
                 }
                 cursor = end;
@@ -1539,7 +1927,13 @@ mod tests {
     #[test]
     fn non_hdf5_bytes_are_refused() {
         assert!(File::open(b"").is_err());
-        assert!(File::open(b"CDF\x01rest").err().unwrap().contains("netCDF classic"));
-        assert!(File::open(&[0u8; 4096]).err().unwrap().contains("no HDF5 signature"));
+        assert!(File::open(b"CDF\x01rest")
+            .err()
+            .unwrap()
+            .contains("netCDF classic"));
+        assert!(File::open(&[0u8; 4096])
+            .err()
+            .unwrap()
+            .contains("no HDF5 signature"));
     }
 }

@@ -1,8 +1,10 @@
 # Known limitations
 
-What is known not to work, not to be checked, or not to exist in Soundstage 0.7.1. Each
-item was checked against the code of that release. A pull request that fixes one should
-remove it from this list. Planned work is in [roadmap.md](roadmap.md).
+What is known not to work, not to be checked, or not to exist in Soundstage 0.9.0 and the
+changes after it that are not released yet (the app mixer's placement steps, the Switch back
+notice, SOFA import, blocking style checks in CI and the third-party licence file). Each item
+was checked against that code. A pull request that fixes one should remove it from this
+list. Planned work is in [roadmap.md](roadmap.md).
 
 ## Testing
 
@@ -162,8 +164,11 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
   the release page and you install the new version yourself. Copies on 0.7.1 or earlier
   need one manual update. Not yet tried on a real Windows install.
 - x64 only; Windows 11 is the only targeted version.
-- The licences of the Rust crates compiled into the app are not listed in the package (all
-  permit redistribution; see the [audit](audit-2026-12.md#6-licensing)).
+- `THIRD-PARTY-NOTICES.txt` lists the Rust crates and the .NET runtime compiled into the
+  programs. The .NET runtime's own third-party notices are appended to it by the release
+  build only, so a copy built locally ends with a pointer to them instead. Five crates ship
+  no licence file of their own; for them the file uses the licence's standard text with the
+  copyright line taken from the crate's listed authors, and says so.
 - **Virtual Audio Driver.** Its project documents the sample rates and bit depths it offers
   but not how many channels its speaker supports, so whether it can be set to 5.1 or 7.1 is
   unverified. Its README also describes it as a beta that needs Windows test signing unless
@@ -171,8 +176,11 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
 
 ## CI
 
-- Clippy and rustfmt run as reports in CI but do not fail the build: the code has not yet
-  been run through rustfmt or cleaned of clippy findings.
+- Clippy on the Tauri shell runs only in the Windows job, because the shell builds only on
+  Windows; the Linux `checks` job checks its formatting but not its lints.
+- `THIRD-PARTY-NOTICES.txt` is compared with a fresh run of `tools/third-party-notices.py`
+  (cargo-about 0.9.3), so a change to the crates in either `Cargo.lock` fails CI until the
+  file is regenerated and committed.
 - Numeric parity between the two engines' self-tests only warns in CI (`--parity warn`).
 - GitHub Actions workflows cannot be run outside GitHub; changes to them are verified on the
   first pull request.

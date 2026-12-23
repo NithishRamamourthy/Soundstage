@@ -1,0 +1,21 @@
+# cargo-about configuration for THIRD-PARTY-NOTICES.txt (tools/third-party-notices.py).
+#
+# Only the licences that the crates compiled into soundstage-engine.exe and
+# Soundstage.exe actually use are accepted, so a new dependency under any other
+# licence makes `cargo about` (and CI) fail until someone looks at it. Where a crate
+# offers a choice, the first accepted licence in this order is used.
+#
+# MPL-2.0 is weak copyleft (file level): cssparser, cssparser-macros, dtoa-short,
+# selectors and option-ext (all in the Tauri app, through tauri-utils and dirs) are
+# used unmodified, and THIRD-PARTY-NOTICES.txt says where their source is.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+    "ISC",
+    "BSD-3-Clause",
+    "Zlib",
+    "MPL-2.0",
+]
+targets = ["x86_64-pc-windows-msvc"]
+ignore-dev-dependencies = true

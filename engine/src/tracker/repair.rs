@@ -18,7 +18,9 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
-use windows::Win32::System::Threading::{GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject,
+};
 use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
@@ -69,10 +71,17 @@ fn parent_id(devinst: u32) -> Option<String> {
 /// Every present device node, as (set, record) pairs, handed to `visit` until it says stop.
 fn for_each_present_device(mut visit: impl FnMut(HDEVINFO, &SP_DEVINFO_DATA) -> bool) {
     unsafe {
-        let Ok(set) = SetupDiGetClassDevsW(None, PCWSTR::null(), None, DIGCF_ALLCLASSES | DIGCF_PRESENT) else { return };
+        let Ok(set) =
+            SetupDiGetClassDevsW(None, PCWSTR::null(), None, DIGCF_ALLCLASSES | DIGCF_PRESENT)
+        else {
+            return;
+        };
         let mut index = 0;
         loop {
-            let mut dev = SP_DEVINFO_DATA { cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() };
+            let mut dev = SP_DEVINFO_DATA {
+                cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+                ..Default::default()
+            };
             if SetupDiEnumDeviceInfo(set, index, &mut dev).is_err() {
                 if GetLastError() == ERROR_NO_MORE_ITEMS {
                     break;
@@ -103,13 +112,16 @@ fn has_live_hid_child(address: u64) -> bool {
     let compact = format!("{:012X}", address);
     let mut found = false;
     for_each_present_device(|set, dev| {
-        let Some(id) = instance_id(set, dev) else { return true };
+        let Some(id) = instance_id(set, dev) else {
+            return true;
+        };
         if !id.to_uppercase().starts_with("HID\\") {
             return true;
         }
         if let Some(parent) = parent_id(dev.DevInst) {
             let p = parent.to_uppercase();
-            if p.contains("BTHENUM\\{00001124-0000-1000-8000-00805F9B34FB}") && p.contains(&compact) {
+            if p.contains("BTHENUM\\{00001124-0000-1000-8000-00805F9B34FB}") && p.contains(&compact)
+            {
                 found = true;
                 return false;
             }
@@ -123,7 +135,9 @@ fn has_live_hid_child(address: u64) -> bool {
 /// 0 on success, 2 when no headset was found, 3 without a radio, 4 if Windows refused.
 pub fn rebind_bluetooth_hid(log: &mut Vec<String>) -> i32 {
     unsafe {
-        let params = BLUETOOTH_FIND_RADIO_PARAMS { dwSize: std::mem::size_of::<BLUETOOTH_FIND_RADIO_PARAMS>() as u32 };
+        let params = BLUETOOTH_FIND_RADIO_PARAMS {
+            dwSize: std::mem::size_of::<BLUETOOTH_FIND_RADIO_PARAMS>() as u32,
+        };
         let mut radio = HANDLE::default();
         let Ok(find) = BluetoothFindFirstRadio(&params, &mut radio) else {
             log.push("No Bluetooth radio is available.".into());
@@ -144,17 +158,39 @@ pub fn rebind_bluetooth_hid(log: &mut Vec<String>) -> i32 {
                 }
                 matched = true;
                 let live = has_live_hid_child(pd.address);
-                log.push(format!("{}: live HID device {}", pd.name, if live { "yes" } else { "no" }));
-                result = BluetoothSetServiceState(Some(radio_handle.0), &device, &HID_SERVICE, BLUETOOTH_SERVICE_ENABLE);
+                log.push(format!(
+                    "{}: live HID device {}",
+                    pd.name,
+                    if live { "yes" } else { "no" }
+                ));
+                result = BluetoothSetServiceState(
+                    Some(radio_handle.0),
+                    &device,
+                    &HID_SERVICE,
+                    BLUETOOTH_SERVICE_ENABLE,
+                );
                 log.push(format!("  enable: {}", result));
                 if !live && (result == ERROR_INVALID_PARAMETER.0 || result == E_INVALIDARG_CODE) {
                     // Bluetooth thinks the service is on but no device exists: cycle only
                     // this absent service.
-                    let off = BluetoothSetServiceState(Some(radio_handle.0), &device, &HID_SERVICE, BLUETOOTH_SERVICE_DISABLE);
+                    let off = BluetoothSetServiceState(
+                        Some(radio_handle.0),
+                        &device,
+                        &HID_SERVICE,
+                        BLUETOOTH_SERVICE_DISABLE,
+                    );
                     log.push(format!("  disable: {}", off));
-                    if off == ERROR_SUCCESS.0 || off == ERROR_INVALID_PARAMETER.0 || off == E_INVALIDARG_CODE {
+                    if off == ERROR_SUCCESS.0
+                        || off == ERROR_INVALID_PARAMETER.0
+                        || off == E_INVALIDARG_CODE
+                    {
                         sleep(1500);
-                        result = BluetoothSetServiceState(Some(radio_handle.0), &device, &HID_SERVICE, BLUETOOTH_SERVICE_ENABLE);
+                        result = BluetoothSetServiceState(
+                            Some(radio_handle.0),
+                            &device,
+                            &HID_SERVICE,
+                            BLUETOOTH_SERVICE_ENABLE,
+                        );
                         log.push(format!("  enable again: {}", result));
                     }
                 }
@@ -193,7 +229,9 @@ pub fn use_generic_hid_driver(log: &mut Vec<String>) -> i32 {
     for_each_present_device(|set, dev| unsafe {
         let mut status = CM_DEVNODE_STATUS_FLAGS(0);
         let mut problem = CM_PROB(0);
-        if CM_Get_DevNode_Status(&mut status, &mut problem, dev.DevInst, 0) != CR_SUCCESS || problem != CM_PROB_FAILED_START {
+        if CM_Get_DevNode_Status(&mut status, &mut problem, dev.DevInst, 0) != CR_SUCCESS
+            || problem != CM_PROB_FAILED_START
+        {
             return true;
         }
         match parent_id(dev.DevInst) {
@@ -201,17 +239,43 @@ pub fn use_generic_hid_driver(log: &mut Vec<String>) -> i32 {
             _ => return true,
         }
         let mut needed = 0u32;
-        let _ = SetupDiGetDeviceRegistryPropertyW(set, dev, SPDRP_HARDWAREID, None, None, Some(&mut needed));
+        let _ = SetupDiGetDeviceRegistryPropertyW(
+            set,
+            dev,
+            SPDRP_HARDWAREID,
+            None,
+            None,
+            Some(&mut needed),
+        );
         if needed == 0 {
             return true;
         }
         let mut bytes = vec![0u8; needed as usize + 2];
-        if SetupDiGetDeviceRegistryPropertyW(set, dev, SPDRP_HARDWAREID, None, Some(&mut bytes), None).is_err() {
+        if SetupDiGetDeviceRegistryPropertyW(
+            set,
+            dev,
+            SPDRP_HARDWAREID,
+            None,
+            Some(&mut bytes),
+            None,
+        )
+        .is_err()
+        {
             return true;
         }
-        let words: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-        let ids: Vec<String> = words.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect();
-        if !ids.iter().any(|id| id.to_uppercase().contains("UP:0020_U:00E1")) {
+        let words: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        let ids: Vec<String> = words
+            .split(|&c| c == 0)
+            .filter(|s| !s.is_empty())
+            .map(String::from_utf16_lossy)
+            .collect();
+        if !ids
+            .iter()
+            .any(|id| id.to_uppercase().contains("UP:0020_U:00E1"))
+        {
             return true;
         }
         matches += 1;
@@ -219,17 +283,29 @@ pub fn use_generic_hid_driver(log: &mut Vec<String>) -> i32 {
         true
     });
     if matches != 1 {
-        log.push(format!("Expected one sensor waiting for a driver, found {}.", matches));
+        log.push(format!(
+            "Expected one sensor waiting for a driver, found {}.",
+            matches
+        ));
         return 2;
     }
     let mut dir = [0u16; 260];
     let n = unsafe { GetWindowsDirectoryW(Some(&mut dir)) } as usize;
-    let inf = format!("{}\\INF\\input.inf", String::from_utf16_lossy(&dir[..n.min(dir.len())]));
+    let inf = format!(
+        "{}\\INF\\input.inf",
+        String::from_utf16_lossy(&dir[..n.min(dir.len())])
+    );
     log.push(format!("Binding {} to {}", hardware_id, inf));
     let (hw, inf_w) = (wide(&hardware_id), wide(&inf));
     let mut reboot = windows::core::BOOL::default();
     let result = unsafe {
-        UpdateDriverForPlugAndPlayDevicesW(None, PCWSTR(hw.as_ptr()), PCWSTR(inf_w.as_ptr()), INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE, Some(&mut reboot))
+        UpdateDriverForPlugAndPlayDevicesW(
+            None,
+            PCWSTR(hw.as_ptr()),
+            PCWSTR(inf_w.as_ptr()),
+            INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE,
+            Some(&mut reboot),
+        )
     };
     match result {
         Ok(()) => {
@@ -294,7 +370,9 @@ pub fn run_repair() -> i32 {
     if is_elevated() {
         return elevated_repair();
     }
-    let Ok(exe) = std::env::current_exe() else { return 4 };
+    let Ok(exe) = std::env::current_exe() else {
+        return 4;
+    };
     let exe_w = wide(&exe.to_string_lossy());
     let verb = wide("runas");
     let args = wide("--repair-tracker");
@@ -309,7 +387,11 @@ pub fn run_repair() -> i32 {
     };
     unsafe {
         if ShellExecuteExW(&mut info).is_err() {
-            return if GetLastError() == ERROR_CANCELLED { 5 } else { 4 };
+            return if GetLastError() == ERROR_CANCELLED {
+                5
+            } else {
+                4
+            };
         }
         let process = OwnedHandle(info.hProcess);
         if WaitForSingleObject(process.0, 180_000) != WAIT_OBJECT_0 {

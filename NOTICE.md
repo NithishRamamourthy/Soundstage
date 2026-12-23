@@ -1,5 +1,11 @@
 # Third-party notices
 
+This file covers the data, the bundled tools and the projects Soundstage learned from. The
+licences of the code compiled into the shipped programs (the Rust crates in
+`soundstage-engine.exe` and `Soundstage.exe`, and the .NET runtime inside
+`soundstage-engine-classic.exe`) are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt),
+generated from the lockfiles by `tools/third-party-notices.py` and shipped next to this file.
+
 ## MIT KEMAR HRTF measurements
 
 `src/Soundstage.Engine/Assets/mit_kemar_diffuse.hrir` is a repacked copy of the

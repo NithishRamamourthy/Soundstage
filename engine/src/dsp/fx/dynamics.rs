@@ -52,7 +52,16 @@ pub struct CompressorConfig {
 
 impl Default for CompressorConfig {
     fn default() -> Self {
-        CompressorConfig { enabled: false, threshold_db: -18.0, ratio: 3.0, knee_db: 6.0, attack_ms: 10.0, release_ms: 150.0, makeup_db: 0.0, linked: true }
+        CompressorConfig {
+            enabled: false,
+            threshold_db: -18.0,
+            ratio: 3.0,
+            knee_db: 6.0,
+            attack_ms: 10.0,
+            release_ms: 150.0,
+            makeup_db: 0.0,
+            linked: true,
+        }
     }
 }
 
@@ -131,19 +140,31 @@ impl Compressor {
             if p.linked {
                 let x = lin_to_db(l.abs().max(r.abs()));
                 let target = compressor_curve(x, p.threshold, p.ratio, p.knee) - x;
-                let c = if target < self.env[0] { p.attack } else { p.release };
+                let c = if target < self.env[0] {
+                    p.attack
+                } else {
+                    p.release
+                };
                 self.env[0] = c * self.env[0] + (1.0 - c) * target;
                 self.env[1] = self.env[0];
             } else {
                 for (ch, v) in [l, r].into_iter().enumerate() {
                     let x = lin_to_db(v.abs());
                     let target = compressor_curve(x, p.threshold, p.ratio, p.knee) - x;
-                    let c = if target < self.env[ch] { p.attack } else { p.release };
+                    let c = if target < self.env[ch] {
+                        p.attack
+                    } else {
+                        p.release
+                    };
                     self.env[ch] = c * self.env[ch] + (1.0 - c) * target;
                 }
             }
             let gl = db_to_lin(self.env[0] + self.makeup);
-            let gr = if p.linked { gl } else { db_to_lin(self.env[1] + self.makeup) };
+            let gr = if p.linked {
+                gl
+            } else {
+                db_to_lin(self.env[1] + self.makeup)
+            };
             buf[2 * i] = (l * gl) as f32;
             buf[2 * i + 1] = (r * gr) as f32;
             max_gr = max_gr.max(-self.env[0]).max(-self.env[1]);
@@ -165,7 +186,12 @@ pub struct LimiterConfig {
 
 impl Default for LimiterConfig {
     fn default() -> Self {
-        LimiterConfig { enabled: false, ceiling_db: -1.0, lookahead_ms: 2.0, release_ms: 80.0 }
+        LimiterConfig {
+            enabled: false,
+            ceiling_db: -1.0,
+            lookahead_ms: 2.0,
+            release_ms: 80.0,
+        }
     }
 }
 
@@ -211,8 +237,13 @@ fn interp_phases() -> [[f32; TP_TAPS]; 4] {
     let mut h = vec![0.0f64; n];
     for (i, v) in h.iter_mut().enumerate() {
         let t = (i as f64 - centre) / 4.0;
-        let sinc = if t.abs() < 1e-12 { 1.0 } else { (PI * t).sin() / (PI * t) };
-        let w = 0.42 - 0.5 * (2.0 * PI * i as f64 / (n as f64 - 1.0)).cos() + 0.08 * (4.0 * PI * i as f64 / (n as f64 - 1.0)).cos();
+        let sinc = if t.abs() < 1e-12 {
+            1.0
+        } else {
+            (PI * t).sin() / (PI * t)
+        };
+        let w = 0.42 - 0.5 * (2.0 * PI * i as f64 / (n as f64 - 1.0)).cos()
+            + 0.08 * (4.0 * PI * i as f64 / (n as f64 - 1.0)).cos();
         *v = sinc * w;
     }
     let mut out = [[0.0f32; TP_TAPS]; 4];
@@ -307,10 +338,9 @@ impl Limiter {
             let x = [buf[2 * i], buf[2 * i + 1]];
             // peak estimate for the sample now TP_DELAY old
             let mut peak = 0.0f32;
-            for ch in 0..2 {
-                let h = &mut self.hist[ch];
+            for (h, &xc) in self.hist.iter_mut().zip(x.iter()) {
                 h.copy_within(0..TP_TAPS - 1, 1);
-                h[0] = x[ch];
+                h[0] = xc;
                 peak = peak.max(h[TP_DELAY].abs()).max(h[TP_DELAY - 1].abs());
                 for ph in &self.phases {
                     let mut acc = 0.0f32;
@@ -339,7 +369,11 @@ impl Limiter {
             self.box_sum += m - self.boxr[bi];
             self.boxr[bi] = m;
             let target = (self.box_sum / la as f64).min(1.0);
-            self.gain = if target < self.gain { target } else { self.gain + (target - self.gain) * (1.0 - p.release) };
+            self.gain = if target < self.gain {
+                target
+            } else {
+                self.gain + (target - self.gain) * (1.0 - p.release)
+            };
             // write input, read the sample la + TP_DELAY ago
             let d = self.dpos;
             self.delay[0][d] = x[0];
@@ -372,7 +406,11 @@ pub const SAFETY_CEILING_DB: f64 = -0.3;
 
 impl SafetyLimiter {
     pub fn new(fs: f64) -> Self {
-        SafetyLimiter { gain: 1.0, release: time_coef(0.05, fs) as f32, over: false }
+        SafetyLimiter {
+            gain: 1.0,
+            release: time_coef(0.05, fs) as f32,
+            over: false,
+        }
     }
 
     /// Returns (largest gain reduction in dB, clip events in the block).
@@ -393,8 +431,16 @@ impl SafetyLimiter {
             self.gain = released.min(need);
             // a non-finite sample (from a misbehaving source) becomes silence rather than
             // reaching the headphones
-            buf[2 * i] = if l.is_finite() { (l * self.gain).clamp(-ceiling, ceiling) } else { 0.0 };
-            buf[2 * i + 1] = if r.is_finite() { (r * self.gain).clamp(-ceiling, ceiling) } else { 0.0 };
+            buf[2 * i] = if l.is_finite() {
+                (l * self.gain).clamp(-ceiling, ceiling)
+            } else {
+                0.0
+            };
+            buf[2 * i + 1] = if r.is_finite() {
+                (r * self.gain).clamp(-ceiling, ceiling)
+            } else {
+                0.0
+            };
             if !self.gain.is_finite() {
                 self.gain = 1.0;
             }
@@ -419,7 +465,12 @@ pub struct LoudnessConfig {
 
 impl Default for LoudnessConfig {
     fn default() -> Self {
-        LoudnessConfig { enabled: false, target_lufs: -16.0, max_gain_db: 9.0, max_cut_db: 12.0 }
+        LoudnessConfig {
+            enabled: false,
+            target_lufs: -16.0,
+            max_gain_db: 9.0,
+            max_cut_db: 12.0,
+        }
     }
 }
 
@@ -450,7 +501,13 @@ pub fn k_weighting(fs: f64) -> (Coefs, Coefs) {
     let (f0, q) = (38.13547087602444, 0.5003270373238773);
     let k = (PI * f0 / fs).tan();
     let d = 1.0 + k / q + k * k;
-    let hp = Coefs { b0: 1.0, b1: -2.0, b2: 1.0, a1: 2.0 * (k * k - 1.0) / d, a2: (1.0 - k / q + k * k) / d };
+    let hp = Coefs {
+        b0: 1.0,
+        b1: -2.0,
+        b2: 1.0,
+        a1: 2.0 * (k * k - 1.0) / d,
+        a2: (1.0 - k / q + k * k) / d,
+    };
     (shelf, hp)
 }
 
@@ -553,7 +610,12 @@ pub struct LoudParams {
 
 impl LoudnessConfig {
     pub fn compile(&self) -> LoudParams {
-        LoudParams { enabled: self.enabled, target: self.target_lufs, max_gain: self.max_gain_db, max_cut: self.max_cut_db }
+        LoudParams {
+            enabled: self.enabled,
+            target: self.target_lufs,
+            max_gain: self.max_gain_db,
+            max_cut: self.max_cut_db,
+        }
     }
 }
 
@@ -577,7 +639,14 @@ impl LoudnessNormalizer {
     pub fn new(fs: f64) -> Self {
         let meter = LoudnessMeter::new(fs);
         let block_len = meter.block_len;
-        LoudnessNormalizer { meter, gain_db: 0.0, from: 1.0, to: 1.0, pos: 0, block_len }
+        LoudnessNormalizer {
+            meter,
+            gain_db: 0.0,
+            from: 1.0,
+            to: 1.0,
+            pos: 0,
+            block_len,
+        }
     }
 
     pub fn reset(&mut self) {
@@ -604,7 +673,8 @@ impl LoudnessNormalizer {
                 if let Some(st) = self.meter.short_term() {
                     if st > SILENCE_LUFS && self.meter.filled >= MOMENTARY_BLOCKS {
                         let want = (p.target - st).clamp(-p.max_cut, p.max_gain);
-                        let step = (want - self.gain_db).clamp(-AGC_DOWN_DB_PER_BLOCK, AGC_UP_DB_PER_BLOCK);
+                        let step = (want - self.gain_db)
+                            .clamp(-AGC_DOWN_DB_PER_BLOCK, AGC_UP_DB_PER_BLOCK);
                         self.gain_db += step;
                     }
                 }
@@ -654,7 +724,16 @@ mod tests {
     #[test]
     fn compressor_settles_on_static_curve() {
         let fs = 48000.0;
-        let cfg = CompressorConfig { enabled: true, threshold_db: -20.0, ratio: 4.0, knee_db: 0.0, attack_ms: 1.0, release_ms: 50.0, makeup_db: 0.0, linked: true };
+        let cfg = CompressorConfig {
+            enabled: true,
+            threshold_db: -20.0,
+            ratio: 4.0,
+            knee_db: 0.0,
+            attack_ms: 1.0,
+            release_ms: 50.0,
+            makeup_db: 0.0,
+            linked: true,
+        };
         let p = cfg.compile(fs);
         let mut c = Compressor::default();
         // a constant level (square-ish DC-free: alternate signs) at -8 dBFS
@@ -674,7 +753,12 @@ mod tests {
     #[test]
     fn limiter_never_exceeds_ceiling() {
         let fs = 48000.0;
-        let cfg = LimiterConfig { enabled: true, ceiling_db: -1.0, lookahead_ms: 2.0, release_ms: 50.0 };
+        let cfg = LimiterConfig {
+            enabled: true,
+            ceiling_db: -1.0,
+            lookahead_ms: 2.0,
+            release_ms: 50.0,
+        };
         let p = cfg.compile(fs);
         let ceiling = p.ceiling;
         let mut lim = Limiter::new(fs);
@@ -711,10 +795,16 @@ mod tests {
     #[test]
     fn limiter_is_transparent_below_ceiling_apart_from_delay() {
         let fs = 48000.0;
-        let p = LimiterConfig { enabled: true, ..Default::default() }.compile(fs);
+        let p = LimiterConfig {
+            enabled: true,
+            ..Default::default()
+        }
+        .compile(fs);
         let mut lim = Limiter::new(fs);
         let n = 4800;
-        let input: Vec<f32> = (0..n).map(|i| (0.5 * (2.0 * PI * 440.0 * i as f64 / fs).sin()) as f32).collect();
+        let input: Vec<f32> = (0..n)
+            .map(|i| (0.5 * (2.0 * PI * 440.0 * i as f64 / fs).sin()) as f32)
+            .collect();
         let mut buf = vec![0f32; 2 * n];
         for i in 0..n {
             buf[2 * i] = input[i];
@@ -733,7 +823,12 @@ mod tests {
     fn limiter_catches_intersample_peaks() {
         // a sine at fs/4 with 45 degree phase has samples at 0.707 of its true peak
         let fs = 48000.0;
-        let p = LimiterConfig { enabled: true, ceiling_db: -1.0, ..Default::default() }.compile(fs);
+        let p = LimiterConfig {
+            enabled: true,
+            ceiling_db: -1.0,
+            ..Default::default()
+        }
+        .compile(fs);
         let mut lim = Limiter::new(fs);
         let n = 4800;
         let amp = 1.2;
@@ -748,13 +843,30 @@ mod tests {
         let tail = &buf[2 * 2000..];
         let sample_peak = tail.iter().fold(0f32, |a, v| a.max(v.abs()));
         let true_peak = sample_peak as f64 / (PI / 4.0).sin();
-        assert!(true_peak <= p.ceiling as f64 * 1.02, "true peak {}", true_peak);
+        assert!(
+            true_peak <= p.ceiling as f64 * 1.02,
+            "true peak {}",
+            true_peak
+        );
     }
 
     #[test]
     fn safety_limiter_holds_ceiling_and_counts_clips() {
         let mut s = SafetyLimiter::new(48000.0);
-        let mut buf = vec![0.5f32, 0.5, 1.5, -2.0, 1.2, 0.1, 0.2, 0.2, 3.0, 0.0, f32::NAN, 0.1];
+        let mut buf = vec![
+            0.5f32,
+            0.5,
+            1.5,
+            -2.0,
+            1.2,
+            0.1,
+            0.2,
+            0.2,
+            3.0,
+            0.0,
+            f32::NAN,
+            0.1,
+        ];
         let (gr, events) = s.process(&mut buf, 6);
         let c = db_to_lin(SAFETY_CEILING_DB) as f32;
         assert!(buf.iter().all(|v| v.abs() <= c));
@@ -801,7 +913,13 @@ mod tests {
     #[test]
     fn normaliser_moves_slowly_toward_target() {
         let fs = 48000.0;
-        let p = LoudnessConfig { enabled: true, target_lufs: -16.0, max_gain_db: 9.0, max_cut_db: 12.0 }.compile();
+        let p = LoudnessConfig {
+            enabled: true,
+            target_lufs: -16.0,
+            max_gain_db: 9.0,
+            max_cut_db: 12.0,
+        }
+        .compile();
         let mut agc = LoudnessNormalizer::new(fs);
         // sine at -26 LUFS (stereo): 10 dB too quiet, beyond the 9 dB limit
         let amp = db_to_lin(-26.0) as f32;
@@ -831,7 +949,11 @@ mod tests {
     #[test]
     fn normaliser_holds_through_silence() {
         let fs = 48000.0;
-        let p = LoudnessConfig { enabled: true, ..Default::default() }.compile();
+        let p = LoudnessConfig {
+            enabled: true,
+            ..Default::default()
+        }
+        .compile();
         let mut agc = LoudnessNormalizer::new(fs);
         let mut buf = vec![0f32; 2 * 48000];
         for _ in 0..5 {

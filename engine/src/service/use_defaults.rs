@@ -47,13 +47,22 @@ pub struct UseDefaultsConfig {
 
 impl Default for UseDefaultsConfig {
     fn default() -> Self {
-        UseDefaultsConfig { version: CONFIG_VERSION, enabled: false, previous_ear_profile: None, extra: Map::new() }
+        UseDefaultsConfig {
+            version: CONFIG_VERSION,
+            enabled: false,
+            previous_ear_profile: None,
+            extra: Map::new(),
+        }
     }
 }
 
 /// An ear profile id as profile ids are made: letters, digits, '.', '_' and '-'.
 fn plausible_id(id: &str) -> bool {
-    !id.is_empty() && id.chars().count() <= MAX_ID_CHARS && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    !id.is_empty()
+        && id.chars().count() <= MAX_ID_CHARS
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 impl UseDefaultsConfig {
@@ -64,7 +73,11 @@ impl UseDefaultsConfig {
         if self.version == 0 {
             self.version = CONFIG_VERSION;
         }
-        if self.previous_ear_profile.as_deref().is_some_and(|id| !plausible_id(id)) {
+        if self
+            .previous_ear_profile
+            .as_deref()
+            .is_some_and(|id| !plausible_id(id))
+        {
             self.previous_ear_profile = None;
         }
         *self != before
@@ -139,18 +152,31 @@ pub fn effective(s: &AppSettings) -> Sound {
 }
 
 /// What the switch covers, for the app to list (the classic engine reports fewer).
-pub const COVERS: &[&str] = &["earProfile", "measuredModel", "room", "matchDirect", "processing", "headphoneCorrection"];
+pub const COVERS: &[&str] = &[
+    "earProfile",
+    "measuredModel",
+    "room",
+    "matchDirect",
+    "processing",
+    "headphoneCorrection",
+];
 
 /// The `useDefaults` field of the `state` event and the `defaults.*` replies.
 pub fn state_json(s: &AppSettings) -> Value {
     let list = crate::dsp::hrtf_set::profiles();
-    state_view(s, |id| list.iter().find(|p| p.id == id).map(|p| p.name.clone()))
+    state_view(s, |id| {
+        list.iter().find(|p| p.id == id).map(|p| p.name.clone())
+    })
 }
 
 /// `state_json` with the ear profile names from `name` (None: not installed).
 fn state_view(s: &AppSettings, name: impl Fn(&str) -> Option<String>) -> Value {
     let e = effective(s);
-    let previous = s.use_defaults.previous_ear_profile.as_deref().filter(|id| *id != s.ear_profile && name(id).is_some());
+    let previous = s
+        .use_defaults
+        .previous_ear_profile
+        .as_deref()
+        .filter(|id| *id != s.ear_profile && name(id).is_some());
     json!({
         "enabled": s.use_defaults.enabled,
         "covers": COVERS,
@@ -177,11 +203,13 @@ mod tests {
 
     /// Settings far from the defaults in every covered value.
     fn tuned() -> AppSettings {
-        let mut s = AppSettings::default();
-        s.measured_model = false;
-        s.ear_profile = "sadie-h3".into();
-        s.room_percent = 42.0;
-        s.match_direct = false;
+        let mut s = AppSettings {
+            measured_model: false,
+            ear_profile: "sadie-h3".into(),
+            room_percent: 42.0,
+            match_direct: false,
+            ..Default::default()
+        };
         s.processing.eq.enabled = true;
         s.processing.eq.bands = vec![EqBand::new(FilterKind::Peaking, 1000.0, 3.0, 1.0)];
         s.processing.width_percent = 140.0;
@@ -248,7 +276,11 @@ mod tests {
         s.use_defaults.enabled = true;
         s.room_percent = 70.0;
         s.processing.width_percent = 60.0;
-        assert_eq!(effective(&s), defaults(), "edits do not play while the defaults are on");
+        assert_eq!(
+            effective(&s),
+            defaults(),
+            "edits do not play while the defaults are on"
+        );
         s.use_defaults.enabled = false;
         let e = effective(&s);
         assert_eq!((e.room_percent, e.processing.width_percent), (70.0, 60.0));
@@ -266,10 +298,19 @@ mod tests {
         let mut map = Map::new();
         map.insert("RoomPercent".into(), json!(5));
         map.insert("EarProfile".into(), json!("sadie-d2"));
-        map.insert("UseDefaults".into(), json!({ "Version": 1, "Enabled": false }));
+        map.insert(
+            "UseDefaults".into(),
+            json!({ "Version": 1, "Enabled": false }),
+        );
         let next = profiles::merged(&s, &map).unwrap();
-        assert!(next.use_defaults.enabled, "a profile file carrying the key does not switch it off");
-        assert_eq!((next.room_percent, next.ear_profile.as_str()), (5.0, "sadie-d2"));
+        assert!(
+            next.use_defaults.enabled,
+            "a profile file carrying the key does not switch it off"
+        );
+        assert_eq!(
+            (next.room_percent, next.ear_profile.as_str()),
+            (5.0, "sadie-d2")
+        );
         assert_eq!(effective(&next), defaults());
         let mut off = next.clone();
         off.use_defaults.enabled = false;
@@ -278,17 +319,25 @@ mod tests {
 
     #[test]
     fn the_key_round_trips_and_keeps_unknown_fields() {
-        let text = r#"{"Version": 3, "Enabled": true, "PreviousEarProfile": "viking-t", "Later": [1, 2]}"#;
+        let text =
+            r#"{"Version": 3, "Enabled": true, "PreviousEarProfile": "viking-t", "Later": [1, 2]}"#;
         let mut c: UseDefaultsConfig = serde_json::from_str(text).unwrap();
         assert!(!c.sanitize());
         assert_eq!(c.version, 3, "a newer version is never lowered");
         let back = serde_json::to_value(&c).unwrap();
         assert_eq!(back, serde_json::from_str::<Value>(text).unwrap());
         // a missing key and an empty object are the defaults
-        assert_eq!(serde_json::from_str::<UseDefaultsConfig>("{}").unwrap(), UseDefaultsConfig::default());
-        let mut bad: UseDefaultsConfig = serde_json::from_str(r#"{"Version": 0, "PreviousEarProfile": "..\\x y"}"#).unwrap();
+        assert_eq!(
+            serde_json::from_str::<UseDefaultsConfig>("{}").unwrap(),
+            UseDefaultsConfig::default()
+        );
+        let mut bad: UseDefaultsConfig =
+            serde_json::from_str(r#"{"Version": 0, "PreviousEarProfile": "..\\x y"}"#).unwrap();
         assert!(bad.sanitize());
-        assert_eq!((bad.version, bad.previous_ear_profile), (CONFIG_VERSION, None));
+        assert_eq!(
+            (bad.version, bad.previous_ear_profile),
+            (CONFIG_VERSION, None)
+        );
     }
 
     #[test]
@@ -298,7 +347,11 @@ mod tests {
         c.note_ear_choice("sadie-d2", d);
         assert_eq!(c.previous_ear_profile.as_deref(), Some("sadie-d2"));
         c.note_ear_choice(d, d);
-        assert_eq!(c.previous_ear_profile.as_deref(), Some("sadie-d2"), "choosing it again keeps the way back");
+        assert_eq!(
+            c.previous_ear_profile.as_deref(),
+            Some("sadie-d2"),
+            "choosing it again keeps the way back"
+        );
         c.note_ear_choice(d, "viking-t");
         assert_eq!(c.previous_ear_profile, None, "another choice forgets it");
     }
@@ -306,9 +359,14 @@ mod tests {
     #[test]
     fn state_names_the_way_back_and_what_plays() {
         let mut s = tuned();
-        s.use_defaults.note_ear_choice(&s.ear_profile.clone(), default_ear_profile());
+        s.use_defaults
+            .note_ear_choice(&s.ear_profile.clone(), default_ear_profile());
         s.ear_profile = default_ear_profile().into();
-        let names = |id: &str| ["mit-kemar", "sadie-h3"].contains(&id).then(|| format!("Name of {}", id));
+        let names = |id: &str| {
+            ["mit-kemar", "sadie-h3"]
+                .contains(&id)
+                .then(|| format!("Name of {}", id))
+        };
         let v = state_view(&s, names);
         assert_eq!(v["enabled"], false);
         assert_eq!(v["previousEarProfile"], "sadie-h3");

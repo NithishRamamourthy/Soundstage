@@ -14,13 +14,20 @@ pub struct BassConfig {
 
 impl Default for BassConfig {
     fn default() -> Self {
-        BassConfig { enabled: false, crossover_hz: 80.0 }
+        BassConfig {
+            enabled: false,
+            crossover_hz: 80.0,
+        }
     }
 }
 
 impl BassConfig {
     pub fn sanitize(&mut self) {
-        self.crossover_hz = if self.crossover_hz.is_finite() { self.crossover_hz.clamp(40.0, 250.0) } else { 80.0 };
+        self.crossover_hz = if self.crossover_hz.is_finite() {
+            self.crossover_hz.clamp(40.0, 250.0)
+        } else {
+            80.0
+        };
     }
 
     /// Linkwitz-Riley 4th order: two Butterworth sections each side. Low plus high sums to
@@ -86,13 +93,23 @@ pub struct StereoParams {
 }
 
 impl StereoParams {
-    pub const NEUTRAL: StereoParams = StereoParams { width: 1.0, gain_l: 1.0, gain_r: 1.0, mono: false };
+    pub const NEUTRAL: StereoParams = StereoParams {
+        width: 1.0,
+        gain_l: 1.0,
+        gain_r: 1.0,
+        mono: false,
+    };
 
     /// `width_percent` 0 to 200, `balance` -100 (left) to 100 (right). Balance only turns
     /// the far side down, so the centre stays at 0 dB.
     pub fn new(width_percent: f64, balance: f64, mono: bool) -> Self {
         let b = (balance / 100.0).clamp(-1.0, 1.0) as f32;
-        StereoParams { width: (width_percent / 100.0).clamp(0.0, 2.0) as f32, gain_l: (1.0 - b).min(1.0), gain_r: (1.0 + b).min(1.0), mono }
+        StereoParams {
+            width: (width_percent / 100.0).clamp(0.0, 2.0) as f32,
+            gain_l: (1.0 - b).min(1.0),
+            gain_r: (1.0 + b).min(1.0),
+            mono,
+        }
     }
 
     pub fn is_neutral(&self) -> bool {
@@ -113,7 +130,13 @@ pub struct StereoStage {
 
 impl StereoStage {
     pub fn new(fs: f64) -> Self {
-        StereoStage { width: 1.0, gl: 1.0, gr: 1.0, mono: 0.0, k: 1.0 - (-1.0 / (0.01 * fs)).exp() }
+        StereoStage {
+            width: 1.0,
+            gl: 1.0,
+            gr: 1.0,
+            mono: 0.0,
+            k: 1.0 - (-1.0 / (0.01 * fs)).exp(),
+        }
     }
 
     /// True when the gains have reached neutral, so the stage can be skipped.
@@ -172,7 +195,11 @@ mod tests {
 
     #[test]
     fn bass_management_is_flat_for_centred_sound() {
-        let p = BassConfig { enabled: true, crossover_hz: 80.0 }.compile(48000.0);
+        let p = BassConfig {
+            enabled: true,
+            crossover_hz: 80.0,
+        }
+        .compile(48000.0);
         for f in [30.0, 80.0, 200.0, 2000.0] {
             let mut bm = BassManager::default();
             let mut b = tone(f, 1.0, 1.0, 48000);
@@ -184,7 +211,11 @@ mod tests {
 
     #[test]
     fn bass_management_monos_low_end_only() {
-        let p = BassConfig { enabled: true, crossover_hz: 100.0 }.compile(48000.0);
+        let p = BassConfig {
+            enabled: true,
+            crossover_hz: 100.0,
+        }
+        .compile(48000.0);
         let mut bm = BassManager::default();
         let mut b = tone(30.0, 1.0, 0.0, 48000);
         bm.process(&p, &mut b, 48000);
@@ -227,6 +258,6 @@ mod tests {
         let mut b = tone(500.0, 1.0, -1.0, n);
         st.process(&StereoParams::new(100.0, 0.0, true), &mut b, n);
         assert!(rms(&b, 0, n / 2) < 1e-4 && rms(&b, 1, n / 2) < 1e-4); // out of phase folds to silence
-        assert!(st.settled_neutral(&StereoParams::NEUTRAL) == false);
+        assert!(!st.settled_neutral(&StereoParams::NEUTRAL));
     }
 }

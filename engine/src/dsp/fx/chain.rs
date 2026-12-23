@@ -3,7 +3,10 @@
 
 use super::correction::{self, Correction, CorrectionDesign, CorrectionProcessor};
 use super::crossfeed::{Crossfeed, CrossfeedParams};
-use super::dynamics::{CompParams, Compressor, LimParams, Limiter, LoudParams, LoudnessMeter, LoudnessNormalizer, SafetyLimiter};
+use super::dynamics::{
+    CompParams, Compressor, LimParams, Limiter, LoudParams, LoudnessMeter, LoudnessNormalizer,
+    SafetyLimiter,
+};
 use super::eq::{EqDesign, EqProcessor};
 use super::handoff::{MeterSnapshot, Meters, ParamReader, TripleBuffer};
 use super::spectrum::{SpectrumAnalyzer, SpectrumTap};
@@ -34,12 +37,26 @@ pub struct FxParams {
 }
 
 impl FxParams {
-    pub fn compile(p: &ProcessingConfig, room: &RoomConfig, fs: f64, ir_loaded: bool, compare: bool) -> FxParams {
+    #[cfg(test)]
+    pub fn compile(
+        p: &ProcessingConfig,
+        room: &RoomConfig,
+        fs: f64,
+        ir_loaded: bool,
+        compare: bool,
+    ) -> FxParams {
         Self::compile_with(p, room, fs, ir_loaded, compare, None)
     }
 
     /// `compile` plus the headphone correction to apply (None: none, or comparing).
-    pub fn compile_with(p: &ProcessingConfig, room: &RoomConfig, fs: f64, ir_loaded: bool, compare: bool, hpc: Option<&Correction>) -> FxParams {
+    pub fn compile_with(
+        p: &ProcessingConfig,
+        room: &RoomConfig,
+        fs: f64,
+        ir_loaded: bool,
+        compare: bool,
+        hpc: Option<&Correction>,
+    ) -> FxParams {
         FxParams {
             bypass: !p.enabled,
             room: room.compile(fs, ir_loaded, compare),
@@ -47,7 +64,9 @@ impl FxParams {
             bass: p.bass.compile(fs),
             crossfeed: p.crossfeed.compile(fs),
             stereo: StereoParams::new(p.width_percent, p.balance, p.mono),
-            hpc: hpc.map(|c| correction::design(c, fs).cascade).unwrap_or(CorrectionDesign::IDENTITY),
+            hpc: hpc
+                .map(|c| correction::design(c, fs).cascade)
+                .unwrap_or(CorrectionDesign::IDENTITY),
             loud: p.loudness.compile(),
             comp: p.compressor.compile(fs),
             lim: p.limiter.compile(fs),
@@ -142,13 +161,26 @@ impl FxChain {
         }
         if let Some(old) = self.room.retired.take() {
             let raw = Box::into_raw(old);
-            if self.shared.ir_retired.compare_exchange(std::ptr::null_mut(), raw, Ordering::AcqRel, Ordering::Relaxed).is_err() {
+            if self
+                .shared
+                .ir_retired
+                .compare_exchange(
+                    std::ptr::null_mut(),
+                    raw,
+                    Ordering::AcqRel,
+                    Ordering::Relaxed,
+                )
+                .is_err()
+            {
                 // the control side has not collected the last one yet; keep it for now
                 self.room.retired = Some(unsafe { Box::from_raw(raw) });
             }
         }
         if self.room.can_take_ir() && self.shared.ir_retired.load(Ordering::Acquire).is_null() {
-            let e = self.shared.ir_incoming.swap(std::ptr::null_mut(), Ordering::AcqRel);
+            let e = self
+                .shared
+                .ir_incoming
+                .swap(std::ptr::null_mut(), Ordering::AcqRel);
             if !e.is_null() {
                 self.room.take_ir(unsafe { Box::from_raw(e) });
             }
@@ -183,8 +215,16 @@ impl FxChain {
         if p.loud.enabled {
             self.agc.process(&p.loud, buf, frames);
         }
-        let comp_gr = if p.comp.enabled { self.comp.process(&p.comp, buf, frames) } else { 0.0 };
-        let lim_gr = if p.lim.enabled { self.lim.process(&p.lim, buf, frames) } else { 0.0 };
+        let comp_gr = if p.comp.enabled {
+            self.comp.process(&p.comp, buf, frames)
+        } else {
+            0.0
+        };
+        let lim_gr = if p.lim.enabled {
+            self.lim.process(&p.lim, buf, frames)
+        } else {
+            0.0
+        };
         let (safety_gr, clips) = self.safety.process(buf, frames);
         for i in 0..frames {
             self.out_meter.push(buf[2 * i], buf[2 * i + 1]);
@@ -194,9 +234,22 @@ impl FxChain {
         }
         let m = &self.shared.meters;
         m.record(comp_gr, lim_gr, safety_gr, clips, frames);
-        let agc = if p.loud.enabled { self.agc.gain_db() as f32 } else { 0.0 };
-        let input = if p.loud.enabled { self.agc.input_lufs() } else { None };
-        m.record_loudness(agc, input, self.out_meter.short_term(), self.out_meter.momentary());
+        let agc = if p.loud.enabled {
+            self.agc.gain_db() as f32
+        } else {
+            0.0
+        };
+        let input = if p.loud.enabled {
+            self.agc.input_lufs()
+        } else {
+            None
+        };
+        m.record_loudness(
+            agc,
+            input,
+            self.out_meter.short_term(),
+            self.out_meter.momentary(),
+        );
         m.set_latency(self.latency_frames());
     }
 
@@ -210,7 +263,11 @@ impl FxChain {
         if self.p.bypass {
             return 0;
         }
-        let lim = if self.p.lim.enabled { Limiter::latency(&self.p.lim) } else { 0 };
+        let lim = if self.p.lim.enabled {
+            Limiter::latency(&self.p.lim)
+        } else {
+            0
+        };
         self.room.latency() + lim
     }
 }
@@ -224,7 +281,10 @@ pub struct ProcessedRenderer {
 
 impl ProcessedRenderer {
     pub fn new(inner: Box<dyn Renderer>, fx: &FxHandle, sample_rate: u32) -> Self {
-        ProcessedRenderer { inner, chain: fx.new_chain(sample_rate) }
+        ProcessedRenderer {
+            inner,
+            chain: fx.new_chain(sample_rate),
+        }
     }
 }
 
@@ -290,7 +350,11 @@ impl Control {
     }
 
     fn params_for(&self, rate: u32) -> FxParams {
-        let hpc = if self.hpc_compare { None } else { self.hpc.as_ref() };
+        let hpc = if self.hpc_compare {
+            None
+        } else {
+            self.hpc.as_ref()
+        };
         let (p, r) = self.playing();
         FxParams::compile_with(p, r, rate as f64, self.ir.is_some(), self.compare, hpc)
     }
@@ -327,8 +391,22 @@ impl FxHandle {
             },
             None => (None, None),
         };
-        let c = Control { processing, room, compare: false, ir, ir_error, chains: Vec::new(), spectrum_on: false, spectrum_gen: 0, hpc: None, hpc_compare: false, overlay: None };
-        FxHandle { inner: Arc::new(Mutex::new(c)) }
+        let c = Control {
+            processing,
+            room,
+            compare: false,
+            ir,
+            ir_error,
+            chains: Vec::new(),
+            spectrum_on: false,
+            spectrum_gen: 0,
+            hpc: None,
+            hpc_compare: false,
+            overlay: None,
+        };
+        FxHandle {
+            inner: Arc::new(Mutex::new(c)),
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Control> {
@@ -420,6 +498,7 @@ impl FxHandle {
 
     /// Whether a correction is being applied right now (set, not comparing, and the
     /// processing chain on).
+    #[cfg(test)]
     pub fn correction_active(&self) -> bool {
         let c = self.lock();
         c.hpc.is_some() && !c.hpc_compare && c.playing().0.enabled
@@ -549,39 +628,49 @@ impl FxHandle {
             return;
         }
         let weak = Arc::downgrade(&self.inner);
-        let _ = std::thread::Builder::new().name("spectrum".into()).spawn(move || {
-            let mut analyzer: Option<SpectrumAnalyzer> = None;
-            let mut last_written = usize::MAX;
-            loop {
-                std::thread::sleep(Duration::from_millis(66));
-                let Some(inner) = weak.upgrade() else { break };
-                let handle = FxHandle { inner };
-                {
-                    let c = handle.lock();
-                    if !c.spectrum_on || c.spectrum_gen != gen {
-                        break;
+        let _ = std::thread::Builder::new()
+            .name("spectrum".into())
+            .spawn(move || {
+                let mut analyzer: Option<SpectrumAnalyzer> = None;
+                let mut last_written = usize::MAX;
+                loop {
+                    std::thread::sleep(Duration::from_millis(66));
+                    let Some(inner) = weak.upgrade() else { break };
+                    let handle = FxHandle { inner };
+                    {
+                        let c = handle.lock();
+                        if !c.spectrum_on || c.spectrum_gen != gen {
+                            break;
+                        }
                     }
+                    let Some(chain) = handle.newest() else {
+                        continue;
+                    };
+                    let written = chain.tap.written();
+                    if written == last_written || written < super::spectrum::FFT_LEN / 4 {
+                        continue; // no new audio: nothing measured to report
+                    }
+                    last_written = written;
+                    if analyzer.as_ref().map(|a| a.rate()) != Some(chain.rate) {
+                        analyzer = Some(SpectrumAnalyzer::new(chain.rate));
+                    }
+                    let Some(a) = analyzer.as_mut() else { continue };
+                    let bands = a.analyze_tap(&chain.tap);
+                    let meters = meters_json(chain.rate, &chain.meters.take());
+                    sink(json!({ "sampleRate": chain.rate, "db": bands, "meters": meters }));
                 }
-                let Some(chain) = handle.newest() else { continue };
-                let written = chain.tap.written();
-                if written == last_written || written < super::spectrum::FFT_LEN / 4 {
-                    continue; // no new audio: nothing measured to report
-                }
-                last_written = written;
-                if analyzer.as_ref().map(|a| a.rate()) != Some(chain.rate) {
-                    analyzer = Some(SpectrumAnalyzer::new(chain.rate));
-                }
-                let Some(a) = analyzer.as_mut() else { continue };
-                let bands = a.analyze_tap(&chain.tap);
-                let meters = meters_json(chain.rate, &chain.meters.take());
-                sink(json!({ "sampleRate": chain.rate, "db": bands, "meters": meters }));
-            }
-        });
+            });
     }
 }
 
 fn info_for(src: &IrSource, path: &str) -> IrInfo {
-    IrInfo { name: src.name.clone(), path: path.to_string(), channels: src.channels.len(), seconds: src.seconds(), file_rate: src.rate }
+    IrInfo {
+        name: src.name.clone(),
+        path: path.to_string(),
+        channels: src.channels.len(),
+        seconds: src.seconds(),
+        file_rate: src.rate,
+    }
 }
 
 fn round1(v: f32) -> f64 {
@@ -663,7 +752,11 @@ mod tests {
     fn everything_on() -> (ProcessingConfig, RoomConfig) {
         let mut p = ProcessingConfig::default();
         p.eq.enabled = true;
-        p.eq.bands = vec![EqBand::new(FilterKind::LowShelf, 100.0, 4.0, 0.7), EqBand::new(FilterKind::Peaking, 3000.0, -3.0, 2.0), EqBand::new(FilterKind::HighShelf, 9000.0, 2.0, 0.7)];
+        p.eq.bands = vec![
+            EqBand::new(FilterKind::LowShelf, 100.0, 4.0, 0.7),
+            EqBand::new(FilterKind::Peaking, 3000.0, -3.0, 2.0),
+            EqBand::new(FilterKind::HighShelf, 9000.0, 2.0, 0.7),
+        ];
         p.bass.enabled = true;
         p.crossfeed.enabled = true;
         p.width_percent = 130.0;
@@ -682,7 +775,13 @@ mod tests {
         let h = FxHandle::new(&p, &r);
         let stored = || h.lock().params_for(48000);
         let mine = stored();
-        let plain = FxParams::compile(&ProcessingConfig::default(), &RoomConfig::default(), 48000.0, false, false);
+        let plain = FxParams::compile(
+            &ProcessingConfig::default(),
+            &RoomConfig::default(),
+            48000.0,
+            false,
+            false,
+        );
         assert_ne!(mine, plain);
         h.set_overlay(Some((ProcessingConfig::default(), RoomConfig::default())));
         assert!(h.overlaid());
@@ -692,11 +791,19 @@ mod tests {
         p2.width_percent = 70.0;
         h.update(&p2, &r);
         assert_eq!(stored(), plain);
-        assert_eq!(h.lock().processing, p2, "the stored settings follow the edit");
+        assert_eq!(
+            h.lock().processing,
+            p2,
+            "the stored settings follow the edit"
+        );
         h.set_overlay(None);
         assert!(!h.overlaid());
         let back = stored();
-        assert_eq!(back, FxParams::compile(&p2, &r, 48000.0, false, false), "the user's settings, edit included, play again");
+        assert_eq!(
+            back,
+            FxParams::compile(&p2, &r, 48000.0, false, false),
+            "the user's settings, edit included, play again"
+        );
     }
 
     #[test]
@@ -711,7 +818,10 @@ mod tests {
         h.sync_ir(Some(b)).unwrap();
         assert_eq!(loaded().as_deref(), Some(b));
         assert!(h.sync_ir(Some("/no/such/file.wav")).is_err());
-        assert!(loaded().is_none() && h.ir_error().is_some(), "a missing file must not leave the old room playing");
+        assert!(
+            loaded().is_none() && h.ir_error().is_some(),
+            "a missing file must not leave the old room playing"
+        );
         h.sync_ir(Some(a)).unwrap();
         assert!(h.ir_error().is_none());
         h.sync_ir(None).unwrap();
@@ -721,7 +831,9 @@ mod tests {
     fn temp_wav(name: &str, secs: f64, stereo: bool) -> std::path::PathBuf {
         let mut rng = Rng::new(21);
         let n = (secs * 44100.0) as usize;
-        let ch: Vec<f64> = (0..n).map(|i| rng.signed() * 0.5 * (-(i as f64) / (n as f64 / 6.0)).exp()).collect();
+        let ch: Vec<f64> = (0..n)
+            .map(|i| rng.signed() * 0.5 * (-(i as f64) / (n as f64 / 6.0)).exp())
+            .collect();
         let mut chans = vec![ch];
         if stereo {
             let right: Vec<f64> = chans[0].iter().map(|v| -v).collect();
@@ -737,8 +849,10 @@ mod tests {
 
     #[test]
     fn bypass_is_bit_exact() {
-        let mut p = ProcessingConfig::default();
-        p.enabled = false;
+        let p = ProcessingConfig {
+            enabled: false,
+            ..Default::default()
+        };
         let (mut on, room) = everything_on();
         on.enabled = false;
         for cfg in [p, on] {
@@ -756,8 +870,10 @@ mod tests {
         let h = FxHandle::new(&ProcessingConfig::default(), &RoomConfig::default());
         let mut a = h.new_chain(48000);
         let mut b = h.new_chain(44100);
-        let mut p = ProcessingConfig::default();
-        p.mono = true;
+        let p = ProcessingConfig {
+            mono: true,
+            ..Default::default()
+        };
         h.update(&p, &RoomConfig::default());
         for chain in [&mut a, &mut b] {
             let mut buf = noise(4800, 0.3, 2);
@@ -807,7 +923,10 @@ mod tests {
             let mut buf = noise(512, 0.1, 300 + k);
             chain.process(&mut buf, 512);
         }
-        (chain.latency_frames(), chain.shared.meters.take().latency_frames)
+        (
+            chain.latency_frames(),
+            chain.shared.meters.take().latency_frames,
+        )
     }
 
     #[test]
@@ -817,13 +936,27 @@ mod tests {
         let h = FxHandle::new(&p, &r);
         let mut c48 = h.new_chain(48000);
         let mut c44 = h.new_chain(44100);
-        assert_eq!(settled_latency(&mut c48), (0, 0), "nothing with look-ahead is on");
+        assert_eq!(
+            settled_latency(&mut c48),
+            (0, 0),
+            "nothing with look-ahead is on"
+        );
         // look-ahead rounded to whole samples, plus the true-peak interpolator's 8
-        for (ms, want48, want44) in [(0.5, 24 + 8, 22 + 8), (2.0, 96 + 8, 88 + 8), (4.0, 192 + 8, 176 + 8), (5.0, 240 + 8, 221 + 8)] {
+        for (ms, want48, want44) in [
+            (0.5, 24 + 8, 22 + 8),
+            (2.0, 96 + 8, 88 + 8),
+            (4.0, 192 + 8, 176 + 8),
+            (5.0, 240 + 8, 221 + 8),
+        ] {
             p.limiter.enabled = true;
             p.limiter.lookahead_ms = ms;
             h.update(&p, &r);
-            assert_eq!(settled_latency(&mut c48), (want48, want48 as u32), "{} ms at 48 kHz", ms);
+            assert_eq!(
+                settled_latency(&mut c48),
+                (want48, want48 as u32),
+                "{} ms at 48 kHz",
+                ms
+            );
             assert_eq!(settled_latency(&mut c44).0, want44, "{} ms at 44.1 kHz", ms);
         }
         // the rest of the chain is zero-latency, whatever is on
@@ -854,14 +987,24 @@ mod tests {
             h.load_ir(path.to_str().unwrap()).unwrap();
             r.ir_enabled = false;
             h.update(&p, &r);
-            assert_eq!(settled_latency(&mut chain).0, 0, "{} s loaded but off", secs);
+            assert_eq!(
+                settled_latency(&mut chain).0,
+                0,
+                "{} s loaded but off",
+                secs
+            );
             r.ir_enabled = true;
             r.ir_path = Some(path.to_str().unwrap().to_string());
             h.update(&p, &r);
             assert_eq!(settled_latency(&mut chain).0, block, "{} s response", secs);
             p.limiter.enabled = true;
             h.update(&p, &r);
-            assert_eq!(settled_latency(&mut chain), (block + 104, (block + 104) as u32), "{} s response and limiter", secs);
+            assert_eq!(
+                settled_latency(&mut chain),
+                (block + 104, (block + 104) as u32),
+                "{} s response and limiter",
+                secs
+            );
             p.limiter.enabled = false;
             let _ = std::fs::remove_file(path);
         }
@@ -918,14 +1061,22 @@ mod tests {
         let h = FxHandle::new(&p, &r);
         let mut chain = h.new_chain(48000);
         h.load_ir(path.to_str().unwrap()).unwrap();
-        let blocks: Vec<Vec<f32>> = (0..8).map(|k| noise(16384, if k % 2 == 0 { 0.2 } else { 3.0 }, k)).collect();
+        let blocks: Vec<Vec<f32>> = (0..8)
+            .map(|k| noise(16384, if k % 2 == 0 { 0.2 } else { 3.0 }, k))
+            .collect();
         let sizes = [1usize, 64, 441, 480, 1024, 4096, 16384, 7];
         let mut ops = 0;
         let mut p2 = p.clone();
         let tap = h.clone();
         tap.set_spectrum(true, Arc::new(|_| {}));
-        let graphic = crate::dsp::fx::correction::parse(&crate::dsp::fx::correction::tests::graphic_text(|f| (f / 1000.0).log2().sin() * 3.0), "g").unwrap();
-        let parametric = crate::dsp::fx::correction::parse(crate::dsp::fx::correction::tests::PARAMETRIC, "p").unwrap();
+        let graphic = crate::dsp::fx::correction::parse(
+            &crate::dsp::fx::correction::tests::graphic_text(|f| (f / 1000.0).log2().sin() * 3.0),
+            "g",
+        )
+        .unwrap();
+        let parametric =
+            crate::dsp::fx::correction::parse(crate::dsp::fx::correction::tests::PARAMETRIC, "p")
+                .unwrap();
         for round in 0..48 {
             // control-side changes between blocks (these may allocate; they are not counted)
             match round {
@@ -1005,7 +1156,10 @@ mod tests {
         let h = FxHandle::new(&p, &r);
         let mut chain = h.new_chain(48000);
         let c = parse("Preamp: -2 dB\nFilter 1: ON PK Fc 1000 Hz Gain -6 dB Q 4\nFilter 2: ON PK Fc 5000 Hz Gain 3 dB Q 4", "x").unwrap();
-        assert!((sine_gain_db(&mut chain, 1000.0)).abs() < 0.01, "nothing applied yet");
+        assert!(
+            (sine_gain_db(&mut chain, 1000.0)).abs() < 0.01,
+            "nothing applied yet"
+        );
         h.set_correction(Some(&c));
         assert!(h.correction_active());
         // the stage's preamp is -3 dB (the file's -2 dB is not enough for its 3 dB boost)
@@ -1064,7 +1218,8 @@ mod tests {
         for _ in 0..30 {
             let mut buf = vec![0f32; 2 * 4800];
             for i in 0..4800 {
-                let v = (0.5 * (2.0 * std::f64::consts::PI * 1000.0 * t as f64 / 48000.0).sin()) as f32;
+                let v =
+                    (0.5 * (2.0 * std::f64::consts::PI * 1000.0 * t as f64 / 48000.0).sin()) as f32;
                 t += 1;
                 buf[2 * i] = v;
                 buf[2 * i + 1] = v;
@@ -1076,7 +1231,12 @@ mod tests {
         let got = frames.lock().unwrap().clone();
         assert!(!got.is_empty());
         let last = got.last().unwrap();
-        let db: Vec<f64> = last["db"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+        let db: Vec<f64> = last["db"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect();
         assert_eq!(db.len(), crate::dsp::fx::spectrum::BANDS);
         let top = db.iter().cloned().fold(f64::MIN, f64::max);
         assert!((top - (-6.0)).abs() < 1.6, "{}", top); // 0.5 amplitude = -6 dB
@@ -1094,7 +1254,11 @@ mod tests {
         let n = 480;
         let input = noise(n, 0.3, 9);
         let mut report = Vec::new();
-        for case in ["safety limiter only (default)", "all stages, modelled room", "all stages, 2 s stereo impulse response"] {
+        for case in [
+            "safety limiter only (default)",
+            "all stages, modelled room",
+            "all stages, 2 s stereo impulse response",
+        ] {
             let (mut p, mut r) = everything_on();
             if case.starts_with("safety") {
                 p = ProcessingConfig::default();

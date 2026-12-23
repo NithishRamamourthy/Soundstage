@@ -53,7 +53,12 @@ pub struct Histogram {
 
 impl Default for Histogram {
     fn default() -> Self {
-        Histogram { buckets: std::array::from_fn(|_| AtomicU64::new(0)), count: AtomicU64::new(0), sum_ns: AtomicU64::new(0), max_ns: AtomicU64::new(0) }
+        Histogram {
+            buckets: std::array::from_fn(|_| AtomicU64::new(0)),
+            count: AtomicU64::new(0),
+            sum_ns: AtomicU64::new(0),
+            max_ns: AtomicU64::new(0),
+        }
     }
 }
 
@@ -100,15 +105,26 @@ impl Histogram {
     /// Everything recorded since the histogram was made.
     pub fn summary(&self) -> HistSummary {
         let m = self.mark();
-        summarize(&m.counts, m.count, m.sum_ns, Some(self.max_ns.load(Ordering::Relaxed)))
+        summarize(
+            &m.counts,
+            m.count,
+            m.sum_ns,
+            Some(self.max_ns.load(Ordering::Relaxed)),
+        )
     }
 }
 
 /// What was recorded between two marks (the maximum is the upper edge of the highest
 /// bucket used, since the exact maximum of a window is not kept).
 pub fn window_summary(old: &HistMark, new: &HistMark) -> HistSummary {
-    let counts: [u64; BUCKETS] = std::array::from_fn(|i| new.counts[i].saturating_sub(old.counts[i]));
-    summarize(&counts, new.count.saturating_sub(old.count), new.sum_ns.saturating_sub(old.sum_ns), None)
+    let counts: [u64; BUCKETS] =
+        std::array::from_fn(|i| new.counts[i].saturating_sub(old.counts[i]));
+    summarize(
+        &counts,
+        new.count.saturating_sub(old.count),
+        new.sum_ns.saturating_sub(old.sum_ns),
+        None,
+    )
 }
 
 fn summarize(counts: &[u64; BUCKETS], count: u64, sum_ns: u64, max_ns: Option<u64>) -> HistSummary {
@@ -131,7 +147,11 @@ fn summarize(counts: &[u64; BUCKETS], count: u64, sum_ns: u64, max_ns: Option<u6
     };
     HistSummary {
         count,
-        mean_us: if count > 0 { sum_ns as f64 / count as f64 / 1000.0 } else { 0.0 },
+        mean_us: if count > 0 {
+            sum_ns as f64 / count as f64 / 1000.0
+        } else {
+            0.0
+        },
         p50_us: pct(0.50),
         p95_us: pct(0.95),
         p99_us: pct(0.99),
@@ -200,7 +220,12 @@ impl Occupancy {
         if n == 0 {
             None
         } else {
-            Some(OccStats { min: min.min(max), avg: sum as f64 / n as f64, max, samples: n })
+            Some(OccStats {
+                min: min.min(max),
+                avg: sum as f64 / n as f64,
+                max,
+                samples: n,
+            })
         }
     }
 
@@ -210,7 +235,12 @@ impl Occupancy {
             return None;
         }
         let max = self.all_max.load(Ordering::Relaxed);
-        Some(OccStats { min: self.all_min.load(Ordering::Relaxed).min(max), avg: self.all_sum.load(Ordering::Relaxed) as f64 / n as f64, max, samples: n })
+        Some(OccStats {
+            min: self.all_min.load(Ordering::Relaxed).min(max),
+            avg: self.all_sum.load(Ordering::Relaxed) as f64 / n as f64,
+            max,
+            samples: n,
+        })
     }
 }
 
@@ -285,14 +315,21 @@ impl AudioCounters {
     /// Two relaxed stores; real-time safe.
     #[inline]
     pub fn set_dsp_latency(&self, render_frames: f64, processing_frames: usize) {
-        self.render_latency_bits.store((render_frames.max(0.0) as f32).to_bits(), Ordering::Relaxed);
-        self.processing_latency_frames.store(processing_frames.min(u32::MAX as usize) as u32, Ordering::Relaxed);
+        self.render_latency_bits
+            .store((render_frames.max(0.0) as f32).to_bits(), Ordering::Relaxed);
+        self.processing_latency_frames.store(
+            processing_frames.min(u32::MAX as usize) as u32,
+            Ordering::Relaxed,
+        );
     }
 
     /// The renderer's and the chain's delay as last published, in frames.
     pub fn dsp_latency(&self) -> (f64, f64) {
         let render = f32::from_bits(self.render_latency_bits.load(Ordering::Relaxed)) as f64;
-        (if render.is_finite() { render } else { 0.0 }, self.processing_latency_frames.load(Ordering::Relaxed) as f64)
+        (
+            if render.is_finite() { render } else { 0.0 },
+            self.processing_latency_frames.load(Ordering::Relaxed) as f64,
+        )
     }
 
     /// One writer per peak, so a plain read-modify-write is enough.
@@ -306,7 +343,8 @@ impl AudioCounters {
     #[inline]
     pub fn add_clips(&self, clipped: usize) {
         if clipped > 0 {
-            self.clipped_samples.fetch_add(clipped as u64, Ordering::Relaxed);
+            self.clipped_samples
+                .fetch_add(clipped as u64, Ordering::Relaxed);
             self.clip_events.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -384,7 +422,10 @@ pub struct ErrorRecord {
 }
 
 pub fn unix_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// One second of rolled-up measurements.
@@ -449,7 +490,10 @@ impl Monitor {
             self.wake_marks.clear();
             self.last_dsp = (0, 0);
         }
-        let dsp = (c.dsp_ns.load(Ordering::Relaxed), c.dsp_frames.load(Ordering::Relaxed));
+        let dsp = (
+            c.dsp_ns.load(Ordering::Relaxed),
+            c.dsp_frames.load(Ordering::Relaxed),
+        );
         let s = Second {
             occ: c.occupancy.take_window(),
             peak_in: f32::from_bits(c.peak_in.swap(0, Ordering::Relaxed)),
@@ -459,9 +503,21 @@ impl Monitor {
         };
         self.last_dsp = dsp;
         push_bounded(&mut self.seconds, s, WINDOW_SECONDS);
-        push_bounded(&mut self.process_marks, c.process.mark(), WINDOW_SECONDS + 1);
-        push_bounded(&mut self.work_marks, c.render_work.mark(), WINDOW_SECONDS + 1);
-        push_bounded(&mut self.wake_marks, c.render_wake.mark(), WINDOW_SECONDS + 1);
+        push_bounded(
+            &mut self.process_marks,
+            c.process.mark(),
+            WINDOW_SECONDS + 1,
+        );
+        push_bounded(
+            &mut self.work_marks,
+            c.render_work.mark(),
+            WINDOW_SECONDS + 1,
+        );
+        push_bounded(
+            &mut self.wake_marks,
+            c.render_wake.mark(),
+            WINDOW_SECONDS + 1,
+        );
     }
 
     pub fn record_error(&mut self, e: ErrorRecord) {
@@ -486,7 +542,12 @@ impl Monitor {
             weighted += o.avg * o.samples as f64;
             out = Some(match out {
                 None => o,
-                Some(a) => OccStats { min: a.min.min(o.min), max: a.max.max(o.max), avg: 0.0, samples: a.samples + o.samples },
+                Some(a) => OccStats {
+                    min: a.min.min(o.min),
+                    max: a.max.max(o.max),
+                    avg: 0.0,
+                    samples: a.samples + o.samples,
+                },
             });
         }
         out.map(|mut o| {
@@ -496,7 +557,13 @@ impl Monitor {
     }
 
     /// The full diagnostics snapshot. `view` is the live session, if any.
-    pub fn snapshot(&self, state: EngineState, view: Option<&EngineView>, recovery: Value, devices: Value) -> Value {
+    pub fn snapshot(
+        &self,
+        state: EngineState,
+        view: Option<&EngineView>,
+        recovery: Value,
+        devices: Value,
+    ) -> Value {
         let errors: Vec<Value> = self
             .errors
             .iter()
@@ -524,7 +591,9 @@ impl Monitor {
         let out_rate = info.output_rate.max(1) as f64;
         let ms_src = |frames: f64| 1000.0 * frames / src_rate;
         let occ_json = |o: Option<OccStats>| match o {
-            Some(o) => json!({ "minMs": ms_src(o.min as f64), "avgMs": ms_src(o.avg), "maxMs": ms_src(o.max as f64), "samples": o.samples }),
+            Some(o) => {
+                json!({ "minMs": ms_src(o.min as f64), "avgMs": ms_src(o.avg), "maxMs": ms_src(o.max as f64), "samples": o.samples })
+            }
             None => Value::Null,
         };
         let hist_json = |h: HistSummary| json!({ "count": h.count, "meanUs": h.mean_us, "p50Us": h.p50_us, "p95Us": h.p95_us, "p99Us": h.p99_us, "maxUs": h.max_us });
@@ -534,20 +603,47 @@ impl Monitor {
         };
 
         // CPU share of the renderer: time spent rendering over the audio time rendered.
-        let (win_ns, win_frames) = self.seconds.iter().fold((0u64, 0u64), |a, s| (a.0 + s.dsp_ns, a.1 + s.dsp_frames));
-        let share = |ns: u64, frames: u64| if frames == 0 { Value::Null } else { json!(100.0 * (ns as f64 / 1e9) / (frames as f64 / src_rate)) };
-        let total_share = share(c.dsp_ns.load(Ordering::Relaxed), c.dsp_frames.load(Ordering::Relaxed));
+        let (win_ns, win_frames) = self
+            .seconds
+            .iter()
+            .fold((0u64, 0u64), |a, s| (a.0 + s.dsp_ns, a.1 + s.dsp_frames));
+        let share = |ns: u64, frames: u64| {
+            if frames == 0 {
+                Value::Null
+            } else {
+                json!(100.0 * (ns as f64 / 1e9) / (frames as f64 / src_rate))
+            }
+        };
+        let total_share = share(
+            c.dsp_ns.load(Ordering::Relaxed),
+            c.dsp_frames.load(Ordering::Relaxed),
+        );
 
         // Latency: the engine's own part, from measured pieces.
         let window_occ = self.window_occ();
-        let queue_ms = window_occ.map(|o| ms_src(o.avg)).unwrap_or_else(|| ms_src(v.ring.count() as f64));
+        let queue_ms = window_occ
+            .map(|o| ms_src(o.avg))
+            .unwrap_or_else(|| ms_src(v.ring.count() as f64));
         let packet_frames = c.last_packet_frames.load(Ordering::Relaxed) as f64;
-        let packet_ms = if info.demo { 0.0 } else { ms_src(packet_frames) };
+        let packet_ms = if info.demo {
+            0.0
+        } else {
+            ms_src(packet_frames)
+        };
         let output_ms = 1000.0 * c.last_padding_frames.load(Ordering::Relaxed) as f64 / out_rate;
         let (render_frames, processing_frames) = c.dsp_latency();
-        let total = crate::engine::LatencyBreakdown::from_parts(packet_ms, queue_ms, output_ms, processing_frames, render_frames, info.source_rate);
+        let total = crate::engine::LatencyBreakdown::from_parts(
+            packet_ms,
+            queue_ms,
+            output_ms,
+            processing_frames,
+            render_frames,
+            info.source_rate,
+        );
 
-        let (peak_in, peak_out) = self.seconds.iter().fold((0f32, 0f32), |a, s| (a.0.max(s.peak_in), a.1.max(s.peak_out)));
+        let (peak_in, peak_out) = self.seconds.iter().fold((0f32, 0f32), |a, s| {
+            (a.0.max(s.peak_in), a.1.max(s.peak_out))
+        });
         let stream = |s: &Option<StreamInfo>| match s {
             Some(s) => json!({
                 "id": s.id, "name": s.name, "sampleRate": s.format.sample_rate, "channels": s.format.channels,
@@ -649,7 +745,11 @@ mod tests {
             }
             if i >= 4 {
                 let low = bucket_upper_ns(i - 1);
-                assert!((up - low) as f64 <= 0.25 * low as f64 + 1.0, "bucket {} too wide", i);
+                assert!(
+                    (up - low) as f64 <= 0.25 * low as f64 + 1.0,
+                    "bucket {} too wide",
+                    i
+                );
             }
             prev = up;
         }
@@ -666,7 +766,11 @@ mod tests {
         let s = h.summary();
         assert_eq!(s.count, 1000);
         assert!((s.mean_us - 500.5).abs() < 0.01);
-        assert!(s.p50_us >= 500.0 && s.p50_us <= 500.0 * 1.25, "p50 {}", s.p50_us);
+        assert!(
+            s.p50_us >= 500.0 && s.p50_us <= 500.0 * 1.25,
+            "p50 {}",
+            s.p50_us
+        );
         assert!(s.p95_us >= 950.0 && s.p95_us <= 1000.0, "p95 {}", s.p95_us);
         assert!(s.p99_us >= 990.0 && s.p99_us <= 1000.0, "p99 {}", s.p99_us);
         assert_eq!(s.max_us, 1000.0);
@@ -713,7 +817,19 @@ mod tests {
             counters: Arc::new(AudioCounters::new()),
             ring,
             info: SessionInfo {
-                source: Some(StreamInfo { id: "src".into(), name: "Speakers (Virtual Audio Driver)".into(), format: WaveFormat { channels: 8, sample_rate: 48000, bits: 32, valid_bits: 32, block_align: 32, channel_mask: 0x63F, is_float: true } }),
+                source: Some(StreamInfo {
+                    id: "src".into(),
+                    name: "Speakers (Virtual Audio Driver)".into(),
+                    format: WaveFormat {
+                        channels: 8,
+                        sample_rate: 48000,
+                        bits: 32,
+                        valid_bits: 32,
+                        block_align: 32,
+                        channel_mask: 0x63F,
+                        is_float: true,
+                    },
+                }),
                 output: None,
                 source_rate: 48000,
                 output_rate: 48000,
@@ -760,7 +876,14 @@ mod tests {
     fn error_history_is_bounded() {
         let mut m = Monitor::default();
         for i in 0..(ERROR_HISTORY + 10) {
-            m.record_error(ErrorRecord { at_unix_ms: i as u64, session: 1, reason: "other", side: "engine", message: String::new(), hresult: None });
+            m.record_error(ErrorRecord {
+                at_unix_ms: i as u64,
+                session: 1,
+                reason: "other",
+                side: "engine",
+                message: String::new(),
+                hresult: None,
+            });
         }
         assert_eq!(m.errors().count(), ERROR_HISTORY);
         assert_eq!(m.errors().next().unwrap().at_unix_ms, 10);

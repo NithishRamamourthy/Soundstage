@@ -50,9 +50,17 @@ impl fmt::Display for Model {
 /// (which users can rename, and which may carry prefixes such as "LE_"). Spaces, hyphens
 /// and underscores are ignored, so "WH1000XM5" and "wh-1000xm5" match too.
 pub fn detect(name: &str) -> Model {
-    let squashed: String = name.chars().filter(|c| !matches!(c, ' ' | '-' | '_')).flat_map(char::to_uppercase).collect();
+    let squashed: String = name
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '_'))
+        .flat_map(char::to_uppercase)
+        .collect();
     // Longest names first is not needed: the three table models never contain each other.
-    for (key, model) in [("WH1000XM6", Model::Wh1000Xm6), ("WH1000XM5", Model::Wh1000Xm5), ("WH1000XM4", Model::Wh1000Xm4)] {
+    for (key, model) in [
+        ("WH1000XM6", Model::Wh1000Xm6),
+        ("WH1000XM5", Model::Wh1000Xm5),
+        ("WH1000XM4", Model::Wh1000Xm4),
+    ] {
         if let Some(i) = squashed.find(key) {
             // "WH1000XM40" would be another product: the model number must end here.
             let next = squashed[i + key.len()..].chars().next();
@@ -62,7 +70,9 @@ pub fn detect(name: &str) -> Model {
         }
     }
     let upper = name.trim().to_uppercase();
-    let sony_prefix = ["WH-", "WF-", "WI-"].iter().any(|p| upper.starts_with(p) || upper.contains(&format!("_{}", p)));
+    let sony_prefix = ["WH-", "WF-", "WI-"]
+        .iter()
+        .any(|p| upper.starts_with(p) || upper.contains(&format!("_{}", p)));
     if sony_prefix || upper.contains("LINKBUDS") || upper.contains("ULT WEAR") {
         return Model::OtherSony(name.trim().to_string());
     }
@@ -191,7 +201,10 @@ impl Feature {
 
     /// Features the app only reads (no command changes them).
     pub fn read_only(self) -> bool {
-        matches!(self, Feature::Battery | Feature::Codec | Feature::Firmware | Feature::HeadTracking)
+        matches!(
+            self,
+            Feature::Battery | Feature::Codec | Feature::Firmware | Feature::HeadTracking
+        )
     }
 }
 
@@ -255,7 +268,10 @@ mod tests {
         assert_eq!(detect("Nithish's WH-1000XM6"), Model::Wh1000Xm6);
         assert_eq!(detect("WH 1000 XM6"), Model::Wh1000Xm6);
         // Not a table model even though it starts the same way.
-        assert_eq!(detect("WH-1000XM40"), Model::OtherSony("WH-1000XM40".into()));
+        assert_eq!(
+            detect("WH-1000XM40"),
+            Model::OtherSony("WH-1000XM40".into())
+        );
         assert_eq!(detect("WF-1000XM5"), Model::OtherSony("WF-1000XM5".into()));
         assert_eq!(detect("LinkBuds S"), Model::OtherSony("LinkBuds S".into()));
         assert_eq!(detect("ULT WEAR"), Model::OtherSony("ULT WEAR".into()));
@@ -265,10 +281,19 @@ mod tests {
 
     #[test]
     fn the_reported_model_wins_over_the_bluetooth_name() {
-        assert_eq!(identify(Some("WH-1000XM6"), Some("WH-1000XM5")), Model::Wh1000Xm6);
+        assert_eq!(
+            identify(Some("WH-1000XM6"), Some("WH-1000XM5")),
+            Model::Wh1000Xm6
+        );
         assert_eq!(identify(None, Some("WH-1000XM5")), Model::Wh1000Xm5);
-        assert_eq!(identify(Some("garbled"), Some("My headphones WH-1000XM4")), Model::Wh1000Xm4);
-        assert_eq!(identify(Some("WF-1000XM5"), Some("Earbuds")), Model::OtherSony("WF-1000XM5".into()));
+        assert_eq!(
+            identify(Some("garbled"), Some("My headphones WH-1000XM4")),
+            Model::Wh1000Xm4
+        );
+        assert_eq!(
+            identify(Some("WF-1000XM5"), Some("Earbuds")),
+            Model::OtherSony("WF-1000XM5".into())
+        );
         assert_eq!(identify(None, None), Model::Unknown);
     }
 
@@ -281,7 +306,12 @@ mod tests {
             } else {
                 assert_eq!(xm6, CapStatus::Supported, "{:?}", f);
             }
-            for m in [Model::Wh1000Xm5, Model::Wh1000Xm4, Model::Unknown, Model::OtherSony("WF-1000XM5".into())] {
+            for m in [
+                Model::Wh1000Xm5,
+                Model::Wh1000Xm4,
+                Model::Unknown,
+                Model::OtherSony("WF-1000XM5".into()),
+            ] {
                 let (s, reason) = table(&m, f);
                 if f == Feature::FirmwareUpdate {
                     assert_eq!(s, CapStatus::Unsupported);

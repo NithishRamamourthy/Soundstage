@@ -11,7 +11,10 @@
 //! headset answers.
 
 use super::headphones::{NoiseMode as SonyNoise, SonyHeadphones, SonyState, EQ_PRESETS};
-use crate::hal::{DeviceCallbacks, DeviceSnapshot, DeviceSwitch, EqPreset, EqState, HeadphoneDevice, NoiseMode, NoiseState};
+use crate::hal::{
+    DeviceCallbacks, DeviceSnapshot, DeviceSwitch, EqPreset, EqState, HeadphoneDevice, NoiseMode,
+    NoiseState,
+};
 use std::sync::Arc;
 
 /// Sony codec codes as the codec reply reports them.
@@ -83,7 +86,13 @@ pub fn snapshot_of(s: &SonyState) -> DeviceSnapshot {
             preset: s.eq_preset,
             bands: s.eq_bands.clone(),
             centre: s.eq_centre,
-            presets: EQ_PRESETS.iter().map(|(v, n)| EqPreset { value: *v, name: n.to_string() }).collect(),
+            presets: EQ_PRESETS
+                .iter()
+                .map(|(v, n)| EqPreset {
+                    value: *v,
+                    name: n.to_string(),
+                })
+                .collect(),
         },
         speak_to_chat: s.speak_to_chat,
         dsee: s.dsee,
@@ -92,7 +101,16 @@ pub fn snapshot_of(s: &SonyState) -> DeviceSnapshot {
         auto_power_off_options: s.auto_power_off_options.clone(),
         connection_priority: known(s.connection_priority),
         volume: known(s.volume),
-        switches: s.switches.iter().map(|w| DeviceSwitch { slot: w.slot, raw_name: w.name.clone(), name: w.name.as_deref().map(friendly), on: w.on }).collect(),
+        switches: s
+            .switches
+            .iter()
+            .map(|w| DeviceSwitch {
+                slot: w.slot,
+                raw_name: w.name.clone(),
+                name: w.name.as_deref().map(friendly),
+                on: w.on,
+            })
+            .collect(),
     }
 }
 
@@ -109,8 +127,20 @@ impl HeadphoneDevice for SonyHeadphones {
     fn refresh_battery(&self) {
         SonyHeadphones::refresh_battery(self)
     }
-    fn set_noise(&self, mode: NoiseMode, ambient_level: i32, focus_on_voice: bool, auto_ambient: bool) -> bool {
-        SonyHeadphones::set_noise(self, to_sony(mode), ambient_level, focus_on_voice, auto_ambient)
+    fn set_noise(
+        &self,
+        mode: NoiseMode,
+        ambient_level: i32,
+        focus_on_voice: bool,
+        auto_ambient: bool,
+    ) -> bool {
+        SonyHeadphones::set_noise(
+            self,
+            to_sony(mode),
+            ambient_level,
+            focus_on_voice,
+            auto_ambient,
+        )
     }
     fn set_eq_preset(&self, preset: i32) -> bool {
         SonyHeadphones::set_eq_preset(self, preset)
@@ -182,7 +212,11 @@ mod tests {
             noise: SonyNoise::Ambient,
             auto_power_off: 0x11,
             volume: 0,
-            switches: vec![SonySwitch { slot: 0xD2, name: Some("TOUCH_PANEL_SETTING".into()), on: Some(false) }],
+            switches: vec![SonySwitch {
+                slot: 0xD2,
+                name: Some("TOUCH_PANEL_SETTING".into()),
+                on: Some(false),
+            }],
             ..Default::default()
         };
         let snap = snapshot_of(&s);
@@ -193,17 +227,26 @@ mod tests {
         assert_eq!(snap.noise.mode, NoiseMode::Ambient);
         assert_eq!(snap.auto_power_off, Some(0x11));
         assert_eq!(snap.volume, Some(0));
-        assert_eq!(snap.switches[0].name.as_deref(), Some("Touch sensor control panel"));
+        assert_eq!(
+            snap.switches[0].name.as_deref(),
+            Some("Touch sensor control panel")
+        );
         assert!(snap.switch_named("TOUCH_PANEL_SETTING").is_some());
         // An unknown codec code is still "reported", just without a name.
-        let snap = snapshot_of(&SonyState { codec: 0x7F, ..Default::default() });
+        let snap = snapshot_of(&SonyState {
+            codec: 0x7F,
+            ..Default::default()
+        });
         assert!(snap.codec_reported);
         assert_eq!(snap.codec, None);
     }
 
     #[test]
     fn switch_names_are_readable() {
-        assert_eq!(friendly("MULTIPOINT_SETTING"), "Connect to 2 devices at once");
+        assert_eq!(
+            friendly("MULTIPOINT_SETTING"),
+            "Connect to 2 devices at once"
+        );
         assert_eq!(friendly("AUTO_PLAY_SETTING"), "Auto play");
         assert_eq!(friendly(""), "");
     }

@@ -96,7 +96,12 @@ impl SimpleBinaural {
     }
 
     /// The head model following the layout published in `settings.spatial`.
-    pub fn with_settings(sample_rate: u32, layout: SpeakerLayout, head: Arc<dyn HeadProvider>, settings: Arc<RenderSettings>) -> Self {
+    pub fn with_settings(
+        sample_rate: u32,
+        layout: SpeakerLayout,
+        head: Arc<dyn HeadProvider>,
+        settings: Arc<RenderSettings>,
+    ) -> Self {
         let map = ChannelMap::new(&layout);
         let mut r = SimpleBinaural::new(sample_rate, layout, head);
         // Start from the current layout; anything posted earlier is older than it.
@@ -108,7 +113,9 @@ impl SimpleBinaural {
     }
 
     fn apply_layout(&mut self, resolved: &ResolvedLayout) {
-        let Some((map, _)) = self.spatial.as_ref() else { return };
+        let Some((map, _)) = self.spatial.as_ref() else {
+            return;
+        };
         for ch in 0..self.n.min(map.channels()) {
             let p = map.place(ch, resolved);
             self.layout.azimuth[ch] = p.azimuth;
@@ -153,7 +160,13 @@ impl SimpleBinaural {
             if self.layout.is_lfe[sp] {
                 continue;
             }
-            let (hx, hy, hz) = to_head_frame(self.layout.azimuth[sp], self.layout.elevation[sp], yaw, pitch, roll);
+            let (hx, hy, hz) = to_head_frame(
+                self.layout.azimuth[sp],
+                self.layout.elevation[sp],
+                yaw,
+                pitch,
+                roll,
+            );
             let az = hx.atan2(hz);
             let el = hy.clamp(-1.0, 1.0).asin();
             let cos_half_az = (az * 0.5).cos();
@@ -175,13 +188,15 @@ impl SimpleBinaural {
                 };
                 tgt[0] = itd;
                 for t in 1..TAPS {
-                    let echo = PINNA_A[t - 1] * cos_half_az * (PINNA_D[t - 1] * (PI / 2.0 - el)).sin() + PINNA_B[t - 1];
+                    let echo =
+                        PINNA_A[t - 1] * cos_half_az * (PINNA_D[t - 1] * (PI / 2.0 - el)).sin()
+                            + PINNA_B[t - 1];
                     tgt[t] = itd + echo * sr_scale;
                 }
                 let d = k * TAPS;
                 if snap {
-                    for t in 0..TAPS {
-                        self.cur_delay[d + t] = tgt[t];
+                    for (t, &g) in tgt.iter().enumerate() {
+                        self.cur_delay[d + t] = g;
                         self.inc_delay[d + t] = 0.0;
                     }
                     self.b0[k] = b0;
@@ -191,8 +206,8 @@ impl SimpleBinaural {
                     self.ib1[k] = 0.0;
                     self.ia1[k] = 0.0;
                 } else {
-                    for t in 0..TAPS {
-                        self.inc_delay[d + t] = (tgt[t] - self.cur_delay[d + t]) * inv;
+                    for (t, &g) in tgt.iter().enumerate() {
+                        self.inc_delay[d + t] = (g - self.cur_delay[d + t]) * inv;
                     }
                     self.ib0[k] = (b0 - self.b0[k]) * inv;
                     self.ib1[k] = (b1 - self.b1[k]) * inv;
@@ -280,20 +295,33 @@ mod tests {
     use crate::dsp::{FixedHead, Rng};
 
     fn ild(out: &[f32]) -> f64 {
-        let e = |ear: usize| out.chunks(2).skip(500).map(|s| (s[ear] as f64).powi(2)).sum::<f64>().max(1e-30);
+        let e = |ear: usize| {
+            out.chunks(2)
+                .skip(500)
+                .map(|s| (s[ear] as f64).powi(2))
+                .sum::<f64>()
+                .max(1e-30)
+        };
         10.0 * (e(1) / e(0)).log10()
     }
 
     #[test]
     fn latency_is_where_a_front_impulse_arrives() {
         for rate in [44100u32, 48000, 96000] {
-            let mut r = SimpleBinaural::new(rate, SpeakerLayout::single(0.0), Arc::new(FixedHead::default()));
+            let mut r = SimpleBinaural::new(
+                rate,
+                SpeakerLayout::single(0.0),
+                Arc::new(FixedHead::default()),
+            );
             r.pinna_amount = 0.0; // the direct path alone
             let mut impulse = vec![0f32; 2048];
             impulse[0] = 1.0;
             let mut out = vec![0f32; 4096];
             r.process(&impulse, 2048, &mut out);
-            let first = out.chunks(2).position(|f| f[0].abs() > 1e-6 || f[1].abs() > 1e-6).unwrap();
+            let first = out
+                .chunks(2)
+                .position(|f| f[0].abs() > 1e-6 || f[1].abs() > 1e-6)
+                .unwrap();
             let want = r.latency_frames();
             assert!((want - HEAD_RADIUS / SPEED_OF_SOUND * rate as f64).abs() < 1e-9);
             // the fractional delay spreads the impulse over two samples: floor and floor + 1
@@ -304,19 +332,30 @@ mod tests {
     #[test]
     fn follows_the_layout_live() {
         let settings = Arc::new(RenderSettings::default());
-        let mut r = SimpleBinaural::with_settings(48000, SpeakerLayout::from_mask(2, 0x3), Arc::new(FixedHead::default()), settings.clone());
+        let mut r = SimpleBinaural::with_settings(
+            48000,
+            SpeakerLayout::from_mask(2, 0x3),
+            Arc::new(FixedHead::default()),
+            settings.clone(),
+        );
         let mut rng = Rng::new(2);
-        let input: Vec<f32> = (0..9600).flat_map(|_| [(rng.signed() * 0.3) as f32, 0.0]).collect();
+        let input: Vec<f32> = (0..9600)
+            .flat_map(|_| [(rng.signed() * 0.3) as f32, 0.0])
+            .collect();
         let mut out = vec![0f32; 9600];
         r.process(&input[..9600], 4800, &mut out);
         assert!(ild(&out) < -3.0, "FL on the left");
         let mut c = SpatialConfig::for_preset("Stereo").unwrap();
         c.speakers[0].azimuth = 70.0;
-        settings.spatial.publish_layout(c.clone().validated().unwrap().resolve());
+        settings
+            .spatial
+            .publish_layout(c.clone().validated().unwrap().resolve());
         r.process(&input[9600..], 4800, &mut out);
         assert!(ild(&out) > 3.0, "FL moved right");
         c.speakers[0].mute = true;
-        settings.spatial.publish_layout(c.validated().unwrap().resolve());
+        settings
+            .spatial
+            .publish_layout(c.validated().unwrap().resolve());
         r.process(&input[..9600], 4800, &mut out);
         let tail: f64 = out[4000..].iter().map(|v| (*v as f64).powi(2)).sum();
         assert!(tail < 1e-12);
@@ -326,7 +365,11 @@ mod tests {
     #[test]
     fn plain_constructor_is_unchanged() {
         // new() ignores layouts: unity channel gains, the mask's positions.
-        let r = SimpleBinaural::new(48000, SpeakerLayout::from_mask(2, 0x3), Arc::new(FixedHead::default()));
+        let r = SimpleBinaural::new(
+            48000,
+            SpeakerLayout::from_mask(2, 0x3),
+            Arc::new(FixedHead::default()),
+        );
         assert!(r.spatial.is_none() && r.ch_gain.iter().all(|&g| g == 1.0));
         assert_eq!(r.layout.azimuth, vec![-30.0, 30.0]);
     }

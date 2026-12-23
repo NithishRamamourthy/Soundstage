@@ -58,17 +58,32 @@ pub enum Role {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeviceEvent {
-    Added { id: String },
-    Removed { id: String },
-    StateChanged { id: String, state: DeviceState },
-    DefaultChanged { flow: Flow, role: Role, id: Option<String> },
-    FormatChanged { id: String },
+    Added {
+        id: String,
+    },
+    Removed {
+        id: String,
+    },
+    StateChanged {
+        id: String,
+        state: DeviceState,
+    },
+    DefaultChanged {
+        flow: Flow,
+        role: Role,
+        id: Option<String>,
+    },
+    FormatChanged {
+        id: String,
+    },
 }
 
 impl DeviceEvent {
     pub fn id(&self) -> Option<&str> {
         match self {
-            DeviceEvent::Added { id } | DeviceEvent::Removed { id } | DeviceEvent::FormatChanged { id } => Some(id),
+            DeviceEvent::Added { id }
+            | DeviceEvent::Removed { id }
+            | DeviceEvent::FormatChanged { id } => Some(id),
             DeviceEvent::StateChanged { id, .. } => Some(id),
             DeviceEvent::DefaultChanged { id, .. } => id.as_deref(),
         }
@@ -146,9 +161,16 @@ mod imp {
     }
 
     impl IMMNotificationClient_Impl for Client_Impl {
-        fn OnDeviceStateChanged(&self, id: &PCWSTR, state: DEVICE_STATE) -> windows::core::Result<()> {
+        fn OnDeviceStateChanged(
+            &self,
+            id: &PCWSTR,
+            state: DEVICE_STATE,
+        ) -> windows::core::Result<()> {
             if let Some(id) = text(id) {
-                (self.cb)(DeviceEvent::StateChanged { id, state: DeviceState::from_raw(state.0) });
+                (self.cb)(DeviceEvent::StateChanged {
+                    id,
+                    state: DeviceState::from_raw(state.0),
+                });
             }
             Ok(())
         }
@@ -164,7 +186,12 @@ mod imp {
             }
             Ok(())
         }
-        fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, id: &PCWSTR) -> windows::core::Result<()> {
+        fn OnDefaultDeviceChanged(
+            &self,
+            flow: EDataFlow,
+            role: ERole,
+            id: &PCWSTR,
+        ) -> windows::core::Result<()> {
             let flow = if flow == eRender {
                 Flow::Render
             } else if flow == eCapture {
@@ -181,12 +208,22 @@ mod imp {
             } else {
                 Role::Other
             };
-            (self.cb)(DeviceEvent::DefaultChanged { flow, role, id: text(id) });
+            (self.cb)(DeviceEvent::DefaultChanged {
+                flow,
+                role,
+                id: text(id),
+            });
             Ok(())
         }
-        fn OnPropertyValueChanged(&self, id: &PCWSTR, key: &PROPERTYKEY) -> windows::core::Result<()> {
+        fn OnPropertyValueChanged(
+            &self,
+            id: &PCWSTR,
+            key: &PROPERTYKEY,
+        ) -> windows::core::Result<()> {
             // Windows reports many property changes; only the shared-mode format matters.
-            if key.fmtid == PKEY_AudioEngine_DeviceFormat.fmtid && key.pid == PKEY_AudioEngine_DeviceFormat.pid {
+            if key.fmtid == PKEY_AudioEngine_DeviceFormat.fmtid
+                && key.pid == PKEY_AudioEngine_DeviceFormat.pid
+            {
                 if let Some(id) = text(id) {
                     (self.cb)(DeviceEvent::FormatChanged { id });
                 }
@@ -205,10 +242,22 @@ mod imp {
         /// Registers for notifications. The calling thread must have joined COM.
         pub fn start(cb: Callback) -> Result<DeviceWatcher, String> {
             unsafe {
-                let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| format!("device enumerator unavailable ({})", e.message()))?;
+                let enumerator: IMMDeviceEnumerator =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                        .map_err(|e| format!("device enumerator unavailable ({})", e.message()))?;
                 let client: IMMNotificationClient = Client { cb }.into();
-                enumerator.RegisterEndpointNotificationCallback(&client).map_err(|e| format!("could not register for device notifications ({})", e.message()))?;
-                Ok(DeviceWatcher { enumerator: Mta(enumerator), client: Mta(client) })
+                enumerator
+                    .RegisterEndpointNotificationCallback(&client)
+                    .map_err(|e| {
+                        format!(
+                            "could not register for device notifications ({})",
+                            e.message()
+                        )
+                    })?;
+                Ok(DeviceWatcher {
+                    enumerator: Mta(enumerator),
+                    client: Mta(client),
+                })
             }
         }
     }
@@ -216,7 +265,10 @@ mod imp {
     impl Drop for DeviceWatcher {
         fn drop(&mut self) {
             unsafe {
-                let _ = self.enumerator.0.UnregisterEndpointNotificationCallback(&self.client.0);
+                let _ = self
+                    .enumerator
+                    .0
+                    .UnregisterEndpointNotificationCallback(&self.client.0);
             }
         }
     }
@@ -228,7 +280,9 @@ pub struct DeviceWatcher;
 
 #[cfg(not(windows))]
 impl DeviceWatcher {
-    pub fn start(_cb: std::sync::Arc<dyn Fn(DeviceEvent) + Send + Sync>) -> Result<DeviceWatcher, String> {
+    pub fn start(
+        _cb: std::sync::Arc<dyn Fn(DeviceEvent) + Send + Sync>,
+    ) -> Result<DeviceWatcher, String> {
         Err("device notifications need Windows".into())
     }
 }
@@ -250,22 +304,47 @@ mod tests {
     fn which_events_bring_a_device_back_or_take_it_away() {
         let hp = "hp";
         assert!(DeviceEvent::Added { id: hp.into() }.brings_back(hp));
-        assert!(DeviceEvent::StateChanged { id: hp.into(), state: DeviceState::Active }.brings_back(hp));
-        assert!(!DeviceEvent::StateChanged { id: hp.into(), state: DeviceState::Unplugged }.brings_back(hp));
-        assert!(DeviceEvent::StateChanged { id: hp.into(), state: DeviceState::Unplugged }.takes_away(hp));
+        assert!(DeviceEvent::StateChanged {
+            id: hp.into(),
+            state: DeviceState::Active
+        }
+        .brings_back(hp));
+        assert!(!DeviceEvent::StateChanged {
+            id: hp.into(),
+            state: DeviceState::Unplugged
+        }
+        .brings_back(hp));
+        assert!(DeviceEvent::StateChanged {
+            id: hp.into(),
+            state: DeviceState::Unplugged
+        }
+        .takes_away(hp));
         assert!(DeviceEvent::Removed { id: hp.into() }.takes_away(hp));
         assert!(!DeviceEvent::Added { id: "other".into() }.brings_back(hp));
         assert!(DeviceEvent::FormatChanged { id: hp.into() }.brings_back(hp));
-        let d = DeviceEvent::DefaultChanged { flow: Flow::Render, role: Role::Multimedia, id: Some(hp.into()) };
+        let d = DeviceEvent::DefaultChanged {
+            flow: Flow::Render,
+            role: Role::Multimedia,
+            id: Some(hp.into()),
+        };
         assert!(!d.brings_back(hp) && !d.takes_away(hp));
     }
 
     #[test]
     fn events_describe_themselves() {
-        let v = DeviceEvent::StateChanged { id: "x".into(), state: DeviceState::Disabled }.to_json();
+        let v = DeviceEvent::StateChanged {
+            id: "x".into(),
+            state: DeviceState::Disabled,
+        }
+        .to_json();
         assert_eq!(v["kind"], "stateChanged");
         assert_eq!(v["state"], "disabled");
-        let v = DeviceEvent::DefaultChanged { flow: Flow::Render, role: Role::Console, id: None }.to_json();
+        let v = DeviceEvent::DefaultChanged {
+            flow: Flow::Render,
+            role: Role::Console,
+            id: None,
+        }
+        .to_json();
         assert_eq!(v["flow"], "render");
         assert_eq!(v["id"], Value::Null);
     }
