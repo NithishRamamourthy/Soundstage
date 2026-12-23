@@ -383,12 +383,16 @@ fn open_release(app: AppHandle, url: String) -> Result<(), String> {
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
-/// Opens Windows' own sound settings: "sound" for the Settings app, "surround" for the
-/// classic Sound panel, which is the only place to pick a 5.1 or 7.1 speaker layout.
+/// Opens Windows' own sound settings: "sound" for the Settings app, "appsVolume" for its
+/// volume mixer page (where an app's output device is chosen; the App mixer's placement
+/// guide opens it), "surround" for the classic Sound panel, which is the only place to pick
+/// a 5.1 or 7.1 speaker layout. Only these fixed pages: nothing from the window reaches
+/// the opener.
 #[tauri::command]
 fn open_sound_settings(which: String) -> Result<(), String> {
     match which.as_str() {
         "sound" => tauri_plugin_opener::open_url("ms-settings:sound", None::<&str>).map_err(|e| e.to_string()),
+        "appsVolume" => tauri_plugin_opener::open_url("ms-settings:apps-volume", None::<&str>).map_err(|e| e.to_string()),
         "surround" => std::process::Command::new("control.exe")
             .arg("mmsys.cpl,,0")
             .spawn()

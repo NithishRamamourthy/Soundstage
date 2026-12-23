@@ -1,5 +1,5 @@
-// Browser preview only: made-up engine answers for the speakers, eq, room, hrtf and devices
-// pages and the Calibration page's headphone correction,
+// Browser preview only: made-up engine answers for the speakers, eq, room, hrtf, devices and
+// mixer pages and the Calibration page's headphone correction,
 // so their design can be worked on in a plain browser without Windows or the engine.
 // Nothing here runs inside the Soundstage app: it registers only when bridge.js runs its
 // preview (window.Bridge.preview === true) and offers the preview hooks
@@ -458,4 +458,105 @@
   R["correction.clear"] = (a) => { const id = hpcTarget(a); if (!hpc.corrections[id]) refuse("not_found", "There is no correction for the " + id + "."); delete hpc.corrections[id]; return hpcReply(); };
   R["correction.compare"] = (a) => { hpc.compare = !!a.on; return hpcReply(); };
   B.on("headphones", () => setTimeout(() => emit("correction", hpcData()), 20));
+  // ------------------------------------------------------------ mixer.*
+  // A few made-up apps for the App mixer page, so its placement guide can be seen in both
+  // states: Forza Horizon 5 is spatialised separately but still plays to the capture device
+  // ("Still heard in the main mix"), Spotify already plays to a spare virtual device
+  // ("Done"). Turning on "Spatialise separately" for another app opens the guide; its
+  // "Open Windows volume mixer" button pretends, four seconds later, that the user moved
+  // every app still heard twice to the suggested device. ?routes=none (bridge.js) leaves
+  // out the spare device. Field names as the engine's `mixer` event (docs/app-mixer.md).
+  const mixDevices = Array.isArray(B.previewDevices) ? B.previewDevices : [];
+  const mixIds = B.previewDeviceIds || { output: null, source: null };
+  const hasSpare = mixDevices.some((d) => d.id === "vad");
+  const MIX_GROUPS = [["Gaming", 0, 0, 2, 0, 60], ["Communication", 0, 10, 1.5, 0, 20], ["Music", 0, 0, 2.5, 0, 60], ["Browser", 0, 0, 2, 0, 40]]
+    .map(([name, azimuth, elevation, distance, gainDb, width]) => ({ name, azimuth, elevation, distance, gainDb, width, spatialise: false }));
+  const MIX_RULES = [["discord.exe", "Communication"], ["spotify.exe", "Music"], ["firefox.exe", "Browser"], ["forzahorizon5.exe", "Gaming"]].map(([exe, group]) => ({ exe, group }));
+  const mixApps = [
+    { pid: 7720, exe: "ForzaHorizon5", name: "Forza Horizon 5", group: "Gaming", spatialise: true, device: "steam", playing: true, peak: 0.55, volume: 1, muted: false, azimuth: 0 },
+    { pid: 5120, exe: "Discord", name: "Discord", group: "Communication", spatialise: false, device: "steam", playing: true, peak: 0.3, volume: 0.8, muted: false, azimuth: 0 },
+    { pid: 9932, exe: "Spotify", name: "Spotify", group: "Music", spatialise: hasSpare, device: hasSpare ? "vad" : "steam", playing: true, peak: 0.4, volume: 0.7, muted: false, azimuth: -30 },
+    { pid: 4410, exe: "firefox", name: "Firefox", group: "Browser", spatialise: false, device: "steam", playing: false, peak: 0, volume: 1, muted: false, azimuth: 0 },
+  ];
+  let mixLive = false;
+  B.on("state", (st) => { mixLive = !!(st && st.isOn && !st.testing); });
+  const roleOf = (id) => id === mixIds.source ? "capture" : (id === mixIds.output ? "headphones" : "other");
+  const devName = (id) => (mixDevices.find((d) => d.id === id) || { name: id }).name;
+  const groupOf = (name) => MIX_GROUPS.find((g) => g.name === name) || MIX_GROUPS[0];
+  const placementOf = (a) => { const g = groupOf(a.group); return { group: a.group, spatialise: a.spatialise, azimuth: a.azimuth, elevation: g.elevation, distance: g.distance, gainDb: 0, width: g.width, mute: false }; };
+  function mixAppJson(a, i) {
+    const role = roleOf(a.device);
+    const mainMix = !a.playing ? { state: "unknown", via: null, device: null }
+      : (role === "other" ? { state: "clear", via: null, device: devName(a.device) } : { state: "heard", via: role, device: null });
+    const sepState = a.spatialise ? (mixLive ? "running" : "waiting") : "off";
+    let routing;
+    if (a.spatialise && !mixLive) routing = { code: "separateWaiting", message: "Turn spatial audio on to hear this app at its own position." };
+    else if (a.spatialise && mainMix.state === "heard") routing = { code: "separateDouble", message: "Spatialised separately, but the app also plays to the capture device, so it is heard twice. In Windows' volume mixer, set this app's output to another device that nobody listens to." };
+    else if (a.spatialise) routing = { code: "separate", message: "Spatialised separately at its own position." };
+    else if (role === "capture") routing = mixLive ? { code: "main", message: "In the spatial mix (plays to the capture device)." } : { code: "mainIdle", message: "Plays to the capture device; spatial audio is off." };
+    else routing = { code: "other", message: "Plays to another device, not through Soundstage." };
+    const peak = a.playing ? clamp(a.peak + (Math.random() - 0.5) * 0.2, 0, 1) : 0;
+    const key = "preview" + a.pid;
+    return {
+      pid: a.pid, exe: a.exe, name: a.name, icon: null, system: false, own: false, state: a.playing ? "active" : "inactive",
+      peak, volume: a.volume, muted: a.muted, sessionKey: key,
+      sessions: [{ key, state: a.playing ? "active" : "inactive", device: devName(a.device), deviceRole: role, peak, volume: a.volume, muted: a.muted }],
+      group: a.group, groupOverride: null, solo: false, soloMuted: false, canSolo: true, canSeparate: true,
+      routing, mainMix,
+      separate: { enabled: a.spatialise, state: sepState, message: sepState === "waiting" ? routing.message : null,
+        stream: sepState === "running" ? { slot: i, rate: 48000, capturePeak: peak, mixPeak: peak * 0.8, underruns: 0, overflowFrames: 0, skippedFrames: 0, capturedFrames: 480000 } : null },
+      placement: placementOf(a),
+    };
+  }
+  function mixData() {
+    const inUse = mixApps.filter((a) => a.spatialise && mixLive).length;
+    return {
+      available: true, reason: null, live: mixLive,
+      captureDevice: devName(mixIds.source), headphonesDevice: devName(mixIds.output), solo: null, soloPending: 0,
+      outputs: mixDevices.map((d) => ({ name: d.name, role: roleOf(d.id), virtual: /Steam Streaming Speakers|Virtual Audio Driver|Voicemeeter|Virtual/i.test(d.name),
+        playing: mixApps.filter((a) => a.playing && a.device === d.id).map((a) => ({ pid: a.pid, name: a.name })) })),
+      processLoopback: { supported: true, reason: null, build: 22631, minBuild: 20348, maxSources: 4, inUse, sessionRate: mixLive ? 48000 : 0 },
+      apps: mixApps.map(mixAppJson),
+      config: { groups: copy(MIX_GROUPS), rules: copy(MIX_RULES), apps: mixApps.filter((a) => a.spatialise).map((a) => ({ exe: a.exe.toLowerCase() + ".exe", group: null, spatialise: true })), soloPending: false },
+      scannedMsAgo: 120,
+    };
+  }
+  let mixTimer = null;
+  const emitMixer = () => setTimeout(() => emit("mixer", mixData()), 10);
+  const mixApp = (a) => mixApps.find((x) => x.exe.toLowerCase() === String(a.exe || "").replace(/\.exe$/i, "").toLowerCase()) || refuse("not_found", "No app by that name has an audio session.");
+  const mixPid = (a) => mixApps.find((x) => x.pid === a.pid || ("preview" + x.pid) === a.sessionKey) || refuse("not_found", "No such app or session.");
+  R["mixer.list"] = () => mixData();
+  R["mixer.subscribe"] = (a) => {
+    if (typeof a.on !== "boolean") refuse("invalid_argument", "\"on\" must be true or false.");
+    if (mixTimer) { clearInterval(mixTimer); mixTimer = null; }
+    // The engine sends about five a second; once a second is plenty for the design.
+    if (a.on) { mixTimer = setInterval(() => emit("mixer", mixData()), 1000); emitMixer(); }
+    return { on: a.on, ttlSec: 60, intervalMs: 190 };
+  };
+  R["mixer.setApp"] = (a) => {
+    const app = mixApp(a);
+    if (typeof a.spatialise === "boolean") app.spatialise = a.spatialise;
+    if (a.spatialise === null) app.spatialise = false;
+    if (typeof a.azimuth === "number") app.azimuth = clamp(a.azimuth, -180, 180);
+    if (typeof a.group === "string" && a.group) app.group = groupOf(a.group).name;
+    emitMixer();
+    return { exe: app.exe.toLowerCase(), placement: placementOf(app) };
+  };
+  R["mixer.setVolume"] = (a) => { const app = mixPid(a); app.volume = clamp(Number(a.volume) || 0, 0, 1); emitMixer(); return { sessions: 1, errors: [] }; };
+  R["mixer.setMute"] = (a) => { const app = mixPid(a); app.muted = !!a.mute; emitMixer(); return { sessions: 1, errors: [] }; };
+  R["mixer.setSolo"] = notInPreview;
+  R["mixer.setGroup"] = notInPreview;
+  R["mixer.removeGroup"] = notInPreview;
+  R["mixer.setRule"] = notInPreview;
+  // "Open Windows volume mixer": the user moves every app still heard twice to the spare
+  // virtual device (if there is one), as the guide tells them to.
+  if (typeof B.setPreviewSettingsHook === "function") {
+    B.setPreviewSettingsHook((which) => {
+      if (which !== "appsVolume" || !hasSpare) return;
+      setTimeout(() => {
+        for (const a of mixApps) if (a.spatialise && roleOf(a.device) !== "other") a.device = "vad";
+        emit("mixer", mixData());
+      }, 4000);
+    });
+  }
 })();
