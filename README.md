@@ -11,12 +11,6 @@ speakers fixed in the room as you turn your head.
 
 > Unofficial. Not affiliated with, endorsed by, or supported by Sony.
 
-> **Testing status:** everything below passes the automated self-tests, unit tests (330 in the
-> Rust engine, 70 in the classic engine) and the cross-engine conformance suite, which run
-> without audio hardware. The project has not yet run its
-> [hardware test procedure](docs/hardware-testing.md) on real headphones, so audio, Bluetooth
-> and head-tracking features are labelled *hardware testing pending*.
-
 ![Soundstage 0.7.0 dashboard](docs/screenshots/dashboard.png)
 
 | | |
@@ -57,70 +51,52 @@ and a virtual playback device.
 
 ## Features
 
-Status labels: **Tested offline** = implemented and covered by automated tests that run
-without hardware; **Hardware testing pending** = implemented, waiting for the manual
-procedure; **Experimental** = works in part, with documented limits; **Estimate** = a
-calculated figure, not a measurement; **Not implemented**.
-
 **Spatial audio** ([spatial-audio.md](docs/spatial-audio.md))
 
-| Feature | Status |
-|---|---|
-| Binaural rendering of stereo, 5.1, 7.1 and 7.1.4 with measured ear responses (minimum-phase filters with a separate fractional interaural delay, so directions between measurements keep their treble) | Tested offline; hardware testing pending |
-| Speaker layouts: Auto, Stereo, Quadraphonic, 5.1, 7.1, 7.1.4 or Custom, each speaker with its own direction, height, distance, level, mute and solo, edited in an interactive 3D view | Tested offline; hardware testing pending |
-| Distance cues: level, air absorption, optional near-field boost and travel delay | Tested offline |
-| 40 ear profiles: MIT KEMAR built in, all 20 from SADIE II, 10 from HUTUBS (the FABIAN dummy head and listeners across head sizes) and 9 from the Viking dataset (one KEMAR head with different ears); grouped with a short "Recommended to start" set of dummy heads; search, filter, sort by head size, compare, preview, import and export your own; switch without stopping audio ([hrtf-library.md](docs/hrtf-library.md)) | Tested offline; hardware testing pending |
-| **Match direct sound**: corrects the spatial mix's tone and level toward plain playback (self-test: worst octave band 5.2 dB without it, 1.9 dB with it) | Tested offline |
-| Simple structural head model as an alternative renderer | Tested offline |
-| Two engines, one switch (Settings → Audio engine); the classic engine takes over if the Rust one cannot start or keeps stopping | Hardware testing pending |
+- Binaural rendering of stereo, 5.1, 7.1 and 7.1.4 with measured ear responses (minimum-phase filters with a separate fractional interaural delay, so directions between measurements keep their treble)
+- Speaker layouts: Auto, Stereo, Quadraphonic, 5.1, 7.1, 7.1.4 or Custom, each speaker with its own direction, height, distance, level, mute and solo, edited in an interactive 3D view
+- Distance cues: level, air absorption, optional near-field boost and travel delay
+- 40 ear profiles: MIT KEMAR built in, all 20 from SADIE II, 10 from HUTUBS (the FABIAN dummy head and listeners across head sizes) and 9 from the Viking dataset (one KEMAR head with different ears); grouped with a short "Recommended to start" set of dummy heads; search, filter, sort by head size, compare, preview, import and export your own; switch without stopping audio ([hrtf-library.md](docs/hrtf-library.md))
+- **Match direct sound**: corrects the spatial mix's tone and level toward plain playback (self-test: worst octave band 5.2 dB without it, 1.9 dB with it)
+- Simple structural head model as an alternative renderer
+- Two engines, one switch (Settings → Audio engine); the classic engine takes over if the Rust one cannot start or keeps stopping
 
 **Soundstage EQ, processing and room** ([dsp-and-room.md](docs/dsp-and-room.md))
 
-| Feature | Status |
-|---|---|
-| Soundstage EQ: up to 16 parametric bands or a 10-band graphic EQ, presets and your own, import and export, a live spectrum analyser (separate from the headphones' own EQ) | Tested offline; hardware testing pending |
-| Compressor, look-ahead limiter, loudness levelling (approximate), bass management, crossfeed, stereo width, balance, mono; a safety limiter always guards against clipping | Tested offline; hardware testing pending |
-| Room acoustics: Classic (the built-in room amount), Studio, Living room, Cinema, Concert hall, Small room, Large room, Neutral or Custom, with A/B compare | Tested offline; hardware testing pending |
-| Your own room recordings (impulse responses, WAV, up to 10 s) | Tested offline; hardware testing pending |
+- Soundstage EQ: up to 16 parametric bands or a 10-band graphic EQ, presets and your own, import and export, a live spectrum analyser (separate from the headphones' own EQ)
+- Compressor, look-ahead limiter, loudness levelling (approximate), bass management, crossfeed, stereo width, balance, mono; a safety limiter always guards against clipping
+- Room acoustics: Classic (the built-in room amount), Studio, Living room, Cinema, Concert hall, Small room, Large room, Neutral or Custom, with A/B compare
+- Your own room recordings (impulse responses, WAV, up to 10 s)
 
 **Head tracking** ([head-tracking.md](docs/head-tracking.md))
 
-| Feature | Status |
-|---|---|
-| Live tracking from the headphone's own motion sensor, with prediction that doesn't overshoot when you stop, auto recentre and Recentre | Hardware testing pending |
-| Sensor status, update rate and rejected readings; smooth recovery after the sensor drops out | Tested offline; hardware testing pending |
-| Relaxed / Default / Fast presets, sensitivity, smoothing, prediction strength, inverted axes, yaw-only mode | Tested offline |
+- Live tracking from the headphone's own motion sensor, with prediction that doesn't overshoot when you stop, auto recentre and Recentre
+- Sensor status, update rate and rejected readings; smooth recovery after the sensor drops out
+- Relaxed / Default / Fast presets, sensitivity, smoothing, prediction strength, inverted axes, yaw-only mode
 
 **App mixer** ([app-mixer.md](docs/app-mixer.md))
 
-| Feature | Status |
-|---|---|
-| Every app playing audio, with a live meter, volume, mute and solo | Hardware testing pending |
-| App groups (Gaming, Communication, Music, Browser or your own) with rules that sort apps into them | Tested offline |
-| Place an app at its own position in 3D, captured on its own (Windows 11 build 20348 or later), with the same Soundstage EQ, dynamics and room as the main mix | Experimental; hardware testing pending |
+- Every app playing audio, with a live meter, volume, mute and solo
+- App groups (Gaming, Communication, Music, Browser or your own) with rules that sort apps into them
+- Place an app at its own position in 3D (experimental), captured on its own (Windows 11 build 20348 or later), with the same Soundstage EQ, dynamics and room as the main mix
 
 **Reliability and diagnostics** ([engine-diagnostics.md](docs/engine-diagnostics.md))
 
-| Feature | Status |
-|---|---|
-| Recovers by itself when the headphones, the virtual device or Windows audio go away and come back | Recovery logic tested offline; hardware testing pending |
-| Any 16, 24 or 32-bit device at any sample rate, with explicit channel mapping | Tested offline; hardware testing pending |
-| Delay modes Lowest / Balanced / Safest; the queue grows after dropouts and shrinks back when stable; custom sizes | Tested offline; hardware testing pending |
-| Soundstage's own delay on Lowest: about 30 ms before Bluetooth adds its own | Estimate, not yet measured |
-| Diagnostics page: real processing times, CPU share, queue levels, dropouts, clipping, device and error history, a troubleshooting helper and a report you can review and save | Tested offline; hardware testing pending |
-| Test sound that visits every speaker of a surround source; Direct compare | Hardware testing pending |
-| Makes the virtual device the Windows output while spatial audio is on and switches back afterwards | Hardware testing pending |
+- Recovers by itself when the headphones, the virtual device or Windows audio go away and come back
+- Any 16, 24 or 32-bit device at any sample rate, with explicit channel mapping
+- Delay modes Lowest / Balanced / Safest; the queue grows after dropouts and shrinks back when stable; custom sizes
+- Soundstage's own delay on Lowest: an estimated 30 ms before Bluetooth adds its own
+- Diagnostics page: real processing times, CPU share, queue levels, dropouts, clipping, device and error history, a troubleshooting helper and a report you can review and save
+- Test sound that visits every speaker of a surround source; Direct compare
+- Makes the virtual device the Windows output while spatial audio is on and switches back afterwards
 
 **Headphones and devices** ([hardware-abstraction.md](docs/hardware-abstraction.md), [compatibility.md](docs/compatibility.md))
 
-| Feature | Status |
-|---|---|
-| Battery, charging, model, firmware, codec; battery alerts at levels you choose | Hardware testing pending |
-| Noise cancelling / ambient / off, ambient level, auto ambient level, focus on voice | Hardware testing pending |
-| Headphone equaliser (ten bands, presets), speak-to-chat, DSEE Extreme, pause when taken off, touch panel and other switches, connection priority, auto power off, headphone volume, power off (asks first) | Hardware testing pending |
-| A feature table for each model: WH-1000XM6 supported; WH-1000XM5 and WH-1000XM4 controls marked "not verified" and off unless you turn on *Allow unverified controls* | Tested offline |
-| Presets per headphone; choosing between several paired headphones | Hardware testing pending |
-| Multipoint switching, touch-control customisation, firmware updates | Not implemented |
+- Battery, charging, model, firmware, codec; battery alerts at levels you choose
+- Noise cancelling / ambient / off, ambient level, auto ambient level, focus on voice
+- Headphone equaliser (ten bands, presets), speak-to-chat, DSEE Extreme, pause when taken off, touch panel and other switches, connection priority, auto power off, headphone volume, power off (asks first)
+- A feature table for each model: WH-1000XM6 supported; WH-1000XM5 and WH-1000XM4 controls marked "not verified" and off unless you turn on *Allow unverified controls*
+- Presets per headphone; choosing between several paired headphones
 
 ![Headphone controls](docs/screenshots/headphones.png)
 
@@ -128,21 +104,17 @@ calculated figure, not a measurement; **Not implemented**.
 
 ![Calibration](docs/screenshots/calibration.png)
 
-| Feature | Status |
-|---|---|
-| A blind listening test that compares ear profiles, scores how well you placed sounds (with confidence ranges) and suggests one only when the results are clear; history kept | Scoring tested offline; hardware testing pending |
-| Headphone correction per model (WH-1000XM4, XM5, XM6): picked from the headphones in use or chosen by hand, its own stage before the limiters, quick A/B, notes when the noise control mode does not match. No measurement data is built in (none found is licensed for redistribution): import a ParametricEQ, FixedBandEQ or GraphicEQ file you obtained, or use the Soundstage EQ | Tested offline; hardware testing pending |
-| *Use Soundstage defaults*: one switch for the default ear profile, room and processing with no headphone correction, keeping every choice you made for when you switch it off; the ear profile, EQ and correction also switch on their own | Tested offline; hardware testing pending |
+- A blind listening test that compares ear profiles, scores how well you placed sounds (with confidence ranges) and suggests one only when the results are clear; history kept
+- Headphone correction per model (WH-1000XM4, XM5, XM6): picked from the headphones in use or chosen by hand, its own stage before the limiters, quick A/B, notes when the noise control mode does not match. No measurement data is built in (none found is licensed for redistribution): import a ParametricEQ, FixedBandEQ or GraphicEQ file you obtained, or use the Soundstage EQ
+- *Use Soundstage defaults*: one switch for the default ear profile, room and processing with no headphone correction, keeping every choice you made for when you switch it off; the ear profile, EQ and correction also switch on their own
 
 It helps you choose among the installed profiles; it does not create a personal HRTF.
 
 **Profiles** ([configuration.md](docs/configuration.md))
 
-| Feature | Status |
-|---|---|
-| Gaming, Music, Movies, Communication, General or your own: create, apply, duplicate, rename, delete, import, export | Tested offline |
-| Versioned settings with automatic, backed-up upgrades; both engines keep each other's settings | Tested offline |
-| Switching profiles automatically when an app starts | Not implemented |
+- Gaming, Music, Movies, Communication, General or your own: create, apply, duplicate, rename, delete, import, export
+- Versioned settings with automatic, backed-up upgrades; both engines keep each other's settings
+- Switches profile automatically when an app you choose starts playing, and back when it goes quiet
 
 **Desktop app** ([user-interface.md](docs/user-interface.md))
 
