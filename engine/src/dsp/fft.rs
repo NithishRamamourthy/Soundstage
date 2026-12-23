@@ -158,8 +158,8 @@ impl FftPlan {
     pub fn process(&self, a: &mut [C32], inverse: bool) {
         let n = self.n;
         let a = &mut a[..n];
-        for i in 0..n {
-            let j = self.bitrev[i] as usize;
+        for (i, &r) in self.bitrev.iter().enumerate().take(n) {
+            let j = r as usize;
             if i < j {
                 a.swap(i, j);
             }
