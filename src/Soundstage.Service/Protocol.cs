@@ -34,6 +34,7 @@ static class Protocol
         "settings.schema",
         "headphones",
         "sound.defaults",
+        "output.switchBack",
     };
 
     static readonly object Gate = new();
@@ -292,6 +293,7 @@ static class Protocol
         "setSetting" => new[] { ("key", Ty.Str, true), ("value", Ty.Scalar, true) },
         "defaults.get" => NoArgs,
         "defaults.set" => new[] { ("enabled", Ty.Bool, true) },
+        "output.switchBack" or "output.keep" => NoArgs,
         "hp.connect" or "hp.toggleNoise" or "hp.powerOff" => NoArgs,
         "hp.noise" => new[] { ("mode", Ty.Str, false), ("ambientLevel", Ty.Num, false), ("focusOnVoice", Ty.Bool, false), ("autoAmbient", Ty.Bool, false) },
         "hp.setNoiseMode" => new[] { ("mode", Ty.Str, true) },
