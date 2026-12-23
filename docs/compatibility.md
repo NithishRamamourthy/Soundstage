@@ -39,8 +39,11 @@ Notes:
   LINKBUDS or ULT WEAR. With several paired, the Devices page chooses which one to control
   (default: the first connected). The automatic output choice prefers devices named WH-1000X
   or WF-1000X.
-- Controls the model does not report, or that are not verified on it, are shown as
-  unavailable with the reason; values come from the headphones, not from assumptions.
+- Controls the model does not report are hidden. Controls not verified on it are greyed out
+  on the Headphones page with the reason and a link to *Allow unverified controls*, and both
+  engines refuse to send them (error code `unverified_control`) until that is turned on;
+  once it is, they carry a "not verified" mark. Values come from the headphones, not from
+  assumptions.
 - The calibration listening test ([calibration.md](calibration.md)) works with any headphones;
   it compares installed ear profiles and does not depend on the control channel.
 

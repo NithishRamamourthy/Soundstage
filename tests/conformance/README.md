@@ -37,6 +37,7 @@ compares their figures line by line:
 | 7.1 render with room, output peak | parity | 0.1 |
 | Number and names of ear profiles | contract | exact |
 | Per profile: right-source level, front/back difference | parity | 0.5 dB / 1.0 dB |
+| Headphone control gate: every `hp.*` control command on WH-1000XM6, WH-1000XM5, WH-1000XM4, WF-1000XM5 and an unknown model, with *Allow unverified controls* off and on (`ok` or the refusal's error code) | contract | identical lines |
 
 The largest gaps measured on 2026-12-19 were 0.1 dB (head model ILD), 0.2 dB (measured
 ILD, timbre bands, profile levels), 0.4 dB (profile front/back) and 0.5 dB (one tone
@@ -113,7 +114,8 @@ that value: both engines run commands in order on one command thread.
 - **Layouts**: only the 7.1 layout is compared across engines (through the self-tests).
   Other masks are covered per engine: `src/Soundstage.Tests` for C#.
 - **Not exercised**: `fixTracker` (the classic engine would try to start its bundled
-  Windows tracker), `hp.*` headphone commands (need a connected headset), `selectOutput`
+  Windows tracker), `hp.*` headphone commands (need a connected headset; the model check
+  that decides whether one is sent is compared through the self-tests), `selectOutput`
   and `selectSource` (need devices), and the update check (`CheckForUpdates` stays `false`
   so neither engine contacts GitHub).
 - **Unknown settings keys**: both engines drop keys they do not know when they save
