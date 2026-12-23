@@ -99,5 +99,37 @@ ok(pv.R["devices.list"]().capabilities.find((c) => c.id === "headTracking").stat
 pv = previewFor("WF-1000XM5", true);
 ok(HA.forFeature(pv.R["devices.list"](), "noiseControl").state === "unverified" && pv.R["devices.list"]().modelInTable === false, "preview model not in table, allowed: marked");
 ok(pv.R["devices.list"]().capabilities.find((c) => c.id === "firmwareUpdate").status === "unsupported", "preview: firmware update never offered");
+// Ear profile grouping (ear-groups.js) and the preview's profile lists.
+vm.runInContext(fs.readFileSync(path.join(ui, "ear-groups.js"), "utf8"), ctxv);
+const EG = win.EarGroups;
+const ears = [
+  { id: "mit-kemar", name: "KEMAR dummy head (MIT)", dataset: "MIT KEMAR (diffuse-field equalized)", origin: "builtIn", itdUs: 709 },
+  { id: "sadie-d1", name: "KEMAR dummy head (SADIE)", dataset: "SADIE II", origin: "bundled", itdUs: 789 },
+  { id: "sadie-d2", name: "Neumann KU 100 dummy head", dataset: "SADIE II", origin: "bundled", recommended: true, itdUs: 719 },
+  { id: "sadie-h3", name: "Listener 3", dataset: "SADIE II", origin: "bundled", itdUs: 766 },
+  { id: "hutubs-pp1", name: "FABIAN dummy head (HUTUBS)", dataset: "HUTUBS", origin: "bundled", recommended: true, itdUs: 690 },
+  { id: "hutubs-pp9", name: "HUTUBS listener 9", dataset: "HUTUBS", origin: "bundled", itdUs: 600 },
+  { id: "viking-t", name: "KEMAR, large pinnae (Viking)", dataset: "Viking v2", origin: "bundled", recommended: true, itdUs: 700 },
+  { id: "user-me", name: "Me", dataset: "SADIE II", origin: "user" },
+];
+const groups = EG.group(ears);
+ok(groups[0].label === "Recommended to start" && groups[0].items.map((p) => p.id).join() === "mit-kemar,sadie-d2,hutubs-pp1,viking-t", "recommended group first, built-in included, list order");
+ok(groups.map((g) => g.label).join("|") === "Recommended to start|SADIE II|HUTUBS|Your profiles", "then datasets in list order, user profiles last");
+ok(EG.order(ears).length === ears.length && new Set(EG.order(ears).map((p) => p.id)).size === ears.length, "every profile appears once");
+ok(EG.group([{ id: "mit-kemar", name: "KEMAR" }, { id: "x", name: "X" }]).map((g) => g.label).join("|") === "Recommended to start|Other", "older engine without metadata: built-in recommended, rest under Other");
+ok(EG.group(null).length === 0 && EG.order(undefined).length === 0, "no list: no groups");
+ok(EG.topPick(ears, "sadie-h3", 4).join() === "sadie-h3,mit-kemar,sadie-d2,hutubs-pp1", "top 4: current, then recommended");
+ok(EG.topPick(ears, "viking-t", 4).join() === "viking-t,mit-kemar,sadie-d2,hutubs-pp1", "top 4 with a recommended current profile");
+ok(EG.topPick(ears, "gone", 4).join() === "mit-kemar,sadie-d2,hutubs-pp1,viking-t", "top 4 with an unknown current profile");
+ok(EG.topPick([{ id: "mit-kemar" }, { id: "a" }, { id: "b" }], "b", 4).join() === "b,mit-kemar,a", "top 4 without recommendations: current, built-in, list order");
+ok(EG.headSize(ears[5], ears) === "smaller" && EG.headSize(ears[1], ears) === "larger" && EG.headSize(ears[7], ears) === "" && EG.headSize(ears[0], ears.slice(0, 3)) === "", "head size from ITD, only with enough profiles");
+// The preview lists every bundled profile, in index order (bridge.js state and hrtf.list).
+const index = JSON.parse(fs.readFileSync(path.join(ui, "..", "..", "assets", "ear-profiles", "index.json"), "utf8"));
+const bundledIds = ["mit-kemar"].concat(index.profiles.map((p) => p.id));
+const bsrc = fs.readFileSync(path.join(ui, "bridge.js"), "utf8");
+const pvHrtf = previewFor("WH-1000XM6", false).R["hrtf.list"]();
+ok(pvHrtf.profiles.map((p) => p.id).join() === bundledIds.join(), "preview hrtf.list matches assets/ear-profiles/index.json (" + pvHrtf.profiles.length + " profiles)");
+ok(pvHrtf.profiles.every((p) => { const q = index.profiles.find((x) => x.id === p.id); return !q || (q.name === p.name && q.dataset === p.dataset && !!q.recommended === !!p.recommended && q.itdUs === p.itdUs); }), "preview profile names, datasets, recommendations and ITDs match the index");
+ok(bundledIds.every((id) => bsrc.includes('"' + id + '"')), "bridge.js preview state lists every bundled profile");
 console.log(fails ? "test-ui-pages: FAIL (" + fails + ")" : "test-ui-pages: PASS");
 process.exit(fails ? 1 : 0);

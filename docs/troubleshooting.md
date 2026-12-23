@@ -86,7 +86,7 @@ ported tracker's axis convention is documented as correct for the WH-1000XM5 and
 - "Sound  : measured ear responses unavailable (...); using the head model": the built-in
   data could not be loaded; the simple head model is used instead.
 - Front/back confusion is normal with non-individual HRTFs. Play the test sound and step
-  through the 21 profiles; keep the one where sounds behind you seem to come from behind.
+  through the profiles (start with the "Recommended to start" group at the top); keep the one where sounds behind you seem to come from behind.
 
 ## Device switching
 

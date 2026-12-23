@@ -85,7 +85,7 @@ for any failure.
 | F1 | Install on a clean Windows 11 user account. | No administrator prompt; Start Menu shortcut; SmartScreen warning expected (unsigned). |
 | F2 | Upgrade over the previous release. | Settings kept. |
 | F3 | Uninstall. | App removed; `%AppData%\Soundstage\settings.json` kept. |
-| F4 | Portable zip from a folder with spaces in its path. | Runs; both engines found; ear profiles listed (21). |
+| F4 | Portable zip from a folder with spaces in its path. | Runs; both engines found; ear profiles listed (40). |
 
 ### G. Features added in 0.6 and 0.7 (Rust engine)
 

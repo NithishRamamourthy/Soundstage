@@ -89,13 +89,65 @@
 
   // -------------------------------------------------------------- hrtf.*
   const MIT = "Bill Gardner and Keith Martin, \"HRTF Measurements of a KEMAR Dummy-Head Microphone\", MIT Media Lab Perceptual Computing Technical Report #280, 1994.";
-  const SADIE = "C. Armstrong, L. Thresh, D. Murphy and G. Kearney, \"A Perceptual Evaluation of Individual and Non-Individual HRTFs: A Case Study of the SADIE II Database\", Applied Sciences 8(11), 2029, 2018.";
-  const sadie = (id, name, subject) => ({ id, name, source: "SADIE II subject " + subject, dataset: "SADIE II", subject, licence: "Apache-2.0", sourceUrl: "https://zenodo.org/records/12092466", attribution: SADIE, sampleRate: 48000, rings: 18, directions: 276, taps: 192, version: 1, formatVersion: 1, sha256: "(preview)", origin: "bundled" });
+  // The bundled profiles as assets/ear-profiles/index.json lists them (tools/test-ui-pages.js
+  // checks that the two agree). [id, name, dataset, subject, kind, ITD (us), measured
+  // directions, rings, directions, recommended]
+  const DATASETS = {
+    "SADIE II": { licence: "Apache-2.0", sourceUrl: "https://zenodo.org/records/12092466", measuredRate: 48000, distanceM: 1.2, attribution: "C. Armstrong, L. Thresh, D. Murphy and G. Kearney, \"A Perceptual Evaluation of Individual and Non-Individual HRTFs: A Case Study of the SADIE II Database\", Applied Sciences 8(11), 2029, 2018. SADIE II Database, Audio Lab, University of York, Apache License 2.0. Repacked by tools/ear-profiles/build.py (half sphere, diffuse-field equalized, 192 samples)." },
+    HUTUBS: { licence: "CC-BY-4.0", sourceUrl: "https://doi.org/10.14279/depositonce-8487", measuredRate: 44100, distanceM: 1.47, attribution: "F. Brinkmann, M. Dinakaran, R. Pelzer, P. Grosche, D. Voss and S. Weinzierl, \"A cross-evaluated database of measured and simulated HRTFs including 3D head meshes, anthropometric features, and headphone impulse responses\", J. Audio Eng. Soc. 67(9), 705-718, 2019. The HUTUBS head-related transfer function (HRTF) database, Technische Universitaet Berlin, 2019, https://doi.org/10.14279/depositonce-8487, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: measured HRIRs resampled and repacked by tools/ear-profiles/build.py (half sphere, diffuse-field equalized, 192 samples at 48 kHz)." },
+    "Viking v2": { licence: "CC-BY-4.0", sourceUrl: "https://zenodo.org/records/4160401", measuredRate: 48000, distanceM: 1, attribution: "S. Spagnol, R. Miccini and R. Unnthorsson, \"The Viking HRTF dataset v2\", Zenodo, 2020, https://doi.org/10.5281/zenodo.4160401 (first described in S. Spagnol, K. B. Purkhus, S. K. Bjornsson and R. Unnthorsson, \"The Viking HRTF dataset\", Proc. 16th Sound and Music Computing Conference, 2019), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changed: HRIRs resampled and repacked by tools/ear-profiles/build.py (half sphere, diffuse-field equalized, 192 samples at 48 kHz)." },
+  };
+  const BUNDLED = [
+    ["sadie-d1", "KEMAR dummy head (SADIE)", "SADIE II", "D1", "dummy head", 789, 8802, 18, 276, false],
+    ["sadie-d2", "Neumann KU 100 dummy head", "SADIE II", "D2", "dummy head", 719, 8802, 18, 276, true],
+    ["sadie-h3", "Listener 3", "SADIE II", "H3", "listener", 766, 2818, 18, 276, false],
+    ["sadie-h4", "Listener 4", "SADIE II", "H4", "listener", 747, 2818, 18, 276, false],
+    ["sadie-h5", "Listener 5", "SADIE II", "H5", "listener", 711, 2818, 18, 276, false],
+    ["sadie-h6", "Listener 6", "SADIE II", "H6", "listener", 766, 2818, 18, 276, false],
+    ["sadie-h7", "Listener 7", "SADIE II", "H7", "listener", 734, 2818, 18, 276, false],
+    ["sadie-h8", "Listener 8", "SADIE II", "H8", "listener", 745, 2818, 18, 276, false],
+    ["sadie-h9", "Listener 9", "SADIE II", "H9", "listener", 745, 2818, 18, 276, false],
+    ["sadie-h10", "Listener 10", "SADIE II", "H10", "listener", 703, 2114, 18, 276, false],
+    ["sadie-h11", "Listener 11", "SADIE II", "H11", "listener", 771, 2114, 18, 276, false],
+    ["sadie-h12", "Listener 12", "SADIE II", "H12", "listener", 760, 2114, 18, 276, false],
+    ["sadie-h13", "Listener 13", "SADIE II", "H13", "listener", 758, 2114, 18, 276, false],
+    ["sadie-h14", "Listener 14", "SADIE II", "H14", "listener", 693, 2114, 18, 276, false],
+    ["sadie-h15", "Listener 15", "SADIE II", "H15", "listener", 729, 2114, 18, 276, false],
+    ["sadie-h16", "Listener 16", "SADIE II", "H16", "listener", 732, 2114, 18, 276, false],
+    ["sadie-h17", "Listener 17", "SADIE II", "H17", "listener", 727, 2114, 18, 276, false],
+    ["sadie-h18", "Listener 18", "SADIE II", "H18", "listener", 773, 2114, 18, 276, false],
+    ["sadie-h19", "Listener 19", "SADIE II", "H19", "listener", 784, 2114, 18, 276, false],
+    ["sadie-h20", "Listener 20", "SADIE II", "H20", "listener", 711, 2114, 18, 276, false],
+    ["hutubs-pp1", "FABIAN dummy head (HUTUBS)", "HUTUBS", "pp1", "dummy head", 750, 440, 14, 200, true],
+    ["hutubs-pp7", "HUTUBS listener 7", "HUTUBS", "pp7", "listener", 724, 440, 14, 200, false],
+    ["hutubs-pp10", "HUTUBS listener 10", "HUTUBS", "pp10", "listener", 768, 440, 14, 200, false],
+    ["hutubs-pp24", "HUTUBS listener 24", "HUTUBS", "pp24", "listener", 734, 440, 14, 200, false],
+    ["hutubs-pp27", "HUTUBS listener 27", "HUTUBS", "pp27", "listener", 714, 440, 14, 200, false],
+    ["hutubs-pp44", "HUTUBS listener 44", "HUTUBS", "pp44", "listener", 745, 440, 14, 200, false],
+    ["hutubs-pp68", "HUTUBS listener 68", "HUTUBS", "pp68", "listener", 750, 440, 14, 200, false],
+    ["hutubs-pp71", "HUTUBS listener 71", "HUTUBS", "pp71", "listener", 758, 440, 14, 200, false],
+    ["hutubs-pp81", "HUTUBS listener 81", "HUTUBS", "pp81", "listener", 669, 440, 14, 200, false],
+    ["hutubs-pp85", "HUTUBS listener 85", "HUTUBS", "pp85", "listener", 802, 440, 14, 200, false],
+    ["viking-t", "KEMAR, large pinnae (Viking)", "Viking v2", "T", "dummy head", 701, 1513, 28, 418, true],
+    ["viking-c", "KEMAR with replica ears C (Viking)", "Viking v2", "C", "dummy head, replica ears", 701, 1513, 28, 418, false],
+    ["viking-f", "KEMAR with replica ears F (Viking)", "Viking v2", "F", "dummy head, replica ears", 698, 1513, 28, 418, false],
+    ["viking-h", "KEMAR with replica ears H (Viking)", "Viking v2", "H", "dummy head, replica ears", 701, 1513, 28, 418, false],
+    ["viking-i", "KEMAR with replica ears I (Viking)", "Viking v2", "I", "dummy head, replica ears", 690, 1513, 28, 418, false],
+    ["viking-n", "KEMAR with replica ears N (Viking)", "Viking v2", "N", "dummy head, replica ears", 695, 1513, 28, 418, false],
+    ["viking-o", "KEMAR with replica ears O (Viking)", "Viking v2", "O", "dummy head, replica ears", 698, 1513, 28, 418, false],
+    ["viking-q", "KEMAR with replica ears Q (Viking)", "Viking v2", "Q", "dummy head, replica ears", 701, 1513, 28, 418, false],
+    ["viking-s", "KEMAR with replica ears S (Viking)", "Viking v2", "S", "dummy head, replica ears", 693, 1513, 28, 418, false],
+  ];
+  const bundled = ([id, name, dataset, subject, kind, itdUs, measuredDirections, rings, directions, recommended]) => {
+    const d = DATASETS[dataset];
+    const p = { id, name, source: (dataset === "Viking v2" ? "Viking HRTF dataset v2" : dataset) + " subject " + subject + (id === "hutubs-pp1" ? " (FABIAN)" : ""), dataset, subject, kind, licence: d.licence, sourceUrl: d.sourceUrl, attribution: d.attribution,
+      sampleRate: 48000, rings, directions, taps: 192, version: 1, formatVersion: 1, sha256: "(preview)", itdUs, measuredRate: d.measuredRate, measuredDirections, distanceM: d.distanceM, origin: "bundled" };
+    if (recommended) p.recommended = true;
+    return p;
+  };
   const profiles = [
-    { id: "mit-kemar", name: "KEMAR dummy head (MIT)", source: "MIT Media Lab, Gardner & Martin, 1994", dataset: "MIT KEMAR (diffuse-field equalized)", subject: "KEMAR", licence: "Free use with citation (MIT Media Lab, 1994)", sourceUrl: "https://sound.media.mit.edu/resources/KEMAR.html", attribution: MIT, sampleRate: 44100, rings: 14, directions: 368, taps: 128, version: 1, formatVersion: 1, sha256: "(preview)", origin: "builtIn" },
-    sadie("sadie-d1", "KEMAR dummy head (SADIE)", "D1"),
-    sadie("sadie-d2", "Neumann KU 100 dummy head", "D2"),
-  ].concat([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map((n) => sadie("sadie-h" + n, "Listener " + n, "H" + n)));
+    { id: "mit-kemar", name: "KEMAR dummy head (MIT)", source: "MIT Media Lab, Gardner & Martin, 1994", dataset: "MIT KEMAR (diffuse-field equalized)", subject: "KEMAR dummy head", kind: "dummy head", recommended: true, licence: "Free use with citation (MIT Media Lab, 1994)", sourceUrl: "https://sound.media.mit.edu/resources/KEMAR.html", attribution: MIT, sampleRate: 44100, rings: 14, directions: 368, taps: 128, version: 1, formatVersion: 1, sha256: "(preview)", itdUs: 709, measuredRate: 44100, measuredDirections: 710, distanceM: 1.4, origin: "builtIn" },
+  ].concat(BUNDLED.map(bundled));
   let selected = "mit-kemar";
   let previewPlaying = false;
   const listData = () => ({ profiles: copy(profiles), selected, earProfile: selected, userFolder: "C:\\Users\\you\\AppData\\Roaming\\Soundstage\\ear-profiles (preview)", liveSwitches: { applied: 0, rejected: 0 } });

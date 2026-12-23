@@ -725,12 +725,18 @@ def compare_protocol(rust, classic, res):
                 f"rust {rust['first'].get(k)} / classic {classic['first'].get(k)}")
     res.add("contract", "protocol: engine names", rust["first"].get("engine") == "rust" and classic["first"].get("engine") == "classic",
             f"rust {rust['first'].get('engine')} / classic {classic['first'].get('engine')}")
-    # The Rust engine adds library metadata (dataset, licence, origin) to each entry.
+    # The Rust engine adds library metadata (licence) that the classic engine leaves out.
     def profile_keys(lst):
         return [(p.get("id"), p.get("name"), p.get("source")) for p in (lst or [])]
     res.add("contract", "protocol: identical ear profile list (ids, names, sources, order)",
             profile_keys(rust["first"].get("earProfiles")) == profile_keys(classic["first"].get("earProfiles")),
             f"rust {len(rust['first'].get('earProfiles') or [])} / classic {len(classic['first'].get('earProfiles') or [])} entries")
+    # Both engines report what the app groups the list by (ear-groups.js).
+    def group_keys(lst):
+        return [(p.get("id"), p.get("dataset"), p.get("kind"), bool(p.get("recommended")), p.get("itdUs"), p.get("origin")) for p in (lst or [])]
+    rg, cg = group_keys(rust["first"].get("earProfiles")), group_keys(classic["first"].get("earProfiles"))
+    res.add("contract", "protocol: identical ear profile grouping (dataset, kind, recommended, ITD, origin)", rg == cg,
+            f"first difference: {next(((a, b) for a, b in zip(rg, cg) if a != b), None)}")
     for key in ("statusText", "statusKind", "sourceHint", "sourceLayoutText", "noVirtualDevice", "canSetUpSurround"):
         res.add("parity", f"protocol: idle {key} matches", rust["first"].get(key) == classic["first"].get(key),
                 f"rust {rust['first'].get(key)!r} / classic {classic['first'].get(key)!r}")

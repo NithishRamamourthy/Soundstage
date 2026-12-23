@@ -168,12 +168,15 @@ impl Plan {
     }
 }
 
-/// "Top 4": the current profile first, then the built-in one, then the others in list
-/// order, up to `count`.
-pub fn default_profiles(current: &str, installed: &[String], count: usize) -> Vec<String> {
+/// "Top 4": the current profile first, then the "Recommended to start" profiles (one per
+/// dummy-head model, built-in first) in list order, then the built-in one, then the others
+/// in list order, up to `count`. With a long list this compares distinct heads instead of
+/// whatever happens to follow the built-in profile.
+pub fn default_profiles(current: &str, installed: &[String], recommended: &[String], count: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let builtin = crate::dsp::hrtf_set::BUILT_IN.to_string();
-    for p in [current.to_string(), builtin].into_iter().chain(installed.iter().cloned()) {
+    let starters = installed.iter().filter(|p| recommended.contains(p)).cloned();
+    for p in std::iter::once(current.to_string()).chain(starters).chain(std::iter::once(builtin)).chain(installed.iter().cloned()) {
         if out.len() >= count {
             break;
         }
@@ -529,10 +532,20 @@ mod tests {
     fn default_profiles_start_with_the_current_one() {
         let builtin = crate::dsp::hrtf_set::BUILT_IN.to_string();
         let installed = vec![builtin.clone(), "x".into(), "y".into(), "z".into(), "w".into()];
-        let d = default_profiles("y", &installed, 4);
+        // Nothing marked recommended: current, built-in, then list order.
+        let d = default_profiles("y", &installed, &[], 4);
         assert_eq!(d, vec!["y".to_string(), builtin.clone(), "x".into(), "z".into()]);
-        let d = default_profiles("gone", &installed, 2);
-        assert_eq!(d, vec![builtin, "x".to_string()]);
+        let d = default_profiles("gone", &installed, &[], 2);
+        assert_eq!(d, vec![builtin.clone(), "x".to_string()]);
+        // Recommended ones come right after the current one, in list order.
+        let rec = vec![builtin.clone(), "w".to_string(), "z".to_string()];
+        let d = default_profiles("x", &installed, &rec, 4);
+        assert_eq!(d, vec!["x".to_string(), builtin.clone(), "z".into(), "w".into()]);
+        let d = default_profiles("w", &installed, &rec, 4);
+        assert_eq!(d, vec!["w".to_string(), builtin.clone(), "z".into(), "x".into()]);
+        // An uninstalled recommendation is skipped.
+        let d = default_profiles("gone", &installed, &["nope".to_string(), "y".to_string()], 3);
+        assert_eq!(d, vec!["y".to_string(), builtin, "x".into()]);
     }
 
     #[test]
