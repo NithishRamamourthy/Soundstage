@@ -65,8 +65,12 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
 - For some SADIE II directions the stored delay split between the ears is not clean (see
   the [audit](audit-2026-12.md#4-technical-debt)); rendered cues are still correct, and the
   C# test for it is skipped as a known issue.
-- Ear profiles must be in Soundstage's own pack format; SOFA files have to be converted
-  first. Ear profiles you import are known only to the Rust engine
+- Ear profiles are imported from Soundstage's own packs or from SOFA files of the
+  SimpleFreeFieldHRIR convention. The SOFA reader covers the part of HDF5 that SOFA writers
+  use (listed in [hrtf-library.md](hrtf-library.md#the-reader-and-its-limits)); files that
+  store separate delays (`Data.Delay`), other conventions and netCDF classic files are
+  refused with a message. SOFA import needs the Rust engine, and an imported profile has no
+  head-width cue. Ear profiles you import are known only to the Rust engine
   ([hrtf-library.md](hrtf-library.md#known-limitations)).
 
 ## App mixer
@@ -132,7 +136,7 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
 ## Engines and settings
 
 - The **classic engine** is a fallback with fewer features. It has no Soundstage EQ, room
-  stage, headphone correction, speaker layouts, ear profile import, app mixer, `devices.*`
+  stage, headphone correction, speaker layouts, ear profile import (packs or SOFA), app mixer, `devices.*`
   commands, listening test, profiles or detailed diagnostics. After a device goes away it retries every
   4 seconds and gives up after three failed starts, and it does not receive Windows
   device-change notifications.

@@ -13,6 +13,7 @@ pub mod room;
 pub mod layouts;
 pub mod sha256;
 pub mod simple;
+pub mod sofa;
 pub mod timbre;
 
 use std::f64::consts::PI;
