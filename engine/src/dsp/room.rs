@@ -803,10 +803,10 @@ mod tests {
         for size in [3.0, 12.0, 40.0] {
             let mut s = Structure::EMPTY;
             image_taps(&mut s, fs, size, 1.0, 2.0);
-            for c in 0..2 {
-                let n1 = s.taps[c].iter().filter(|t| t.order == 1).count();
+            for taps in &s.taps {
+                let n1 = taps.iter().filter(|t| t.order == 1).count();
                 assert_eq!(n1, 6);
-                for t in &s.taps[c] {
+                for t in taps {
                     assert!(t.dl >= 1 && (t.dl as f64) < ER_MAX_S * fs);
                     assert!(t.gl.is_finite() && t.gl >= 0.0 && t.gl <= 1.5);
                 }

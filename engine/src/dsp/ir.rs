@@ -371,8 +371,8 @@ impl IrEngine {
             // (z - conj) / 2j
             self.fdl[1][slot + k] = Complex::new(0.5 * d.im, -0.5 * d.re);
         }
-        for c in 0..2 {
-            self.acc[c].fill(Complex::default());
+        for acc in &mut self.acc {
+            acc.fill(Complex::default());
         }
         for p in 0..parts {
             let age = (self.head + parts - p) % parts;
@@ -405,8 +405,8 @@ impl IrEngine {
             self.out[0][i] = self.work[b + i].re as f32;
             self.out[1][i] = self.work[b + i].im as f32;
         }
-        for c in 0..2 {
-            self.xin[c].copy_within(b..n, 0);
+        for xin in &mut self.xin {
+            xin.copy_within(b..n, 0);
         }
         self.head = (self.head + 1) % parts;
     }
