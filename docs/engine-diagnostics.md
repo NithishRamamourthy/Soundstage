@@ -181,8 +181,11 @@ Recovery history (last 32 episodes) records start and end time, reason, outcome
 
 The `state` event gains `engineState` (Idle, Starting, Running, Recovering, Faulted),
 `recovering` (bool) and `settings.buffering` (`queueMs`, `maxQueueMs`, `outputMs`,
-`adaptive`). The `status` event (30 times a second) is unchanged; its `latencyMs` now uses
-the measured capture packet size and output buffer fill when available.
+`adaptive`). The `status` event (30 times a second) carries `latencyMs`, the total delay
+Soundstage adds, and `latency`, its parts (`totalMs`, `captureMs`, `queueMs`,
+`outputBufferMs`, `processingMs`, `renderMs`; see protocol.md). It uses the measured
+capture packet size and output buffer fill when available, and the processing chain's and
+renderer's delay as the processing thread last published them.
 
 ### Snapshot fields
 
@@ -214,8 +217,10 @@ registered) and `session` (null when no session is set up).
 | `latency.queueMs` | measured | average queue fill over the last 5 s |
 | `latency.outputBufferMs` | measured | the headphones' Windows buffer fill right after the last write |
 | `latency.capturePacketMs` | estimated | size of the last captured packet (the first sample of a packet waited that long) |
-| `latency.resamplerMs` | estimated | the interpolator's look-ahead |
-| `latency.engineMs` | estimated | the sum of the four above |
+| `latency.processingMs` (`processingFrames`) | computed | the processing chain: one convolution block while an impulse response plays, look-ahead + 8 samples while the limiter is on; 0 in the direct comparison |
+| `latency.renderMs` (`renderFrames`) | computed | the renderer for a source straight ahead: delay-line offset, response pre-roll and the nearer ear's delay (or the simple model's head radius over the speed of sound), plus 256 samples while Match direct sound is on |
+| `latency.totalMs`, `latency.engineMs` | estimated | the sum of the five above (`engineMs` is kept for older apps) |
+| `latency.resamplerMs` | computed | always 0: the interpolator reads frames already counted in the queue fill (an impulse comes out after exactly the frames queued ahead of it, at equal rates, 44.1 to 48 kHz and 96 to 48 kHz; see the ring tests). Kept for older apps |
 | `latency.bluetoothMs` | unavailable | Windows does not report Bluetooth transmission latency; not included anywhere |
 
 Timing histograms (`sinceStart` and `last5s`): count, mean, p50, p95, p99, max in µs.
@@ -223,6 +228,11 @@ Buckets are 64 ns wide up to 256 ns, then four per doubling (each at most 25% wi
 several seconds, so percentiles are accurate to within 25%. `last5s` comes from the
 difference of two histogram snapshots; its max is the top of the highest bucket used.
 Durations use `std::time::Instant`, which is QueryPerformanceCounter on Windows.
+
+The processing thread computes the chain's and renderer's delay after every block from
+the settings it ran that block with (`FxChain::latency_frames`, `Renderer::latency_frames`)
+and stores them in two atomics of the session's counters (`set_dsp_latency`): no
+allocation or lock on the audio thread. A settings change shows in the next status event.
 
 Not included in the engine latency: Windows' own audio engine and the driver beyond the
 buffer fill reported by `GetCurrentPadding`, and Bluetooth.

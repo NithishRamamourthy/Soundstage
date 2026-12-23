@@ -269,8 +269,23 @@ Sent whenever something the window shows changes.
 ### `status`
 
 About 30 times a second: `running`, `yaw`, `pitch`, `roll` (degrees), `trackerRate` (head tracker reports per
-second), `tracked`, `inputDb`, `outputDb`, `peaks` (per channel), `bufferMs`, `underruns`, `latencyMs`, `targetMs`.
-These are measured by the engine while it runs.
+second), `tracked`, `inputDb`, `outputDb`, `peaks` (per channel), `bufferMs`, `underruns`, `latencyMs`, `latency`,
+`targetMs`. These are measured by the engine while it runs.
+
+`latencyMs` is everything Soundstage itself adds between capture and the headphones, in milliseconds; it equals
+`latency.totalMs`. `latency` breaks it down (all in ms, all 0 while stopped):
+
+| Field | What | How |
+|---|---|---|
+| `totalMs` | the sum of the parts below | |
+| `captureMs` | the last captured packet (its first sample waited that long) | measured packet size; planned 10 ms (2 ms for the test sound) until the first packet |
+| `queueMs` | audio in the queue between processing and output | measured fill; the resampler reads inside the queue, so it adds nothing on top |
+| `outputBufferMs` | audio in the headphones' Windows buffer | measured (`GetCurrentPadding`) after the last write; planned size until then |
+| `processingMs` | the processing chain: one convolution block (256, 512 or 1024 samples) while an impulse response plays, plus look-ahead + 8 samples while the limiter is on | computed from the running settings; 0 in the direct comparison and in the classic engine (no chain) |
+| `renderMs` | the renderer, for a source straight ahead: delay-line offset, response pre-roll and the nearer ear's delay (measured responses; about 0.4 ms), or the head radius over the speed of sound (simple head model, 0.255 ms); plus 256 samples while Match direct sound is on | computed from the running settings and ear profile; 0 in the direct comparison |
+
+Bluetooth transmission and Windows' own mixing beyond the reported buffer are not included anywhere (Windows does not
+report them). Both engines send `latency`; an app must still cope with an engine that sends only `latencyMs`.
 
 ### `headphones`
 

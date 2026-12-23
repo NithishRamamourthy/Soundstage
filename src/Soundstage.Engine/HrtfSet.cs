@@ -32,6 +32,11 @@ namespace Soundstage.Engine
         /// <summary>Length of every aligned response, in samples at SampleRate.</summary>
         public int Taps { get; private set; }
         public int SampleRate { get; private set; }
+        /// <summary>Samples kept before each response's onset: a delay every direction shares.</summary>
+        public int PreRoll { get; private set; }
+        /// <summary>The earlier ear's delay (samples) for a source straight ahead, after the
+        /// smallest delay of the set was made zero.</summary>
+        public double FrontDelay { get; private set; }
 
         public static bool IsAvailable
         {
@@ -75,6 +80,7 @@ namespace Soundstage.Engine
             HrtfSet set = new HrtfSet();
             set.SampleRate = sampleRate;
             set.Taps = taps;
+            set.PreRoll = preRoll;
             set._rings = new Ring[ringCount];
 
             float minDelay = float.MaxValue;
@@ -118,6 +124,9 @@ namespace Soundstage.Engine
                     ring.DelayL[i] -= minDelay; ring.DelayR[i] -= minDelay;
                 }
             }
+            double dl, dr;
+            set.Interpolate(0, 0, new float[taps], new float[taps], out dl, out dr);
+            set.FrontDelay = Math.Max(0.0, Math.Min(dl, dr));
             return set;
         }
 

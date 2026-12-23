@@ -244,6 +244,11 @@ pub struct AudioCounters {
     pub dsp_frames: AtomicU64,
     pub last_packet_frames: AtomicU32,
     pub last_padding_frames: AtomicU32,
+    /// The delay the renderer adds now (f32 frames at the source rate, as bits) and the
+    /// processing chain's (whole frames), published by the processing thread after each
+    /// block from the settings it actually ran with.
+    pub render_latency_bits: AtomicU32,
+    pub processing_latency_frames: AtomicU32,
     pub peak_in: AtomicU32,
     pub peak_out: AtomicU32,
     pub occupancy: Occupancy,
@@ -268,10 +273,26 @@ impl AudioCounters {
             dsp_frames: AtomicU64::new(0),
             last_packet_frames: AtomicU32::new(0),
             last_padding_frames: AtomicU32::new(0),
+            render_latency_bits: AtomicU32::new(0f32.to_bits()),
+            processing_latency_frames: AtomicU32::new(0),
             peak_in: AtomicU32::new(0),
             peak_out: AtomicU32::new(0),
             occupancy: Occupancy::default(),
         }
+    }
+
+    /// Audio side: records the delay the renderer and the processing chain add now.
+    /// Two relaxed stores; real-time safe.
+    #[inline]
+    pub fn set_dsp_latency(&self, render_frames: f64, processing_frames: usize) {
+        self.render_latency_bits.store((render_frames.max(0.0) as f32).to_bits(), Ordering::Relaxed);
+        self.processing_latency_frames.store(processing_frames.min(u32::MAX as usize) as u32, Ordering::Relaxed);
+    }
+
+    /// The renderer's and the chain's delay as last published, in frames.
+    pub fn dsp_latency(&self) -> (f64, f64) {
+        let render = f32::from_bits(self.render_latency_bits.load(Ordering::Relaxed)) as f64;
+        (if render.is_finite() { render } else { 0.0 }, self.processing_latency_frames.load(Ordering::Relaxed) as f64)
     }
 
     /// One writer per peak, so a plain read-modify-write is enough.
@@ -522,9 +543,9 @@ impl Monitor {
         let queue_ms = window_occ.map(|o| ms_src(o.avg)).unwrap_or_else(|| ms_src(v.ring.count() as f64));
         let packet_frames = c.last_packet_frames.load(Ordering::Relaxed) as f64;
         let packet_ms = if info.demo { 0.0 } else { ms_src(packet_frames) };
-        let kernel_ms = ms_src(v.ring.kernel_delay_frames() as f64);
         let output_ms = 1000.0 * c.last_padding_frames.load(Ordering::Relaxed) as f64 / out_rate;
-        let engine_ms = packet_ms + queue_ms + kernel_ms + output_ms;
+        let (render_frames, processing_frames) = c.dsp_latency();
+        let total = crate::engine::LatencyBreakdown::from_parts(packet_ms, queue_ms, output_ms, processing_frames, render_frames, info.source_rate);
 
         let (peak_in, peak_out) = self.seconds.iter().fold((0f32, 0f32), |a, s| (a.0.max(s.peak_in), a.1.max(s.peak_out)));
         let stream = |s: &Option<StreamInfo>| match s {
@@ -586,13 +607,18 @@ impl Monitor {
                 "note": "Durations are measured with the system's high-resolution clock (QueryPerformanceCounter on Windows); percentiles come from a histogram with buckets at most 25% wide.",
             },
             "latency": {
-                "engineMs": { "value": engine_ms, "kind": "estimated" },
+                "totalMs": { "value": total.total_ms, "kind": "estimated" },
+                "engineMs": { "value": total.total_ms, "kind": "estimated" },
                 "capturePacketMs": { "value": packet_ms, "kind": if info.demo { "unavailable" } else { "estimated" } },
                 "queueMs": { "value": queue_ms, "kind": "measured" },
-                "resamplerMs": { "value": kernel_ms, "kind": "estimated" },
                 "outputBufferMs": { "value": output_ms, "kind": "measured" },
+                "processingMs": { "value": total.processing_ms, "kind": "computed" },
+                "processingFrames": processing_frames,
+                "renderMs": { "value": total.render_ms, "kind": "computed" },
+                "renderFrames": render_frames,
+                "resamplerMs": { "value": 0.0, "kind": "computed" },
                 "bluetoothMs": { "value": Value::Null, "kind": "unavailable" },
-                "note": "Engine latency is the captured packet plus the queue plus the resampler plus audio waiting in the headphones' Windows buffer. Windows' own mixing, the driver and Bluetooth transmission come on top and are not included; Bluetooth latency is not reported by Windows.",
+                "note": "Total is the captured packet, the queue (average over 5 s), audio waiting in the headphones' Windows buffer, the processing chain (impulse response block, limiter look-ahead) and the renderer (fixed filter and delay offsets, tone match). The resampler reads inside the queue, so it adds nothing on top of it. Windows' own mixing, the driver and Bluetooth transmission come on top and are not included; Bluetooth latency is not reported by Windows.",
             },
         })
     }

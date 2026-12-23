@@ -36,6 +36,12 @@ impl TimbreMatch {
         TimbreMatch { taps, conv_l, conv_r }
     }
 
+    /// Delay the correction adds, in samples: the centre of its symmetric FIR (0 when
+    /// there is nothing to correct).
+    pub fn latency(&self) -> usize {
+        self.taps.len() / 2
+    }
+
     pub fn reset(&mut self) {
         if let (Some(l), Some(r)) = (self.conv_l.as_mut(), self.conv_r.as_mut()) {
             l.reset();

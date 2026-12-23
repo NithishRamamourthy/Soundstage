@@ -54,6 +54,7 @@
   const TAG_TIPS = {
     measured: "Measured by the engine's own clock and counters",
     estimated: "Estimated by the engine from measured pieces",
+    computed: "Computed exactly from the settings the audio is running with (filter and block sizes)",
     unavailable: "Windows or the headphones do not report this",
   };
 
@@ -155,8 +156,11 @@
     // Latency.
     if (session && session.latency) {
       const L = session.latency;
-      const eng = L.engineMs && L.engineMs.value;
-      if (num(eng)) add("latency", eng > 60 ? "warn" : "ok", "Engine delay about " + Math.round(eng) + " ms", "Estimated by the engine: capture packet, queue, resampler and the headphones' Windows buffer. " + (eng > 60 ? "Lowest Delay keeps less queued; dropouts make the engine queue more." : ""), eng > 60 && s && s.settings && s.settings.latency > 0 ? [act.lower] : []);
+      const total = (L.totalMs || L.engineMs || {}).value;
+      const part = (k) => (L[k] && num(L[k].value) ? L[k].value : 0);
+      if (num(total)) add("latency", total > 60 ? "warn" : "ok", "Soundstage adds about " + Math.round(total) + " ms", (L.renderMs ? "Captured packet, queue and the headphones' Windows buffer (measured), plus the processing chain and the renderer (computed from your settings). " : "Estimated by the engine: capture packet, queue and the headphones' Windows buffer. ") + (total > 60 ? "Lowest Delay keeps less queued; dropouts make the engine queue more." : ""), total > 60 && s && s.settings && s.settings.latency > 0 ? [act.lower] : []);
+      if (part("processingMs") >= 0.5) add("latency", "info", "Processing adds " + fmt(part("processingMs"), 1, "ms"), "The limiter's look-ahead and an impulse response's convolution block hold the sound back while they are on (Soundstage EQ and Room pages).");
+      if (part("renderMs") >= 3) add("latency", "info", "The renderer adds " + fmt(part("renderMs"), 1, "ms"), "Most of it is Match direct sound, a linear-phase tone filter (256 samples). Turning it off on the Spatial audio page saves that much.");
       if (session.buffering && num(session.buffering.targetMs) && num(session.buffering.baseTargetMs) && session.buffering.targetMs > session.buffering.baseTargetMs + 0.5) add("latency", "info", "The queue grew after dropouts", "Target " + fmt(session.buffering.targetMs) + " ms, base " + fmt(session.buffering.baseTargetMs) + " ms; it shrinks again after 30 s without dropouts.");
       add("latency", "info", "Bluetooth delay is not included", "Windows does not report Bluetooth transmission latency, so it is unavailable everywhere in Soundstage.");
     }
@@ -445,8 +449,11 @@
       const L = ctx.diag && ctx.diag.session && ctx.diag.session.latency;
       latencyCard.body.innerHTML = "";
       if (!L) { latencyCard.body.append(h("p", { class: "waiting", text: has("audio.diagnostics") ? "Shown while a session runs." : "Not available from this engine." })); return; }
-      const rows = [["Engine total", "engineMs"], ["Captured packet", "capturePacketMs"], ["Queue", "queueMs"], ["Resampler", "resamplerMs"], ["Headphones' Windows buffer", "outputBufferMs"], ["Bluetooth", "bluetoothMs"]];
-      latencyCard.body.append(table(["Part", "Value", "Kind"], rows.filter(([, k]) => L[k]).map(([label, k]) => [label, L[k].value == null ? "not reported" : fmt(L[k].value, 1, "ms"), tag(L[k].kind)])));
+      // Older engines send engineMs (and a resampler line) instead of totalMs and the
+      // processing and renderer parts; show whichever came.
+      const rows = [[L.totalMs ? "Total" : "Engine total", L.totalMs ? "totalMs" : "engineMs"], ["Captured packet", "capturePacketMs"], ["Queue", "queueMs"], ["Headphones' Windows buffer", "outputBufferMs"],
+        ["Processing chain", "processingMs"], ["Renderer", "renderMs"], ["Resampler", L.totalMs ? null : "resamplerMs"], ["Bluetooth", "bluetoothMs"]];
+      latencyCard.body.append(table(["Part", "Value", "Kind"], rows.filter(([, k]) => k && L[k]).map(([label, k]) => [label, L[k].value == null ? "not reported" : fmt(L[k].value, 1, "ms"), tag(L[k].kind)])));
       if (L.note) latencyCard.body.append(h("p", { class: "note", text: L.note }));
     }
 

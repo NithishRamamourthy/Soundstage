@@ -28,6 +28,13 @@ pub struct HrtfSet {
     /// Length of every aligned response, in samples at `sample_rate`.
     pub taps: usize,
     pub sample_rate: u32,
+    /// Samples of each aligned response before its onset (see `align`): a pure delay every
+    /// direction shares.
+    pub pre_roll: usize,
+    /// The earlier ear's delay (samples) for a source straight ahead, after the smallest
+    /// delay of the set was made zero. With `pre_roll`, how long a sound from the front
+    /// takes to reach the nearer ear through these responses.
+    pub front_delay: f64,
 }
 
 struct Reader<'a> {
@@ -516,7 +523,11 @@ impl HrtfSet {
                 return Err(format!("Ring {}: response onsets are spread over more than {} ms.", ring.elevation, MAX_ONSET_SPREAD_S * 1000.0));
             }
         }
-        Ok(HrtfSet { rings, taps, sample_rate })
+        let mut set = HrtfSet { rings, taps, sample_rate, pre_roll, front_delay: 0.0 };
+        let (mut h_l, mut h_r) = (vec![0f32; taps], vec![0f32; taps]);
+        let (dl, dr) = set.interpolate(0.0, 0.0, &mut h_l, &mut h_r);
+        set.front_delay = dl.min(dr).max(0.0);
+        Ok(set)
     }
 
     /// Writes the (time-reversed) left and right responses for a direction in the head's

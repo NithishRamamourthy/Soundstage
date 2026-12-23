@@ -10,6 +10,11 @@ namespace Soundstage.Engine
     interface IRenderer
     {
         void Process(float[] input, int frames, float[] output);
+
+        /// <summary>The delay the renderer itself adds right now, in samples: how long a sound
+        /// from a speaker straight ahead takes to reach the nearer ear (fixed filter and
+        /// delay-line offsets, plus the tone match's linear-phase filter while it is on).</summary>
+        double LatencyFrames { get; }
     }
 
     /// <summary>Settings that can change while audio is running.</summary>
@@ -327,6 +332,18 @@ namespace Soundstage.Engine
                 output[o + 1] = Limit(_mixR[f]);
             }
             _pos = (_pos + n) & LineMask;
+        }
+
+        /// <summary>The delay line's fixed offset (MinDelay), the responses' pre-roll, the
+        /// nearer ear's delay for a source straight ahead and, while the tone match is on, the
+        /// centre of its symmetric filter.</summary>
+        public double LatencyFrames
+        {
+            get
+            {
+                bool match = _settings.MatchDirect && _timbre.Taps.Length > 0;
+                return MinDelay + _set.PreRoll + _set.FrontDelay + (match ? _timbre.Taps.Length / 2 : 0);
+            }
         }
 
         float Tap(int i)

@@ -293,8 +293,10 @@ impl StereoRing {
         let r = self.consumed.load(Ordering::Relaxed);
         w.saturating_sub(r) as usize
     }
-    /// The interpolator's look-ahead, in input frames: the queue's built-in delay on
-    /// top of its fill.
+    /// The interpolator's look-ahead, in input frames. It reads frames that are already
+    /// queued, so it is part of the fill, not delay on top of it (the queue never runs
+    /// below twice this); see `queue_delay_is_its_fill_and_the_resampler_adds_none`.
+    #[cfg(test)]
     pub fn kernel_delay_frames(&self) -> usize {
         self.kernel.half()
     }
@@ -476,6 +478,38 @@ impl StereoRing {
 mod tests {
     use super::*;
     use std::f64::consts::PI;
+
+    /// The delay through the queue is its fill: a frame comes out after the frames queued
+    /// ahead of it, and the resampler's look-ahead (which reads frames already counted in
+    /// the fill) adds nothing on top. Checked with an impulse at equal rates, upsampling
+    /// and 2:1 downsampling (the longer kernel).
+    #[test]
+    fn queue_delay_is_its_fill_and_the_resampler_adds_none() {
+        for &(in_rate, out_rate) in &[(48000u32, 48000u32), (44100, 48000), (96000, 48000)] {
+            let ratio = in_rate as f64 / out_rate as f64;
+            let ring = StereoRing::with_ratio(in_rate as usize, in_rate as usize / 100, ratio);
+            let (in_block, out_block) = (in_rate as usize / 1000, out_rate as usize / 1000);
+            let mut block = vec![0f32; in_block * 2];
+            let mut out = Vec::new();
+            let mut ahead = 0;
+            let mut written_at = 0;
+            for ms in 0..1300 {
+                block.fill(0.0);
+                if ms == 1200 {
+                    block[0] = 1.0; // the first frame of this write
+                    ahead = ring.count();
+                    written_at = out.len();
+                }
+                ring.write(&block, in_block);
+                ring.read_with(out_block, ratio, in_rate, |_, l, _| out.push(l));
+            }
+            let after = &out[written_at..];
+            let peak = (0..after.len()).max_by(|&a, &b| after[a].abs().total_cmp(&after[b].abs())).unwrap();
+            let delay_in = peak as f64 * ratio;
+            assert!(after[peak] > 0.3, "{} -> {}: impulse lost ({})", in_rate, out_rate, after[peak]);
+            assert!((delay_in - ahead as f64).abs() <= 1.0 + ratio, "{} -> {}: impulse after {:.1} input frames, {} were queued ahead of it (kernel half {})", in_rate, out_rate, delay_in, ahead, ring.kernel_delay_frames());
+        }
+    }
 
     const SR: usize = 48000;
 
