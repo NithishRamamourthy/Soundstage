@@ -229,4 +229,6 @@ See [NOTICE.md](NOTICE.md) for full attributions.
 
 The Soundstage source in this repository is released under the MIT License; see
 [LICENSE](LICENSE). Third-party data and names remain under their own terms, as described in
-[NOTICE.md](NOTICE.md). Sony, WH-1000XM6 and related marks belong to Sony Group Corporation.
+[NOTICE.md](NOTICE.md). The licences of the Rust crates and the .NET runtime compiled into
+the shipped programs are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), which ships
+with the app. Sony, WH-1000XM6 and related marks belong to Sony Group Corporation.
