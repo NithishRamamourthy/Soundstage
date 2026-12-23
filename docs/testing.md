@@ -58,7 +58,8 @@ rotation, direction cues of both renderers (side, centre, mirror symmetry, head 
 front/back, room), HRIR loading, resampling and interpolation continuity, ear profile index
 rules (path traversal, duplicates, malformed index), loading the packs converted from the SOFA fixtures, head pose smoothing, recentre,
 auto-centre and yaw unwrap, the timbre match filter and FFT, and headphone model detection
-and the control gate (`HeadphoneModels`, the same table and messages as the Rust engine). One test is skipped as a
+and the control gate (`HeadphoneModels`, the same table and messages as the Rust engine). The Windows output notice's watch (`OutputWatch`: settling time, keep, switch back, what
+"Keep" remembers) has the same cases as the Rust engine's `output_route.rs` tests. One test is skipped as a
 documented known issue (stored interaural delays of some SADIE II directions; see the
 [audit](audit-2026-12.md#4-technical-debt)).
 
@@ -67,7 +68,7 @@ test project compiles the engine's source files into the test assembly instead o
 referencing the project. Adding `<InternalsVisibleTo Include="Soundstage.Tests" />` to
 `Soundstage.Engine.csproj` would allow a normal project reference later.
 
-Result on 23 December 2026 (Linux, with the 40 ear profiles and the SOFA fixtures): 93 passed, 1 skipped, about 4 seconds.
+Result on 23 December 2026 (Linux, with the 40 ear profiles and the SOFA fixtures): 100 passed, 1 skipped, about 4 seconds.
 
 ## Cross-engine conformance
 
@@ -82,7 +83,7 @@ with `--parity fail` (the default) and only warn with `--parity warn`, which CI 
 the Rust engine's renderer changed in 0.6.0 and the classic one did not. Full description, tolerances, intentional
 differences and known divergences: [tests/conformance/README.md](../tests/conformance/README.md).
 
-Result on 23 December 2026 (Linux, with the 40 ear profiles, `--parity warn`): 174 checks passed, 6 parity
+Result on 23 December 2026 (Linux, with the 40 ear profiles, `--parity warn`): 182 checks passed, 6 parity
 warnings, and 3 known divergences (XFAIL, all from the `setSetting` rounding difference).
 Five warnings are self-test figures of the measured renderer, which differ because the Rust
 renderer changed in 0.6.0; the sixth is the status after turning spatial audio on without

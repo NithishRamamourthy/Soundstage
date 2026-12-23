@@ -102,6 +102,15 @@
   $("btnSurround").onclick = () => B.openSoundSettings("surround");
   $("btnSoundSettings").onclick = () => B.openSoundSettings("sound");
   $("errorDismiss").onclick = () => B.send({ cmd: "dismissError" });
+
+  // The Windows output notice (output-notice.js): a banner on this page and a toast with
+  // "Switch back" and "Keep" when another program moves the Windows output away from the
+  // capture device while spatial audio is on. Nothing switches without a press.
+  const noticeApi = { request: B.request, on: B.on, state: () => state, toast, dismissToast: (k) => Shell.dismissToast(k) };
+  // The banner follows renderState (which also draws the snapshot taken at start).
+  const outputBanner = window.OutputNotice ? window.OutputNotice.banner(Object.assign({}, noticeApi, { on: null })) : null;
+  if (outputBanner) $("errorBanner").after(outputBanner.el);
+  if (window.OutputNotice) window.OutputNotice.wire(noticeApi);
   $("btnFixTracker").onclick = () => B.send({ cmd: "fixTracker" });
 
   // ------------------------------------------------------------------ updates
@@ -372,6 +381,7 @@
     $("errorBanner").hidden = !s.error;
     if (s.error) text("errorText", s.error);
     $("trackerBanner").hidden = !s.trackerMissing;
+    if (outputBanner) outputBanner.update(s);
     $("btnFixTracker").disabled = s.isFixing;
     text("btnFixTracker", s.isFixing ? "Fixing…" : "Fix tracker");
 

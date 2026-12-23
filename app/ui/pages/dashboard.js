@@ -146,7 +146,9 @@
     const actCard = h("div", { class: "card dash-activity", style: "--i:6", "data-search": "dash-activity" },
       h("div", { class: "card-head" }, h("h2", { text: "Live audio" }), liveDot), mIn.row, mOut.row, tiles);
 
-    el.append(hero, h("div", { class: "dash-grid" }, hpCard, routeCard, earCard, trCard, profCard), actCard);
+    // The Windows output notice (output-notice.js): Windows moved away from the capture device.
+    const outputNotice = window.OutputNotice ? window.OutputNotice.banner(api) : null;
+    el.append(...(outputNotice ? [outputNotice.el] : []), hero, h("div", { class: "dash-grid" }, hpCard, routeCard, earCard, trCard, profCard), actCard);
 
     // ------------------------------------------------------------- render
     function renderState() {
@@ -338,6 +340,7 @@
       if (raf) cancelAnimationFrame(raf);
       clearTimeout(timer);
       if (stage) stage.destroy();
+      if (outputNotice) outputNotice.destroy();
     };
   }
 

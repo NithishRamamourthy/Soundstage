@@ -79,6 +79,7 @@ and a virtual playback device.
 - Every app playing audio, with a live meter, volume, mute and solo
 - App groups (Gaming, Communication, Music, Browser or your own) with rules that sort apps into them
 - Place an app at its own position in 3D (experimental), captured on its own (Windows 11 build 20348 or later), with the same Soundstage EQ, dynamics and room as the main mix
+- Placement steps that suggest where to send that app in Windows' volume mixer, so it isn't heard twice, and confirm it live
 
 **Reliability and diagnostics** ([engine-diagnostics.md](docs/engine-diagnostics.md))
 
@@ -88,7 +89,7 @@ and a virtual playback device.
 - Soundstage's own delay on Lowest: an estimated 30 ms before Bluetooth adds its own
 - Diagnostics page: real processing times, CPU share, queue levels, dropouts, clipping, device and error history, a troubleshooting helper and a report you can review and save
 - Test sound that visits every speaker of a surround source; Direct compare
-- Makes the virtual device the Windows output while spatial audio is on and switches back afterwards
+- Makes the virtual device the Windows output while spatial audio is on and switches back afterwards; if another program moves the Windows output meanwhile, offers to switch back or keep the new output
 
 **Headphones and devices** ([hardware-abstraction.md](docs/hardware-abstraction.md), [compatibility.md](docs/compatibility.md))
 

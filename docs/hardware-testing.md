@@ -65,7 +65,11 @@ for any failure.
 | D1 | During playback, change the virtual device from stereo to 7.1 in the Sound control panel. | The engine restarts with the new layout (channel meters change). |
 | D2 | During playback, change the headphones' or virtual device's default format (sample rate). | Playback continues or restarts by itself; note any error text. |
 | D3 | Disable and re-enable the virtual device. | Error shown, then resume; or note what is needed. |
-| D4 | Plug in another output (USB or HDMI) and make it the Windows default during playback. | Note what happens. Expected from the code: playback to the headphones continues, Soundstage does not switch the default back, the Rust engine lists the change under Diagnostics (device events) and its troubleshooting assistant says Windows' default output is not the capture device. |
+| D4 | Plug in another output (USB or HDMI) and make it the Windows default during playback (Rust and classic engine). | About 1.5 s later a toast and a banner (Dashboard, Spatial audio page) say "Windows now plays to “<device>”, so Soundstage isn't processing it." with **Switch back** and **Keep**. Nothing switches by itself. The Rust engine lists the change under Diagnostics (device events). |
+| D4a | Press **Switch back**. Then turn Spatial audio off. | The virtual device is the Windows output again and audio is spatial; the notice goes. Turning off restores the output from before spatial audio, not the one from D4. |
+| D4b | Repeat D4, press **Keep**. Change the latency setting (restarts audio), then turn Spatial audio off. | Windows stays on the new output after the restart and no second notice appears; turning off leaves it playing. Turn spatial audio on again: Windows moves to the virtual device, and a new change asks again. |
+| D4c | During playback, choose the headphones themselves as the Windows output. | The notice says Windows plays straight to the headphones (without spatial audio) and offers **Keep without spatial audio**. |
+| D4d | Disable and re-enable another output device quickly, or reconnect the headphones, while playing. | No notice for a flip shorter than about 1.5 s. |
 | D5 | With **Switch the Windows output for me** off, follow the hint to choose the virtual device manually. | Works; turning Spatial audio off leaves the Windows output alone. |
 
 ### E. Endurance and power
@@ -100,6 +104,7 @@ for any failure.
 | G7 | On the Calibration page, run the listening test to the end. | Trials play from the expected directions; a result and history entry appear; a profile is suggested only when the results are clear. |
 | G8 | On the HRTF library page, preview and switch profiles while music plays; export one and import it back. | Switches without stopping audio; the imported copy is listed and works. |
 | G9 | Under Diagnostics, check the live figures while playing, then export a report. | Figures move; the report dialog shows device ids hashed and the saved file is in `Documents\Soundstage`. |
+| G10 | (Windows build 20348 or later, with a second virtual playback device installed) On the App mixer page, play an app and turn on **Spatialise separately** for it. Follow the placement steps that open: check the suggested device, press **Open Windows volume mixer**, set the app's Output device to the suggested device. Then pause the app, close the steps, reopen them with **Placement steps**, and play again. Finally set the app's Output device back to Default. | The steps open when separation is turned on and suggest the second virtual device (not the capture device, not the headphones; with no spare device they say so). The button opens Settings at System > Sound > Volume mixer. The live line reads "Still heard in the main mix" before the change and "Done: only heard at its own position" within a few seconds after it, then the steps close by themselves; the app is heard once, at its own position. While paused it says it confirms once the app plays. Back on Default, the row warns again and offers **Show me how**. Note any app that only switched after a restart. |
 
 ## Models
 
@@ -153,3 +158,4 @@ other Sony model, run at least A1, B1, B5, C1-C6 and E1 and add a row to
 | G7 | not yet run | n/a | not yet run | |
 | G8 | not yet run | n/a | not yet run | |
 | G9 | not yet run | n/a | not yet run | |
+| G10 | not yet run | n/a | not yet run | |

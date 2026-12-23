@@ -14,7 +14,7 @@ sealed class AppService
     readonly BlockingCollection<Action> _queue = new();
     readonly Dictionary<string, int> _maxChannels = new();
     readonly Stopwatch _sinceStart = new();
-    readonly Timer _statusTimer, _resumeTimer, _textTimer;
+    readonly Timer _statusTimer, _resumeTimer, _textTimer, _outputTimer;
 
     public readonly HeadphonesService Headphones = new();
 
@@ -46,6 +46,7 @@ sealed class AppService
         _statusTimer = new Timer(_ => EmitStatus(), null, Timeout.Infinite, Timeout.Infinite);
         _textTimer = new Timer(_ => Post(UpdateRunningStatus), null, Timeout.Infinite, Timeout.Infinite);
         _resumeTimer = new Timer(_ => Post(TryResume), null, Timeout.Infinite, Timeout.Infinite);
+        _outputTimer = new Timer(_ => Post(OutputWatchTick), null, Timeout.Infinite, Timeout.Infinite);
     }
 
     // ------------------------------------------------------------------ threading
@@ -79,6 +80,8 @@ sealed class AppService
         _statusTimer.Change(0, 33);
         _textTimer.Change(200, 200);
         _resumeTimer.Change(4000, 4000);
+        // This engine has no device notifications: the Windows output is polled while it matters.
+        _outputTimer.Change(500, 500);
         if (_settings.SpatialOn && _output != null && _source != null) SetSpatial(true);
         EmitState();
         Headphones.Start();
@@ -139,6 +142,8 @@ sealed class AppService
                 });
                 break;
             }
+            case "output.switchBack": Post(SwitchBackOutput); break;
+            case "output.keep": Post(KeepOutput); break;
             case "shutdown": Post(Shutdown); break;
             default: Protocol.Log("unknown command: " + cmd); Protocol.MarkUnknownCommand(); break;
         }
@@ -231,6 +236,7 @@ sealed class AppService
             case "setSpatial": case "toggleSpatial": case "testSound": return new { isOn = _isOn, testing = _testing, error = _error };
             case "directCompare": return new { on = _directCompare };
             case "defaults.get": case "defaults.set": return DefaultsState();
+            case "output.switchBack": case "output.keep": { object? reply = _outputReply; _outputReply = null; return reply ?? new { }; }
             default: return new { };
         }
     }
@@ -461,6 +467,8 @@ sealed class AppService
     /// is playing, the test sound included.</summary>
     void SetSpatial(bool on)
     {
+        // A new session (or none): an output kept in the last one is asked about again.
+        OutputWatchReset();
         if (on)
         {
             _testing = false;
@@ -607,14 +615,21 @@ sealed class AppService
     /// <summary>The capture device Soundstage made the Windows output, until that is undone.</summary>
     string? _routedOutput;
 
-    void RouteOutputToSource()
+    /// <summary>Points Windows at the capture device. <paramref name="switchBack"/>: the user
+    /// pressed "Switch back", so the output Windows moved to is not remembered (they turned it
+    /// down) and the one from before spatial audio stays the one to restore. On a start, an
+    /// output the user kept in this session, or one a showing notice asks about, is left
+    /// alone, so a restart never decides for them. Same rules as the Rust engine
+    /// (output_route.rs remember_for).</summary>
+    void RouteOutputToSource(bool switchBack = false)
     {
         string? source = _source?.Id;
         if (!_settings.AutoSwitchOutput || source == null) return;
         string? current = EngineHost.GetDefaultOutputId();
         if (current == source) { _routedOutput = source; return; }
+        if (!switchBack && current != null && (current == _outputWatch.Kept || current == _outputWatch.Shown)) return;
         // Our own earlier switch (the capture device changed while on) is not the user's choice.
-        if (current != null && current != _routedOutput) { _settings.PreviousOutputId = current; _settings.Save(); }
+        if (!switchBack && current != null && current != _routedOutput) { _settings.PreviousOutputId = current; _settings.Save(); }
         if (EngineHost.SetDefaultOutput(source)) _routedOutput = source;
     }
 
@@ -631,9 +646,100 @@ sealed class AppService
             if (id != null && id != ours && id != source && EngineHost.SetDefaultOutput(id)) return;
     }
 
+    // ------------------------------------------------------ Windows output notice
+
+    readonly OutputWatch _outputWatch = new();
+    readonly Stopwatch _outputClock = Stopwatch.StartNew();
+    object? _outputReply;
+
+    /// <summary>The capture device Soundstage routed Windows to, while a notice may apply.</summary>
+    string? OutputRoutedNow() => _isOn && !_testing && _settings.AutoSwitchOutput ? _routedOutput : null;
+
+    /// <summary>Twice a second: looks at the Windows output while Soundstage routes it.
+    /// Never switches anything; it shows or takes down the notice.</summary>
+    void OutputWatchTick()
+    {
+        string? routed = OutputRoutedNow();
+        string? current = routed == null ? null : EngineHost.GetDefaultOutputId();
+        switch (_outputWatch.Observe(_outputClock.ElapsedMilliseconds, current, routed))
+        {
+            case OutputSeen.Show:
+            {
+                string id = _outputWatch.Shown!;
+                Protocol.Log($"Output : Windows now plays to {DeviceLabel(id)} ({OutputKind(id)}), not to the capture device");
+                EmitOutputChanged(OutputKind(id), id, null);
+                EmitState();
+                break;
+            }
+            case OutputSeen.Hide:
+                EmitOutputChanged("cleared", null, routed == null ? "stopped" : "back");
+                EmitState();
+                break;
+        }
+    }
+
+    void OutputWatchReset()
+    {
+        if (_outputWatch.Reset()) EmitOutputChanged("cleared", null, "stopped");
+    }
+
+    void SwitchBackOutput()
+    {
+        if (!_isOn || _testing) { Reject("Spatial audio is off, so there is nothing to switch back."); return; }
+        if (!_settings.AutoSwitchOutput) { Reject("“Switch the Windows output for me” is off; choose the output in Windows sound settings."); return; }
+        if (_source == null) { Reject("Choose a device to capture first."); return; }
+        RouteOutputToSource(switchBack: true);
+        if (EngineHost.GetDefaultOutputId() != _source.Id)
+        {
+            string message = $"Windows did not switch the output. Choose “{_source.Name}” in Windows sound settings.";
+            Protocol.MarkFailed(message);
+            Protocol.Log("output.switchBack: " + message);
+            return;
+        }
+        if (_outputWatch.SwitchedBack()) EmitOutputChanged("cleared", null, "switchedBack");
+        Protocol.Log("Output : switched Windows back to " + _source.Name);
+        _outputReply = new { switched = true, current = new { id = _source.Id, name = _source.Name } };
+        EmitState();
+    }
+
+    void KeepOutput()
+    {
+        string? chosen = _outputWatch.Keep();
+        if (chosen == null) { Reject("There is no change of the Windows output to keep."); return; }
+        string? remember = OutputWatch.RememberKept(chosen, _routedOutput, _source?.Id ?? _settings.SourceId);
+        if (remember != null) { _settings.PreviousOutputId = remember; _settings.Save(); }
+        Protocol.Log($"Output : keeping {DeviceLabel(chosen)} for this session");
+        EmitOutputChanged("cleared", chosen, "kept");
+        _outputReply = new { kept = new { id = chosen, name = DeviceLabel(chosen) } };
+        EmitState();
+    }
+
+    static void Reject(string reason)
+    {
+        Protocol.MarkRejected(reason);
+        Protocol.Log(reason);
+    }
+
+    /// <summary>"headphones" when Windows plays straight to the headphones (spatial audio
+    /// bypassed), else "other".</summary>
+    string OutputKind(string id) => id == (_output?.Id ?? _settings.OutputId) ? "headphones" : "other";
+
+    string DeviceLabel(string id) => _devices.FirstOrDefault(d => d.Id == id)?.Name ?? "another device";
+
+    object? DeviceJson(string? id) => id == null ? null : new { id, name = DeviceLabel(id) };
+
+    /// <summary>The state's outputNotice: null, or what the notice says.</summary>
+    object? OutputNotice() => _outputWatch.Shown is { } id
+        ? new { kind = OutputKind(id), current = DeviceJson(id), routed = DeviceJson(_routedOutput) }
+        : null;
+
+    void EmitOutputChanged(string kind, string? current, string? reason) =>
+        Protocol.Emit("output.changed", new { kind, current = DeviceJson(current), routed = DeviceJson(_routedOutput), reason });
+
     void Shutdown()
     {
         _statusTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        _outputTimer.Change(Timeout.Infinite, Timeout.Infinite);
         _textTimer.Change(Timeout.Infinite, Timeout.Infinite);
         _resumeTimer.Change(Timeout.Infinite, Timeout.Infinite);
         Headphones.Shutdown();
@@ -740,6 +846,7 @@ sealed class AppService
             },
             update = _update == null ? null : new { version = _update.Value.Version, url = _update.Value.Url },
             useDefaults = DefaultsState(),
+            outputNotice = OutputNotice(),
             // Same fields as the Rust engine's short form, minus licence (no library here).
             earProfiles = EarProfiles.List().Select(p => new { id = p.Id, name = p.Name, source = p.Source, dataset = p.Dataset, kind = p.Kind, recommended = p.Recommended, itdUs = p.ItdUs, origin = p.Origin }),
             settings = new

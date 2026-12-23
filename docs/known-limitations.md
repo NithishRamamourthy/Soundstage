@@ -39,9 +39,13 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
 - **Sample formats.** The Rust engine accepts 16, 24 and 32-bit PCM and 32-bit float;
   8-bit, 64-bit float, 20-bit and compressed formats are refused. The classic engine
   accepts only 32-bit float.
-- **Other programs changing the Windows output.** The Rust engine records a change of the
-  Windows default output in its diagnostics, and the Diagnostics page points it out, but
-  it does not switch the output back or follow the change while spatial audio is on.
+- **Other programs changing the Windows output.** When the Windows output moves away from
+  the capture device while spatial audio is on, both engines show a notice with **Switch
+  back** and **Keep** ([troubleshooting.md](troubleshooting.md#device-switching)). Soundstage
+  never switches back by itself, so audio bypasses it until you choose. The notice waits
+  about 1.5 s for the change to settle; the classic engine checks the Windows output twice a
+  second, the Rust engine on Windows' own notifications. Apps that picked their own output
+  device are not covered (Windows does not report them as a change of the default).
 - The output thread waits by polling every millisecond rather than with an event-driven
   render stream ([engine-diagnostics.md](engine-diagnostics.md#known-limitations)).
 - Downsampling from 192 kHz sources rejects aliasing less well than from 88.2 or 96 kHz,
@@ -78,8 +82,14 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
   mix, so they share one compressor and limiter with it; how that sounds when an app's clock
   drifts against the main capture is untested on hardware.
 - To avoid hearing a separated app twice, you have to send that app to a device nobody
-  listens to (in Windows' volume mixer); Soundstage only warns when it is still heard in the
-  main mix.
+  listens to yourself, in Windows' volume mixer: Soundstage cannot set an app's output
+  device (no documented API, see below). The mixer page's placement steps suggest a device,
+  open Windows' volume mixer and confirm live when the app no longer plays into the main
+  mix. The suggestion is a guess from device names (a virtual device that is not the
+  capture device and that no other app plays to); Soundstage cannot tell whether anyone
+  listens to a device. The confirmation reads where Windows says the app's sessions are
+  playing, so a silent app cannot be confirmed until it plays. Not yet tried on real
+  Windows audio.
 - Exclusive-mode and ASIO apps, and protected (DRM) audio, are outside Windows' shared mixer
   and cannot be controlled or captured. A per-app default output device is not
   implemented: Windows offers no documented API for it.

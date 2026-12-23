@@ -29,6 +29,7 @@ mod correction_cmds;
 mod defaults_cmds;
 mod devices_cmds;
 mod mixer_cmds;
+mod output_cmds;
 mod spatial_cmds;
 
 /// The spatial.* and hrtf.* commands (see app/spatial_cmds.rs).
@@ -62,6 +63,12 @@ pub struct AppService {
     direct_compare: bool,
     /// The capture device Soundstage made the Windows output, until that is undone.
     routed_output: Option<String>,
+    /// Whether the Windows output moved away from the capture device (app/output_cmds.rs).
+    output_watch: output_route::Watch,
+    /// A default-device notification arrived since the watch last looked.
+    output_check: bool,
+    /// When the service started; the clock for the output watch.
+    born: Instant,
     is_fixing: bool,
     refreshing: bool,
     tracker_missing: bool,
@@ -136,6 +143,9 @@ impl AppService {
             testing: false,
             direct_compare: false,
             routed_output: None,
+            output_watch: Default::default(),
+            output_check: false,
+            born: Instant::now(),
             is_fixing: false,
             refreshing: false,
             tracker_missing: false,
@@ -229,6 +239,8 @@ impl AppService {
         self.every(Duration::from_millis(1000), move || p.post(|a| a.diagnostics_tick()));
         let p = self.poster.clone();
         self.every(Duration::from_millis(200), move || p.post(|a| a.mixer_tick()));
+        let p = self.poster.clone();
+        self.every(Duration::from_millis(500), move || p.post(|a| a.output_watch_tick()));
         let p = self.poster.clone();
         match DeviceWatcher::start(Arc::new(move |e| p.post(move |a| a.on_device_event(e)))) {
             Ok(w) => self.watcher = Some(w),
@@ -365,7 +377,7 @@ impl AppService {
                 poster.post(move |s| s.set_buffering(queue, max_queue, output, adaptive));
             }
             "shutdown" => poster.post(|s| s.shutdown()),
-            c if c.starts_with("devices.") || c.starts_with("calib.") || c.starts_with("correction.") || c.starts_with("defaults.") => {
+            c if c.starts_with("devices.") || c.starts_with("calib.") || c.starts_with("correction.") || c.starts_with("defaults.") || c.starts_with("output.") => {
                 if !Self::is_feature_command(c) {
                     log(&format!("unknown command: {}", c));
                     protocol::mark_unknown_command();
@@ -419,9 +431,9 @@ impl AppService {
                 let result = s.profile_command(&a);
                 r.finish(result);
             }),
-            // Device management, calibration, headphone correction and the defaults switch
-            // answer with their own results.
-            c if c.starts_with("devices.") || c.starts_with("calib.") || c.starts_with("correction.") || c.starts_with("defaults.") => {
+            // Device management, calibration, headphone correction, the defaults switch and
+            // the Windows output notice answer with their own results.
+            c if c.starts_with("devices.") || c.starts_with("calib.") || c.starts_with("correction.") || c.starts_with("defaults.") || c.starts_with("output.") => {
                 if !Self::is_feature_command(c) {
                     log(&format!("unknown command: {}", c));
                     if r.has_id() {
@@ -497,11 +509,16 @@ impl AppService {
     }
 
     fn is_feature_command(c: &str) -> bool {
-        devices_cmds::DEVICES_COMMANDS.contains(&c) || calib_cmds::CALIB_COMMANDS.contains(&c) || correction_cmds::CORRECTION_COMMANDS.contains(&c) || defaults_cmds::DEFAULTS_COMMANDS.contains(&c)
+        devices_cmds::DEVICES_COMMANDS.contains(&c)
+            || calib_cmds::CALIB_COMMANDS.contains(&c)
+            || correction_cmds::CORRECTION_COMMANDS.contains(&c)
+            || defaults_cmds::DEFAULTS_COMMANDS.contains(&c)
+            || output_cmds::OUTPUT_COMMANDS.contains(&c)
     }
 
-    /// A `devices.`, `calib.`, `correction.` or `defaults.` command (see app/devices_cmds.rs,
-    /// app/calib_cmds.rs, app/correction_cmds.rs and app/defaults_cmds.rs).
+    /// A `devices.`, `calib.`, `correction.`, `defaults.` or `output.` command (see
+    /// app/devices_cmds.rs, app/calib_cmds.rs, app/correction_cmds.rs, app/defaults_cmds.rs
+    /// and app/output_cmds.rs).
     fn feature_command(&mut self, a: &Args) -> Result<Value, CmdError> {
         let cmd = a.cmd();
         if cmd.starts_with("devices.") {
@@ -510,6 +527,8 @@ impl AppService {
             self.correction_command(a)
         } else if cmd.starts_with("defaults.") {
             self.defaults_command(a)
+        } else if cmd.starts_with("output.") {
+            self.output_command(a)
         } else {
             self.calib_command(a)
         }
@@ -895,6 +914,8 @@ impl AppService {
         // The user decides now: any pending automatic restart is over.
         let was_recovering = self.recovery.is_recovering();
         self.recovery.cancel(Instant::now());
+        // A new session (or none): an output kept in the last one is asked about again.
+        self.output_watch_reset();
         if on {
             self.testing = false;
             self.is_on = true;
@@ -1137,6 +1158,7 @@ impl AppService {
 
     fn on_device_event(&mut self, e: DeviceEvent) {
         self.monitor.record_device_event(e.to_json());
+        self.output_device_event(&e);
         if let DeviceEvent::FormatChanged { id } = &e {
             self.format_changes.insert(id.clone(), Instant::now());
         }
@@ -1260,6 +1282,14 @@ impl AppService {
     // ---------------------------------------------------------- Windows output
 
     fn route_output_to_source(&mut self) {
+        self.route_output(output_route::Why::Start);
+    }
+
+    /// Points Windows at the capture device. `why` decides what is remembered to restore
+    /// later (output_route::remember_for). On a start, an output the user chose to keep in
+    /// this session, or one a showing notice asks about, is left alone, so a restart never
+    /// decides for them.
+    fn route_output(&mut self, why: output_route::Why) {
         let Some(source) = self.source.as_ref().map(|s| s.id.clone()) else { return };
         if !self.settings.auto_switch_output {
             return;
@@ -1269,7 +1299,10 @@ impl AppService {
             self.routed_output = Some(source);
             return;
         }
-        if let Some(c) = output_route::to_remember(current.as_deref(), self.routed_output.as_deref()) {
+        if why == output_route::Why::Start && self.output_left_to_user(current.as_deref()) {
+            return;
+        }
+        if let Some(c) = output_route::remember_for(why, current.as_deref(), self.routed_output.as_deref()) {
             self.settings.previous_output_id = Some(c);
             self.settings.save();
         }
@@ -1393,6 +1426,7 @@ impl AppService {
                 "spatial": self.spatial_state(),
                 "autoProfile": self.auto.status_json(&self.settings.auto_profiles),
                 "useDefaults": super::use_defaults::state_json(&self.settings),
+                "outputNotice": self.output_notice_json(),
                 "settings": {
                     "tracking": self.settings.tracking,
                     "autoCenter": self.settings.auto_center,
@@ -1463,10 +1497,8 @@ fn source_layout_text(s: Option<&DeviceInfo>) -> String {
     }
 }
 
-const VIRTUAL_NAMES: [&str; 4] = ["Steam Streaming Speakers", "Virtual Audio Driver", "Voicemeeter", "Virtual"];
-
 fn looks_virtual(s: Option<&DeviceInfo>) -> bool {
-    s.map(|s| VIRTUAL_NAMES.iter().any(|n| contains_ci(&s.name, n))).unwrap_or(false)
+    s.map(|s| wasapi::looks_virtual_name(&s.name)).unwrap_or(false)
 }
 
 fn emit_status(engine: &EngineHost, tracking: &AtomicBool) {
