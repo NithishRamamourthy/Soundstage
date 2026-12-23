@@ -112,11 +112,15 @@ window.Bridge = (() => {
   // ------------------------------------------------------------- browser preview
   // Everything below is made up, for working on the design in a plain browser. Pages show
   // a "Preview" badge when Bridge.preview is true; none of this reaches the real app.
+  // ?routes=none leaves out the second virtual device, so the App mixer's placement guide
+  // can be seen with no spare device to suggest.
+  const noSpareDevice = /[?&]routes=none(&|$)/.test((typeof location !== "undefined" && location.search) || "");
   const devices = [
     { id: "hp", name: "Headphones (WH-1000XM6 Stereo)", channels: 2, maxChannels: 2, sampleRate: 48000 },
     { id: "steam", name: "Speakers (Steam Streaming Speakers)", channels: 8, maxChannels: 8, sampleRate: 48000 },
     { id: "spk", name: "Speakers (Realtek(R) Audio)", channels: 2, maxChannels: 6, sampleRate: 48000 },
-  ];
+    { id: "vad", name: "Speakers (Virtual Audio Driver)", channels: 2, maxChannels: 2, sampleRate: 48000 },
+  ].filter((d) => !(noSpareDevice && d.id === "vad"));
   const layout71 = {
     names: ["FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR"],
     azimuth: [-30, 30, 0, 0, -150, 150, -90, 90],
@@ -422,6 +426,7 @@ window.Bridge = (() => {
   // request (return a result or a Promise, or throw an Error with .code), previewEmit
   // fires an event to on() listeners.
   const previewResponders = {};
+  let settingsHook = null;
   const previewTransport = (m) => {
     const { id, deviceId, cmd, ...rest } = m;
     const args = Object.assign({}, rest);
@@ -469,10 +474,15 @@ window.Bridge = (() => {
     previewModel,
     previewAllowUnverified: query.get("unverified") === "1",
     setPreviewHpGate: (fn) => { hpGate = typeof fn === "function" ? fn : null; },
+    // The made-up devices and the ids the preview state picks (pages/preview-data.js's mixer).
+    previewDevices: devices.map((d) => Object.assign({}, d)),
+    previewDeviceIds: { output: "hp", source: "steam" },
+    // pages/preview-data.js imitates what happens after a Windows settings page opens.
+    setPreviewSettingsHook: (fn) => { settingsHook = typeof fn === "function" ? fn : null; },
     snapshot: () => Promise.resolve({ state: null, headphones: null, forcedClassic: false, engineInfo: null, capabilities: [], health: null }),
     ready: () => Promise.resolve(),
     openRelease: (url) => { window.open(url, "_blank"); return Promise.resolve(); },
-    openSoundSettings: () => Promise.resolve(),
+    openSoundSettings: (which) => { if (settingsHook) settingsHook(which); return Promise.resolve(); },
     getAutostart: () => Promise.resolve(autostart),
     setAutostart: (v) => { autostart = v; return Promise.resolve(v); },
     getShortcuts: () => Promise.resolve(shortcutInfo()),

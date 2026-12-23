@@ -16,6 +16,16 @@ pub struct DeviceInfo {
     pub max_channels: usize,
 }
 
+/// Names that mark a virtual playback device (nothing plays it out loud by itself). A guess
+/// from the name only: Windows does not say whether a device is virtual.
+pub const VIRTUAL_NAMES: [&str; 4] = ["Steam Streaming Speakers", "Virtual Audio Driver", "Voicemeeter", "Virtual"];
+
+/// True when the device's name looks like one of `VIRTUAL_NAMES` (any case).
+pub fn looks_virtual_name(name: &str) -> bool {
+    let n = name.to_lowercase();
+    VIRTUAL_NAMES.iter().any(|v| n.contains(&v.to_lowercase()))
+}
+
 /// "Stereo", "5.1 surround", "7.1 surround" or "N channels".
 pub fn layout_name(channels: usize) -> String {
     match channels {
