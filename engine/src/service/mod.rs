@@ -3,6 +3,7 @@
 pub mod app;
 pub mod auto_profiles;
 pub mod headphones;
+pub mod output_route;
 pub mod protocol;
 pub mod profiles;
 pub mod settings;

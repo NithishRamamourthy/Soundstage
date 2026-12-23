@@ -273,7 +273,7 @@
       try { applyFx(await request("room.compare", { on })); comparedHere = on; } catch (e) { render(); }
     }
     async function importIr() {
-      const path = irPath.value.trim();
+      const path = api.cleanPath(irPath.value);
       irError.hidden = true;
       if (!path) { irPath.focus(); showIrError("Type the full path of a WAV file, for example C:\\Users\\you\\Music\\hall.wav."); return; }
       sendSoon.flush();
