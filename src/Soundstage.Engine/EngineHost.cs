@@ -99,9 +99,11 @@ namespace Soundstage.Engine
         public double InputDb, OutputDb;
         public double BufferMs, AdjustPercent;
         public int Underruns;
-        /// <summary>What the engine adds between capture and headphones, roughly: the source
-        /// device's packet, the queue and the output buffer (Bluetooth comes on top).</summary>
+        /// <summary>Everything the engine adds between capture and headphones: the source
+        /// device's packet, the queue, the output buffer and the renderer (Bluetooth comes on
+        /// top). The sum of the parts below; this engine has no processing chain.</summary>
         public double LatencyMs;
+        public double CaptureMs, OutputBufferMs, ProcessingMs, RenderMs;
         /// <summary>The queue size the engine is aiming for now (it grows after dropouts).</summary>
         public double TargetMs;
         /// <summary>Peak level per source channel since the last call, 0..1 (null when stopped).</summary>
@@ -119,6 +121,8 @@ namespace Soundstage.Engine
         float _inPeak, _outPeak;
         volatile float[] _chanPeak;
         StereoRing _ring;
+        volatile IRenderer _renderer;
+        volatile bool _demo;              // the test sound ignores Bypass
         int _sourceRate;
         volatile float _outputMs, _packetMs;
         int _lastSamples;
@@ -307,7 +311,12 @@ namespace Soundstage.Engine
                 s.AdjustPercent = ring.Epsilon * 100.0;
                 s.Underruns = ring.Underruns;
                 s.TargetMs = 1000.0 * ring.TargetFrames / _sourceRate;
-                s.LatencyMs = _packetMs + s.BufferMs + _outputMs;
+                IRenderer r = _renderer;
+                s.CaptureMs = _packetMs;
+                s.OutputBufferMs = _outputMs;
+                s.ProcessingMs = 0;
+                s.RenderMs = (r == null || (Bypass && !_demo)) ? 0 : 1000.0 * r.LatencyFrames / _sourceRate;
+                s.LatencyMs = s.CaptureMs + s.BufferMs + s.OutputBufferMs + s.ProcessingMs + s.RenderMs;
             }
             return s;
         }
@@ -462,6 +471,8 @@ namespace Soundstage.Engine
                 _packetMs = opt.Demo ? 2f : 10f;   // Windows hands over captured audio every ~10 ms
                 Say("Delay  : " + opt.Latency + " (queue " + plan.RingMs.ToString("0", Inv) + " ms, output " + plan.OutputMs.ToString("0", Inv) + " ms)");
                 _ring = ring;
+                _demo = opt.Demo;
+                _renderer = dsp;
                 _chanPeak = new float[layout.Count];
 
                 IAudioClient srcClientLocal = srcClient, outClientLocal = outClient;
@@ -514,6 +525,7 @@ namespace Soundstage.Engine
                 Wasapi.timeEndPeriod(1);
                 if (captureEvent != null) captureEvent.Dispose();
                 _ring = null;
+                _renderer = null;
                 _chanPeak = null;
                 _loopFault = null;
                 _running = false;

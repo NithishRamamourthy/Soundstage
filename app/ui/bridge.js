@@ -169,16 +169,31 @@ window.Bridge = (() => {
   const t0 = performance.now();
   const started = Date.now();
   let pose = { yaw: 0, pitch: 0, roll: 0 };
+  // The delay breakdown (`status.latency`) as the Rust engine reports it: capture, queue and
+  // Windows buffer made up; processing from the preview's limiter (pages/preview-data.js);
+  // the renderer's own delay at 48 kHz (measured responses 19.3 samples, plus 256 for the
+  // tone match; the simple head model 0.255 ms).
+  const previewLatency = (running, t) => {
+    if (!running) return { totalMs: 0, captureMs: 0, queueMs: 0, outputBufferMs: 0, processingMs: 0, renderMs: 0 };
+    const st = state.settings;
+    const parts = {
+      captureMs: 10, queueMs: 8 + 0.6 * Math.sin(t), outputBufferMs: 10.5,
+      processingMs: window.Bridge && typeof window.Bridge.previewProcessingMs === "function" ? window.Bridge.previewProcessingMs() : 0,
+      renderMs: st.measuredModel ? (19.3 + (st.matchDirect ? 256 : 0)) / 48 : 1000 * 0.0875 / 343,
+    };
+    return Object.assign({ totalMs: parts.captureMs + parts.queueMs + parts.outputBufferMs + parts.processingMs + parts.renderMs }, parts);
+  };
   setInterval(() => {
     const t = (performance.now() - t0) / 1000;
     const running = state.isRunning;
     const peaks = running ? layout71.names.map((_, i) => Math.max(0, 0.15 + 0.5 * Math.abs(Math.sin(t * (1.3 + i * 0.37) + i)))) : null;
     pose = running ? { yaw: 38 * Math.sin(t * 0.5), pitch: 6 * Math.sin(t * 0.8), roll: 3 * Math.sin(t * 0.6) } : { yaw: 0, pitch: 0, roll: 0 };
+    const lat = previewLatency(running, t);
     fire("status", {
       running, yaw: pose.yaw, pitch: pose.pitch, roll: pose.roll,
       trackerRate: running ? 25 : 0, tracked: running, inputDb: running ? -14 + 6 * Math.sin(t * 3) : -120,
       outputDb: running ? -12 + 5 * Math.sin(t * 2.7) : -120, peaks, bufferMs: running ? 9 : 0, underruns: 0,
-      latencyMs: running ? 29 + Math.sin(t) : 0, targetMs: running ? 8 : 0,
+      latencyMs: lat.totalMs, latency: lat, targetMs: running ? 8 : 0,
     });
   }, 33);
   const trackingSnapshot = () => {
@@ -212,8 +227,10 @@ window.Bridge = (() => {
         queue: { nowMs: 8.2, last5s: { minMs: 6.1, avgMs: 8.3, maxMs: 10.2, samples: 500 }, sinceStart: { minMs: 5.2, avgMs: 8.4, maxMs: 12.4, samples: 10000 } },
         timing: { packetProcess: { sinceStart: hist(180), last5s: hist(175) }, outputWork: { sinceStart: hist(40), last5s: hist(38) }, outputWake: { sinceStart: hist(1000), last5s: hist(1000) },
           dspCpuPercent: { last5s: 1.9, sinceStart: 2.0 }, note: "Preview values." },
-        latency: { engineMs: { value: 29, kind: "estimated" }, capturePacketMs: { value: 10, kind: "estimated" }, queueMs: { value: 8.3, kind: "measured" },
-          resamplerMs: { value: 0.2, kind: "estimated" }, outputBufferMs: { value: 10.5, kind: "measured" }, bluetoothMs: { value: null, kind: "unavailable" }, note: "Preview values." },
+        latency: ((L) => ({ totalMs: { value: L.totalMs, kind: "estimated" }, engineMs: { value: L.totalMs, kind: "estimated" }, capturePacketMs: { value: L.captureMs, kind: "estimated" },
+          queueMs: { value: L.queueMs, kind: "measured" }, outputBufferMs: { value: L.outputBufferMs, kind: "measured" },
+          processingMs: { value: L.processingMs, kind: "computed" }, processingFrames: Math.round(L.processingMs * 48), renderMs: { value: L.renderMs, kind: "computed" }, renderFrames: L.renderMs * 48,
+          resamplerMs: { value: 0, kind: "computed" }, bluetoothMs: { value: null, kind: "unavailable" }, note: "Preview values." }))(previewLatency(true, (performance.now() - t0) / 1000)),
       },
     };
   };

@@ -82,11 +82,25 @@ Notes:
 - The "direct compare" bypass in the capture loop folds the main mix to stereo, adds
   separated apps as plain stereo and skips this chain. That is consistent: direct compare
   means plain stereo.
-- `ProcessedRenderer` adds delay only while the look-ahead limiter is on (look-ahead plus
-  8 samples) or an impulse response is playing (one convolution block, 256 to 1024
-  samples). The current amount is in the meters as `addedLatencyMs` (shown as "Added
-  latency" on the Soundstage EQ page); it applies equally to separated apps, which pass
-  through the same chain. The engine's own delay figure (`latencyMs`) does not include it.
+- The chain adds delay only while the look-ahead limiter is on (look-ahead rounded to
+  whole samples, plus 8 samples for the true-peak interpolator) or an impulse response is
+  playing (one convolution block: 256 samples up to 1 s, 512 up to 3 s, 1024 beyond; a
+  room switched off keeps it until it has faded out). Every other stage works sample by
+  sample. `FxChain::latency_frames` computes it from the settings the chain is running
+  with; the processing thread publishes it after every block, so the engine's delay figure
+  (`latencyMs`, `latency.processingMs` in `status`) includes it and follows changes at
+  once. The same amount is in the meters as `addedLatencyMs` (shown as "Added latency" on
+  the Soundstage EQ page); it applies equally to separated apps, which pass through the
+  same chain. At 48 kHz: limiter at 2 ms adds 104 samples (2.2 ms); at 5 ms, 248 (5.2 ms).
+- The renderer before the chain has a small fixed delay of its own, also in the figure
+  (`latency.renderMs`): the measured-response renderer delays a source straight ahead by
+  its delay-line offset (2 samples), the responses' pre-roll (7 samples at 48 kHz) and the
+  nearer ear's onset (about 10 samples for the built-in KEMAR profile), 19.3 samples
+  (0.40 ms) in all at 48 kHz; Match direct sound (on by default) is a 512-tap linear-phase
+  filter and adds 256 samples (5.3 ms at 48 kHz, 5.8 ms at 44.1 kHz) more. The simple head
+  model delays a front source by the head radius over the speed of sound (0.255 ms). The
+  responses themselves are minimum-phase and run sample by sample, and the queue's
+  resampler reads frames already counted in the queue fill, so neither adds anything else.
 
 ## Built-in room ("RoomPercent") and the room presets
 

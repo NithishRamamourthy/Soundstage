@@ -93,14 +93,67 @@ pub struct EngineStatus {
     pub output_db: f64,
     pub buffer_ms: f64,
     pub underruns: u32,
-    /// What the engine adds between capture and headphones: the source's packet, the
-    /// queue and the output buffer (Bluetooth comes on top). An estimate built from the
-    /// measured packet size, queue fill and output buffer fill.
+    /// Everything Soundstage adds between capture and headphones (`latency.total_ms`):
+    /// the source's packet, the queue, the output buffer, the processing chain and the
+    /// renderer. Bluetooth comes on top and is not included.
     pub latency_ms: f64,
+    /// The parts of `latency_ms`.
+    pub latency: LatencyBreakdown,
     /// The queue size the engine aims for now (it grows after dropouts).
     pub target_ms: f64,
     /// Peak level per source channel since the last call, 0..1 (None when stopped).
     pub channel_peaks: Option<Vec<f32>>,
+}
+
+/// The delay Soundstage adds, by where it comes from, in milliseconds. Capture, queue and
+/// output buffer are measured (or planned until measured); processing and render are
+/// computed from the settings the audio thread is running with. Bluetooth transmission
+/// and Windows' own mixing beyond the reported buffer are not included.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LatencyBreakdown {
+    /// The last captured packet: its first sample waited that long before processing.
+    pub capture_ms: f64,
+    /// Audio waiting in the queue between processing and output (it includes the
+    /// resampler's look-ahead, which never reaches past the newest queued frame).
+    pub queue_ms: f64,
+    /// Audio waiting in the headphones' Windows buffer.
+    pub output_buffer_ms: f64,
+    /// The processing chain: an impulse response's convolution block and the limiter's
+    /// look-ahead, while they are on.
+    pub processing_ms: f64,
+    /// The renderer: fixed delay-line and filter offsets for a source straight ahead,
+    /// and the tone match's linear-phase filter while it is on.
+    pub render_ms: f64,
+    pub total_ms: f64,
+}
+
+impl LatencyBreakdown {
+    /// Builds the breakdown from its measured parts (ms) and the renderer's and chain's
+    /// delays in frames at `dsp_rate`, the rate both run at (the source's).
+    pub fn from_parts(capture_ms: f64, queue_ms: f64, output_buffer_ms: f64, processing_frames: f64, render_frames: f64, dsp_rate: u32) -> LatencyBreakdown {
+        let ms = |frames: f64| if frames.is_finite() && frames > 0.0 { 1000.0 * frames / dsp_rate.max(1) as f64 } else { 0.0 };
+        let (processing_ms, render_ms) = (ms(processing_frames), ms(render_frames));
+        LatencyBreakdown {
+            capture_ms,
+            queue_ms,
+            output_buffer_ms,
+            processing_ms,
+            render_ms,
+            total_ms: capture_ms + queue_ms + output_buffer_ms + processing_ms + render_ms,
+        }
+    }
+
+    /// As the protocol sends it (`status.latency`).
+    pub fn to_json(self) -> serde_json::Value {
+        serde_json::json!({
+            "totalMs": self.total_ms,
+            "captureMs": self.capture_ms,
+            "queueMs": self.queue_ms,
+            "outputBufferMs": self.output_buffer_ms,
+            "processingMs": self.processing_ms,
+            "renderMs": self.render_ms,
+        })
+    }
 }
 
 /// What the engine tells its owner.
@@ -231,6 +284,24 @@ impl SessionDsp {
             }
         }
     }
+
+    /// The delay the main mix gets now, in frames at the session's rate: (renderer,
+    /// processing chain). The direct comparison folds to stereo with neither, so both
+    /// are zero then. Allocation-free.
+    #[inline]
+    fn latency(&self, bypass: bool) -> (f64, usize) {
+        if bypass {
+            return (0.0, 0);
+        }
+        (self.renderer.latency_frames(), self.chain.as_ref().map(|c| c.latency_frames()).unwrap_or(0))
+    }
+
+    /// Publishes `latency` to the session's counters for the status reader.
+    #[inline]
+    fn publish_latency(&self, bypass: bool, counters: &AudioCounters) {
+        let (render, processing) = self.latency(bypass);
+        counters.set_dsp_latency(render, processing);
+    }
 }
 
 /// Renders (or, for the direct comparison, folds to stereo) one block, timing it.
@@ -239,6 +310,7 @@ fn render_block(session: &Session, dsp: &mut SessionDsp, fold: &StereoFold, bypa
     let t = Instant::now();
     dsp.process(fold, bypass, input, frames, output);
     let c = &session.counters;
+    dsp.publish_latency(bypass, c);
     c.dsp_ns.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
     c.dsp_frames.fetch_add(frames as u64, Ordering::Relaxed);
 }
@@ -384,7 +456,9 @@ impl EngineHost {
             let packet_ms = if packet > 0 { 1000.0 * packet as f64 / rate } else { sess.packet_ms };
             let pad = sess.counters.last_padding_frames.load(Ordering::Relaxed);
             let output_ms = if pad > 0 { 1000.0 * pad as f64 / sess.output_rate.max(1) as f64 } else { sess.output_ms };
-            s.latency_ms = packet_ms + s.buffer_ms + output_ms;
+            let (render, processing) = sess.counters.dsp_latency();
+            s.latency = LatencyBreakdown::from_parts(packet_ms, s.buffer_ms, output_ms, processing, render, sess.source_rate);
+            s.latency_ms = s.latency.total_ms;
         }
         s
     }
@@ -640,6 +714,7 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
             counters: Arc::new(AudioCounters::new()),
             info,
         });
+        dsp.publish_latency(bypass.load(Ordering::Relaxed), &session.counters);
         *shared.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session.clone());
 
         // ---- threads ----
@@ -899,6 +974,7 @@ fn run(opt: EngineOptions, shared: Arc<Shared>, pose: Arc<HeadPose>, render: Arc
         counters: Arc::new(AudioCounters::new()),
         info,
     });
+    dsp.publish_latency(false, &session.counters);
     *shared.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session.clone());
     shared.running.store(true, Ordering::SeqCst);
     events(EngineEvent::StateChanged);
@@ -977,11 +1053,91 @@ mod tests {
         assert!(snap["session"]["timing"]["dspCpuPercent"]["sinceStart"].as_f64().unwrap() > 0.0);
         let status = host.status();
         assert!(status.running && status.target_ms > 0.0);
+        // the simple head model at 48 kHz: a front source reaches the ears 0.255 ms late
+        let l = status.latency;
+        assert!((l.render_ms - 1000.0 * 0.0875 / 343.0).abs() < 1e-3, "render {}", l.render_ms);
+        assert_eq!(l.processing_ms, 0.0, "no processing chain set");
+        assert!((l.total_ms - (l.capture_ms + l.queue_ms + l.output_buffer_ms + l.processing_ms + l.render_ms)).abs() < 1e-9);
+        assert_eq!(status.latency_ms, l.total_ms);
+        let lat = &snap["session"]["latency"];
+        assert!((lat["renderMs"]["value"].as_f64().unwrap() - l.render_ms).abs() < 1e-9);
+        assert_eq!(lat["engineMs"], lat["totalMs"]);
         host.stop();
         assert!(!host.is_running());
         assert!(host.view().is_none());
         let got: Vec<String> = rx.try_iter().collect();
         assert!(got.iter().all(|m| !m.starts_with("fault")), "{:?}", got);
+    }
+
+    // ---- the delay figure ----
+
+    #[test]
+    fn latency_breakdown_adds_every_part() {
+        let b = LatencyBreakdown::from_parts(10.0, 8.0, 12.0, 104.0, 275.3, 48000);
+        assert!((b.processing_ms - 104.0 / 48.0).abs() < 1e-12);
+        assert!((b.render_ms - 275.3 / 48.0).abs() < 1e-12);
+        assert!((b.total_ms - (30.0 + 104.0 / 48.0 + 275.3 / 48.0)).abs() < 1e-12);
+        // the renderer and the chain run at the source's rate, whatever the output's
+        let b = LatencyBreakdown::from_parts(10.0, 8.0, 12.0, 96.0, 0.0, 44100);
+        assert!((b.processing_ms - 96.0 / 44.1).abs() < 1e-12);
+        assert_eq!(b.render_ms, 0.0);
+        // nothing on: the old three-part estimate
+        let b = LatencyBreakdown::from_parts(10.0, 8.0, 12.0, 0.0, 0.0, 48000);
+        assert_eq!((b.processing_ms, b.render_ms, b.total_ms), (0.0, 0.0, 30.0));
+        // nonsense counts add nothing
+        let b = LatencyBreakdown::from_parts(1.0, 1.0, 1.0, f64::NAN, -5.0, 0);
+        assert_eq!(b.total_ms, 3.0);
+        let j = LatencyBreakdown::from_parts(1.0, 2.0, 3.0, 48.0, 96.0, 48000).to_json();
+        for (k, v) in [("totalMs", 9.0), ("captureMs", 1.0), ("queueMs", 2.0), ("outputBufferMs", 3.0), ("processingMs", 1.0), ("renderMs", 2.0)] {
+            assert!((j[k].as_f64().unwrap() - v).abs() < 1e-12, "{}", k);
+        }
+    }
+
+    /// What the processing thread publishes after each block follows the settings: the
+    /// limiter, the tone match, the direct comparison.
+    #[test]
+    fn published_delay_follows_the_settings() {
+        use crate::dsp::hrtf::HrtfBinaural;
+        use crate::dsp::FixedHead;
+        let layout = SpeakerLayout::single(0.0);
+        let settings = Arc::new(RenderSettings::with_room(0.0)); // tone match on, as by default
+        let renderer = HrtfBinaural::new(RATE, layout.clone(), Arc::new(FixedHead::default()), settings.clone()).unwrap();
+        let render_on = renderer.latency_frames();
+        let mut p = ProcessingConfig::default();
+        let h = FxHandle::new(&p, &RoomConfig::default());
+        let mut dsp = SessionDsp::new(Box::new(renderer), None, Some(&h), RATE);
+        let counters = AudioCounters::new();
+        let fold = StereoFold::new(&layout);
+        let input = vec![0.1f32; 480];
+        let mut out = vec![0f32; 960];
+        let mut run = |dsp: &mut SessionDsp, bypass: bool| {
+            for _ in 0..10 {
+                dsp.process(&fold, bypass, &input, 480, &mut out);
+                dsp.publish_latency(bypass, &counters);
+            }
+            counters.dsp_latency()
+        };
+        let (render, processing) = run(&mut dsp, false);
+        assert!((render - render_on).abs() < 1e-3 && processing == 0.0, "{} {}", render, processing);
+        assert!(render > 256.0, "the tone match's 256 samples are in");
+        p.limiter.enabled = true;
+        p.limiter.lookahead_ms = 3.0;
+        h.update(&p, &RoomConfig::default());
+        assert_eq!(run(&mut dsp, false).1, 144.0 + 8.0);
+        settings.set_match_direct(false);
+        let (render_off, _) = run(&mut dsp, false);
+        assert!((render_on - render_off - 256.0).abs() < 1e-3);
+        p.limiter.enabled = false;
+        h.update(&p, &RoomConfig::default());
+        assert_eq!(run(&mut dsp, false).1, 0.0);
+        // the direct comparison skips both
+        p.limiter.enabled = true;
+        h.update(&p, &RoomConfig::default());
+        assert_eq!(run(&mut dsp, true), (0.0, 0.0));
+        let (r, pr) = run(&mut dsp, false);
+        assert!(r > 0.0 && pr == 152.0);
+        let b = LatencyBreakdown::from_parts(0.0, 0.0, 0.0, pr, r, RATE);
+        assert!((b.processing_ms - 152.0 / 48.0).abs() < 1e-9);
     }
 
     // ---- separated apps and the processing chain (SessionDsp) ----

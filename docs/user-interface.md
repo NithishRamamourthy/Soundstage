@@ -37,6 +37,17 @@ narrower in page pixels, so it collapses sooner). The button at its foot collaps
 expands it by hand; that choice is remembered on this PC, and choosing the size the window
 would pick anyway goes back to automatic. Collapsed items show their name as a tooltip.
 
+### Delay figure
+
+The Dashboard's **Engine delay** tile and the Spatial audio page's **Delay added** and
+**Delay** values show `status.latencyMs`: everything Soundstage adds, including the
+processing chain and the renderer. Hovering (or focusing) one shows its parts from
+`status.latency`, for example "Captured packet 10 ms + queue 8 ms + Windows buffer 10 ms +
+processing 2.2 ms + renderer 5.7 ms = 36 ms. Bluetooth delay is not included: Windows does
+not report it." With an engine that sends only `latencyMs` the tooltip says what the figure
+covers without the parts. The Diagnostics page's Latency card lists every part with its
+measured / estimated / computed label.
+
 ## Keyboard
 
 | Keys | Where | Does |
@@ -171,7 +182,7 @@ exists:
 | Engine start | the shell's `down` events, `state.engine` against the Engine setting (classic engine took over), `health.pendingCommands` and `health.lastError`, `state.engineState` |
 | No audio | headphones and capture device chosen, `state.noVirtualDevice`, the devices' Windows state (`diagnostics.devices`), spatial audio on but not running, reconnecting (`diagnostics.recovery`), silence on the input while running (`status.inputDb`) and whether Windows' default output is the capture device (`diagnostics.devices.windowsDefaultId`) |
 | Dropouts | `session.counters` (underruns, overruns, dropped frames, discontinuities), underruns in the last 10 s (from `status.underruns`), renderer CPU share |
-| Latency | `session.latency.engineMs` (estimated), queue growth after dropouts (`session.buffering`); Bluetooth latency is unavailable |
+| Latency | `session.latency.totalMs` (or `engineMs` from older engines), how much the processing chain and the renderer add (`processingMs`, `renderMs`, with the setting that causes it), queue growth after dropouts (`session.buffering`); Bluetooth latency is unavailable |
 | Head tracking | the Tracking setting, `state.trackerMissing` (Fix tracker), the tracker state machine, jitter and rejected samples from `tracking.measured` |
 | Headphones and Bluetooth | the `headphones` event: connected, battery, codec as reported |
 | Channels | `state.layout`, `state.canSetUpSurround` (Set up surround), the output device's channel count, clipped samples |
@@ -180,8 +191,9 @@ Nothing in it is invented: a topic without data says what it waits for ("Checked
 spatial audio or the test sound runs", "This engine does not report it").
 
 The rest of the section shows the engine's diagnostics snapshot (session formats,
-buffering, the latency parts with the engine's own **measured / estimated / unavailable**
-label, timing percentiles for the last 5 s or since start, renderer CPU, queue fill,
+buffering, the latency parts (total, captured packet, queue, the headphones' Windows buffer,
+processing chain, renderer, Bluetooth) with the engine's own **measured / estimated /
+computed / unavailable** label, timing percentiles for the last 5 s or since start, renderer CPU, queue fill,
 counters, devices, and the error, recovery and device-change histories), the tracker's
 statistics, the engine's `health`, version, protocol and capabilities, and **Retry now**
 (`audio.retry`). The classic engine reports none of the snapshot; the section says so.
@@ -304,6 +316,10 @@ loaded only in the preview, through two hooks:
 - `Bridge.previewResponders[cmd] = (args) => result` answers `request(cmd)` (return a value
   or a Promise, or throw an Error with `.code`); it is consulted before the built-in preview;
 - `Bridge.previewEmit(type, data)` fires an event to `on()` listeners.
+
+`pages/preview-data.js` also sets `Bridge.previewProcessingMs()`, which the preview's
+`status.latency` and diagnostics use, so the delay figure follows the preview's limiter
+setting; the renderer part follows Measured ear responses and Match direct sound.
 
 Neither exists in the real app. Files cannot be saved or opened in the preview; the report
 is downloaded by the browser instead.

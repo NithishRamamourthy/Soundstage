@@ -25,11 +25,17 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
 - Apps must play into a **virtual playback device**, which Soundstage captures in loopback.
   Windows mixes everything on that device into one stream, so the main mix cannot be split
   by app. Soundstage does not install a virtual device itself.
-- **Delay figure.** The delay the app shows (`latencyMs`) is Soundstage's own estimate:
-  capture packet plus queue plus the headphones' Windows buffer. It does not include
-  Bluetooth delay (not visible to Soundstage and not measured), and it does not include the
-  delay the processing chain adds (look-ahead limiter, impulse response block), which is
-  shown separately as "Added latency" on the Soundstage EQ page (`addedLatencyMs`).
+- **Delay figure.** The delay the app shows (`latencyMs`) is everything Soundstage itself
+  adds: capture packet, queue and the headphones' Windows buffer (measured), plus the
+  processing chain (look-ahead limiter, impulse response block) and the renderer (filter
+  offsets, Match direct sound's linear-phase filter), computed from the running settings.
+  Its parts are in the tooltip and on the Diagnostics page. It does not include Bluetooth
+  delay (not visible to Soundstage and not measured) or Windows' own mixing beyond the
+  buffer fill it reports. The capture and queue parts are instantaneous readings, so the
+  figure moves by a few milliseconds as packets arrive. The renderer part is for a source
+  straight ahead; sources to the side reach the far ear up to about 0.7 ms later, as they
+  would in a real room. Separated apps (app mixer) have queues of their own whose delay is
+  not in the figure.
 - **Sample formats.** The Rust engine accepts 16, 24 and 32-bit PCM and 32-bit float;
   8-bit, 64-bit float, 20-bit and compressed formats are refused. The classic engine
   accepts only 32-bit float.

@@ -730,6 +730,16 @@ impl Renderer for HrtfBinaural {
             self.block_left -= n;
         }
     }
+
+    /// The delay line's fixed offset (`MIN_DELAY`), the responses' pre-roll, the nearer
+    /// ear's delay for a source straight ahead and, while the tone match is on, the centre
+    /// of its linear-phase filter. Propagation delay (off by default) is a chosen effect,
+    /// not processing delay, and is left out.
+    fn latency_frames(&self) -> f64 {
+        let matched = self.settings.match_direct() && !self.timbre.taps.is_empty();
+        let timbre = if matched { self.timbre.latency() } else { 0 };
+        MIN_DELAY + self.set.pre_roll as f64 + self.set.front_delay + timbre as f64
+    }
 }
 
 #[cfg(test)]
@@ -819,6 +829,59 @@ pub(crate) mod tests {
             done += n;
         }
         out
+    }
+
+    /// Where a rendered impulse first reaches 15% of its peak (the onset rule the set
+    /// uses), in either ear, with the crossing interpolated.
+    fn arrival(out: &[f32]) -> f64 {
+        let ear = |e: usize| -> f64 {
+            let x: Vec<f32> = out.chunks(2).map(|f| f[e].abs()).collect();
+            let thr = 0.15 * x.iter().fold(0f32, |m, &v| m.max(v));
+            let i = x.iter().position(|&v| v >= thr).unwrap();
+            if i == 0 {
+                return 0.0;
+            }
+            (i - 1) as f64 + ((thr - x[i - 1]) / (x[i] - x[i - 1])).clamp(0.0, 1.0) as f64
+        };
+        ear(0).min(ear(1))
+    }
+
+    #[test]
+    fn latency_is_where_a_front_impulse_arrives() {
+        for rate in [44100u32, 48000, 96000] {
+            let settings = quiet_settings();
+            let new = || HrtfBinaural::new(rate, SpeakerLayout::single(0.0), Arc::new(FixedHead::default()), settings.clone()).unwrap();
+            let mut r = new();
+            assert_eq!(r.set.pre_roll, (6.0 / 44100.0 * rate as f64).round() as usize);
+            let mut impulse = vec![0f32; rate as usize / 10];
+            impulse[0] = 1.0;
+            let off = r.latency_frames();
+            let without = render(&mut r, &impulse, 1);
+            let onset = arrival(&without);
+            // within two samples: the 4-point interpolator spreads a fractional delay over
+            // the samples around it, so the 15% crossing lands up to ~1.5 samples early
+            assert!((onset - off).abs() <= 2.0, "{} Hz: onset {:.2}, reported {:.2}", rate, onset, off);
+            assert!(off < 0.6e-3 * rate as f64, "{} Hz: {:.2} samples is not just filter offsets", rate, off);
+            // The tone match (on by default) is a linear-phase FIR: its centre comes on top.
+            settings.set_match_direct(true);
+            let mut r = new();
+            let on = r.latency_frames();
+            assert_eq!(on - off, r.timbre.latency() as f64);
+            assert_eq!(r.timbre.latency(), 256, "512 taps at every rate");
+            // A symmetric filter delays by its centre: the cross-correlation of the output
+            // with and without it peaks there.
+            let with = render(&mut r, &impulse, 1);
+            let lag = (200..320)
+                .max_by(|&a, &b| {
+                    let xc = |l: usize| (l..with.len() / 2).map(|n| with[2 * n] as f64 * without[2 * (n - l)] as f64).sum::<f64>();
+                    xc(a).total_cmp(&xc(b))
+                })
+                .unwrap();
+            assert_eq!(lag, 256, "{} Hz", rate);
+            // switched off live, the figure follows at once
+            settings.set_match_direct(false);
+            assert_eq!(r.latency_frames(), off);
+        }
     }
 
     #[test]

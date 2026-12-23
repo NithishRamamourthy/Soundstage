@@ -183,8 +183,20 @@ impl FxChain {
         let agc = if p.loud.enabled { self.agc.gain_db() as f32 } else { 0.0 };
         let input = if p.loud.enabled { self.agc.input_lufs() } else { None };
         m.record_loudness(agc, input, self.out_meter.short_term(), self.out_meter.momentary());
-        let lim_lat = if p.lim.enabled { Limiter::latency(&p.lim) } else { 0 };
-        m.set_latency(self.room.latency() + lim_lat);
+        m.set_latency(self.latency_frames());
+    }
+
+    /// The delay the chain adds with its settings as they are now, in samples: one
+    /// convolution block while an impulse response plays and the limiter's look-ahead plus
+    /// its true-peak interpolator. Every other stage (EQ, bass, crossfeed, width, loudness,
+    /// compressor, safety limiter) works sample by sample with no look-ahead. Zero while
+    /// the chain is off. Allocation-free.
+    pub fn latency_frames(&self) -> usize {
+        if self.p.bypass {
+            return 0;
+        }
+        let lim = if self.p.lim.enabled { Limiter::latency(&self.p.lim) } else { 0 };
+        self.room.latency() + lim
     }
 }
 
@@ -205,6 +217,10 @@ impl Renderer for ProcessedRenderer {
     fn process(&mut self, input: &[f32], frames: usize, output: &mut [f32]) {
         self.inner.process(input, frames, output);
         self.chain.process(output, frames);
+    }
+
+    fn latency_frames(&self) -> f64 {
+        self.inner.latency_frames() + self.chain.latency_frames() as f64
     }
 }
 
@@ -666,6 +682,77 @@ mod tests {
         assert!(m.limiter_gr_db > 3.0 || m.compressor_gr_db > 3.0);
         assert!(m.output_lufs.is_some());
         assert!(m.latency_frames > 0);
+    }
+
+    /// Runs half a second of audio so new settings and impulse responses are picked up
+    /// (a room switched off keeps its delay until it has faded out), then returns the
+    /// chain's delay and what its meters report.
+    fn settled_latency(chain: &mut FxChain) -> (usize, u32) {
+        for k in 0..48 {
+            let mut buf = noise(512, 0.1, 300 + k);
+            chain.process(&mut buf, 512);
+        }
+        (chain.latency_frames(), chain.shared.meters.take().latency_frames)
+    }
+
+    #[test]
+    fn latency_follows_the_limiter_settings() {
+        let mut p = ProcessingConfig::default();
+        let r = RoomConfig::default();
+        let h = FxHandle::new(&p, &r);
+        let mut c48 = h.new_chain(48000);
+        let mut c44 = h.new_chain(44100);
+        assert_eq!(settled_latency(&mut c48), (0, 0), "nothing with look-ahead is on");
+        // look-ahead rounded to whole samples, plus the true-peak interpolator's 8
+        for (ms, want48, want44) in [(0.5, 24 + 8, 22 + 8), (2.0, 96 + 8, 88 + 8), (4.0, 192 + 8, 176 + 8), (5.0, 240 + 8, 221 + 8)] {
+            p.limiter.enabled = true;
+            p.limiter.lookahead_ms = ms;
+            h.update(&p, &r);
+            assert_eq!(settled_latency(&mut c48), (want48, want48 as u32), "{} ms at 48 kHz", ms);
+            assert_eq!(settled_latency(&mut c44).0, want44, "{} ms at 44.1 kHz", ms);
+        }
+        // the rest of the chain is zero-latency, whatever is on
+        let (mut all, _) = everything_on();
+        all.limiter.lookahead_ms = 2.0;
+        h.update(&all, &r);
+        assert_eq!(settled_latency(&mut c48).0, 104);
+        all.limiter.enabled = false;
+        h.update(&all, &r);
+        assert_eq!(settled_latency(&mut c48).0, 0);
+        // the chain switched off adds nothing, limiter or not
+        all.limiter.enabled = true;
+        all.enabled = false;
+        h.update(&all, &r);
+        assert_eq!(settled_latency(&mut c48), (0, 0));
+    }
+
+    #[test]
+    fn latency_follows_the_impulse_response_block() {
+        let mut p = ProcessingConfig::default();
+        p.limiter.lookahead_ms = 2.0;
+        let mut r = RoomConfig::default();
+        let h = FxHandle::new(&p, &r);
+        let mut chain = h.new_chain(48000);
+        // longer responses use longer blocks (ir::block_for): one block of delay
+        for (secs, block) in [(0.5, 256), (2.0, 512), (4.0, 1024)] {
+            let path = temp_wav(&format!("lat-{}.wav", secs), secs, true);
+            h.load_ir(path.to_str().unwrap()).unwrap();
+            r.ir_enabled = false;
+            h.update(&p, &r);
+            assert_eq!(settled_latency(&mut chain).0, 0, "{} s loaded but off", secs);
+            r.ir_enabled = true;
+            r.ir_path = Some(path.to_str().unwrap().to_string());
+            h.update(&p, &r);
+            assert_eq!(settled_latency(&mut chain).0, block, "{} s response", secs);
+            p.limiter.enabled = true;
+            h.update(&p, &r);
+            assert_eq!(settled_latency(&mut chain), (block + 104, (block + 104) as u32), "{} s response and limiter", secs);
+            p.limiter.enabled = false;
+            let _ = std::fs::remove_file(path);
+        }
+        h.clear_ir();
+        h.update(&p, &r);
+        assert_eq!(settled_latency(&mut chain).0, 0);
     }
 
     #[test]
