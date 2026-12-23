@@ -48,6 +48,38 @@ not report it." With an engine that sends only `latencyMs` the tooltip says what
 covers without the parts. The Diagnostics page's Latency card lists every part with its
 measured / estimated / computed label.
 
+### App mixer placement steps
+
+When **Spatialise separately** is turned on for an app on the App mixer page, a panel opens
+under the app's row: **Hear it only at its own position**. The app is now captured on its
+own but still plays to the capture device, so it would be heard twice; the panel says so in
+two sentences, then:
+
+- **Which device**: the device to pick, from the engine's `outputs` list: a virtual device
+  that is neither the capture device nor the headphones, preferably one no other app plays
+  to (other separated apps don't count). One that other apps use is suggested with a
+  warning. With none, the panel says so and names virtual devices to add (not the kind
+  already captured), and lists real outputs only "if nothing is plugged in". Real outputs
+  are never suggested: they may be speakers someone hears.
+- **Open Windows volume mixer** (Settings, System, Sound, Volume mixer; the shell's
+  `open_sound_settings("appsVolume")`) and four numbered steps: open it, find the app under
+  Apps, set its Output device to the suggested device, come back.
+- A live line from the app's `mainMix` field: "Still heard in the main mix" (or "Still heard
+  twice" when it plays straight to the headphones), "Done: only heard at its own position"
+  (or, with spatial audio off, that it no longer plays into the main mix), or, when the app
+  is silent, that it confirms once the app plays. After "Done" has shown for three seconds
+  the panel closes by itself. Opened by hand while it is already done, it stays open.
+- A tip for apps that switch only after playback restarts, and how to undo (Output device
+  back to Default).
+
+**Close** hides the panel; nothing is blocked. The row's **Placement steps** button reopens
+it while the app is separated, and the row's warning ("…heard twice…") offers **Show me
+how** while the app is still heard in the main mix. With an engine that sends no `mainMix`,
+the panel reads the routing code instead. The browser preview shows both states (Forza
+Horizon 5 still heard, Spotify done); turning separation on for Discord and pressing **Open
+Windows volume mixer** pretends that the app was moved four seconds later. `?routes=none`
+previews the case with no spare device.
+
 ## Keyboard
 
 | Keys | Where | Does |
@@ -79,7 +111,35 @@ The engine is a separate process. A pill in the title bar shows when the window 
 `down` event with `final: false`) and when it has **stopped** for good (`final: true`,
 after five restarts in ten minutes). The status chip at the foot of the sidebar says the
 same. Errors from the engine and the shell appear as toasts; error toasts stay longer and
-have a close button, and the same message is not stacked twice.
+have a close button, and the same message is not stacked twice. A toast can also carry
+buttons and stay until it is answered or closed (`Shell.toast(message, kind, {key,
+actions, sticky})`, taken down with `Shell.dismissToast(key)`); the Windows output notice
+below uses this.
+
+## Windows output notice
+
+While spatial audio is on and **Switch the Windows output for me** has made the virtual
+device the Windows output, another program (or the user, in Windows sound settings) may
+move the Windows output elsewhere, and apps then bypass Soundstage. Once the new output has
+stayed about 1.5 s (so a device reconnecting shows nothing), the engine reports it and the
+window shows:
+
+- a toast that stays until answered: "Windows now plays to “<device>”, so Soundstage isn't
+  processing it." with **Switch back** and **Keep <device>** (a long name is shortened on
+  the button only);
+- the same as a banner at the top of the Dashboard and Spatial audio pages, for as long as
+  it applies (also after the window is reopened).
+
+When Windows plays straight to the headphones, the text says so ("you hear apps without
+spatial audio") and the second button reads **Keep without spatial audio**. Nothing is
+switched without a press. **Switch back** sends `output.switchBack`; **Keep** sends
+`output.keep`, after which Soundstage does not ask about that output again until spatial
+audio is turned off and on or the output changes again. The notice goes when Windows is
+back on the virtual device, when spatial audio is turned off, or after either button, and
+a short toast confirms the choice. Both engines have it (capability `output.switchBack`);
+an engine without it sends no `state.outputNotice` and nothing shows. Protocol:
+[protocol.md](protocol.md#windows-output-notice); the shared code is
+`app/ui/output-notice.js`.
 
 ## Updates
 
@@ -359,7 +419,7 @@ window.SoundstagePages["<name>"] = {
   `on(type, fn)` for any engine event type (returns an unsubscribe function; the shell also
   removes a page's listeners on unmount), `state()` (latest `state`), `last(type)` (latest
   `state`, `headphones`, `engineInfo`, `health`, `diagnostics`, `tracking`, `profiles` or
-  `hotkeys`), `capabilities()`, `has(cap)`, `toast(message, kind)`, `confirm({title, body,
+  `hotkeys`), `capabilities()`, `has(cap)`, `toast(message, kind, opts)`, `dismissToast(key)`, `confirm({title, body,
   ok, icon})`, `navigate(name)`, `preview`, `userFolder()`, `openUserFolder()`,
   `saveReport(text)`, `t.debounce(fn, ms)`.
 - Pages pause animation while the window is hidden and stop it on unmount, show "not
@@ -395,7 +455,11 @@ model not in the table; default `xm6`) previews other headphones, with the capab
 from `pages/preview-data.js` and the engine's refusal of unverified controls, so the
 Headphones page's greyed-out state can be seen; `?unverified=1` starts with *Allow unverified
 controls* on (the Devices page switch changes it too), and `?defaults=1` starts with *Use
-Soundstage defaults* on (the preview's `fx` and `correction` answers follow it). Page modules show a **Preview**
+Soundstage defaults* on (the preview's `fx` and `correction` answers follow it), and
+`?output=1` makes another program move the Windows output to the laptop speakers 2.5 s after
+spatial audio starts (`?output=hp`: straight to the headphones), so the Windows output
+notice can be seen and answered; `Bridge.previewOutputChange(id)` moves it by hand
+(`steam` is the virtual device). Page modules show a **Preview**
 badge. Page workers can add their own preview data in `pages/preview-data.js`, which is
 loaded only in the preview, through two hooks:
 
@@ -415,7 +479,7 @@ is downloaded by the browser instead.
 ```sh
 for f in app/ui/*.js app/ui/pages/*.js; do node --check "$f"; done
 python3 tools/check-ui.py        # ids, references, page modules, page CSS scoping
-node tools/test-ui-pages.js      # troubleshooting rules, report privacy, profile name/path checks, Headphones control states, auto rule edits, SOFA import helpers
+node tools/test-ui-pages.js      # troubleshooting rules, report privacy, profile name/path checks, Headphones control states, auto rule edits, output notice, placement guide, SOFA import helpers
 cd app/src-tauri
 rustc --edition 2021 --test src/shortcuts.rs -o /tmp/shortcuts && /tmp/shortcuts
 rustc --edition 2021 --test src/forward.rs -o /tmp/forward && /tmp/forward

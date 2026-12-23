@@ -845,6 +845,36 @@ def defaults_switch(sb, which, res):
         eng.kill()
 
 
+def output_notice(sb, which, res):
+    """The Windows output notice (output.*): listed in engineInfo, no notice in the state
+    while spatial audio is off, and both commands refused with nothing to act on. Both
+    engines. Showing a notice needs a real Windows output change; hardware-testing.md."""
+    sb.write_settings(SEED)
+
+    def reply(eng, rid, cmd):
+        since = eng.mark()
+        eng.send(dict(cmd, id=rid))
+        ev = eng.wait(lambda e: e["type"] == "reply" and e["data"].get("id") == rid, since, 8.0)
+        return ev["data"] if ev else None
+
+    refused = lambda r: r is not None and r.get("ok") is False and (r.get("error") or {}).get("code") == "invalid_argument"
+    eng = sb.engine(which)
+    try:
+        st = first_state(eng)
+        res.add("contract", f"output[{which}]: the state has outputNotice, null while off",
+                st is not None and "outputNotice" in st and st["outputNotice"] is None, f"{st and st.get('outputNotice', 'missing')}")
+        info = reply(eng, 9201, {"cmd": "hello", "protocol": 2})
+        caps = ((info or {}).get("result") or {}).get("capabilities") or []
+        res.add("contract", f"output[{which}]: engineInfo lists output.switchBack", "output.switchBack" in caps, f"{caps}")
+        r = reply(eng, 9202, {"cmd": "output.keep"})
+        res.add("contract", f"output[{which}]: output.keep without a notice is invalid_argument", refused(r), f"{r}")
+        r = reply(eng, 9203, {"cmd": "output.switchBack"})
+        res.add("contract", f"output[{which}]: output.switchBack while off is invalid_argument", refused(r), f"{r}")
+        eng.stop("shutdown")
+    finally:
+        eng.kill()
+
+
 def handoff(sb, writer, reader, res):
     """settings.json written by one engine must read back identically in the other."""
     sb.write_settings(SEED)
@@ -1000,6 +1030,8 @@ def main():
                 rust_headphone_correction(sb, res)
                 defaults_switch(sb, "rust", res)
                 defaults_switch(sb, "classic", res)
+                output_notice(sb, "rust", res)
+                output_notice(sb, "classic", res)
         finally:
             sb.cleanup()
 

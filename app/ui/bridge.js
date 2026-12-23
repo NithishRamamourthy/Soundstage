@@ -112,11 +112,15 @@ window.Bridge = (() => {
   // ------------------------------------------------------------- browser preview
   // Everything below is made up, for working on the design in a plain browser. Pages show
   // a "Preview" badge when Bridge.preview is true; none of this reaches the real app.
+  // ?routes=none leaves out the second virtual device, so the App mixer's placement guide
+  // can be seen with no spare device to suggest.
+  const noSpareDevice = /[?&]routes=none(&|$)/.test((typeof location !== "undefined" && location.search) || "");
   const devices = [
     { id: "hp", name: "Headphones (WH-1000XM6 Stereo)", channels: 2, maxChannels: 2, sampleRate: 48000 },
     { id: "steam", name: "Speakers (Steam Streaming Speakers)", channels: 8, maxChannels: 8, sampleRate: 48000 },
     { id: "spk", name: "Speakers (Realtek(R) Audio)", channels: 2, maxChannels: 6, sampleRate: 48000 },
-  ];
+    { id: "vad", name: "Speakers (Virtual Audio Driver)", channels: 2, maxChannels: 2, sampleRate: 48000 },
+  ].filter((d) => !(noSpareDevice && d.id === "vad"));
   const layout71 = {
     names: ["FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR"],
     azimuth: [-30, 30, 0, 0, -150, 150, -90, 90],
@@ -181,6 +185,8 @@ window.Bridge = (() => {
     // "Use Soundstage defaults" as the Rust engine reports it (service/use_defaults.rs);
     // ?defaults=1 starts with it on. previewDefaults() below keeps it in step.
     useDefaults: null,
+    // The Windows output notice (docs/protocol.md#windows-output-notice); see previewOutput below.
+    outputNotice: null,
   };
   // The settings the defaults play, and the user's previous ear profile for "Back to".
   const DEFAULT_SOUND = { measuredModel: true, earProfile: "mit-kemar", roomPercent: 15, matchDirect: true };
@@ -217,7 +223,7 @@ window.Bridge = (() => {
   const capabilities = ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "profiles.auto", "headphones",
     "audio.diagnostics", "audio.recovery", "audio.buffering", "audio.formats", "tracking.diagnostics", "tracking.config",
     "spatial.layouts", "spatial.liveSwitch", "hrtf.library", "hrtf.sofaImport", "fx.chain", "fx.spectrum", "room.acoustics", "room.impulseResponse",
-    "devices.management", "devices.capabilities", "devices.batteryAlerts", "devices.presets", "calibration.headphoneCorrection", "sound.defaults"];
+    "devices.management", "devices.capabilities", "devices.batteryAlerts", "devices.presets", "calibration.headphoneCorrection", "sound.defaults", "output.switchBack"];
   const engineInfo = { protocol: 2, minProtocol: 1, engine: "rust", version: state.version, schemaVersion: 2, capabilities, client: "preview", clientProtocol: 2 };
   const copy = (v) => JSON.parse(JSON.stringify(v));
   const emitState = () => setTimeout(() => fire("state", copy(state)), 30);
@@ -298,6 +304,51 @@ window.Bridge = (() => {
   setInterval(() => { if (state.isRunning) fire("diagnostics", diagnosticsSnapshot()); }, 1000);
   setInterval(() => fire("health", { engine: "rust", protocol: 2, uptimeSec: Math.round((Date.now() - started) / 1000), pendingCommands: 0, commandsHandled: 12, protocolErrors: 0, lastError: null }), 5000);
 
+  // The Windows output notice, preview only: ?output=1 (another program moves Windows to the
+  // laptop speakers) or ?output=hp (straight to the headphones, spatial audio bypassed) makes
+  // the move 2.5 s after spatial audio starts. Bridge.previewOutputChange(id) moves it by
+  // hand ("steam" is the capture device). The engine waits 1.5 s for a change to settle;
+  // the preview reports it at once.
+  const routedId = "steam";
+  const outputQuery = String(query.get("output") || "").toLowerCase();
+  let keptOutput = null;
+  const deviceRef = (id) => { const d = devices.find((x) => x.id === id); return id ? { id, name: d ? d.name : "another device" } : null; };
+  const outputKind = (id) => (id === state.outputId ? "headphones" : "other");
+  const outputChanged = (kind, id, reason) => setTimeout(() => fire("output.changed", { kind, current: deviceRef(id), routed: deviceRef(routedId), reason: reason || null }), 30);
+  function previewOutputChange(id) {
+    if (!state.isOn || !state.isRunning || !state.settings.autoSwitchOutput) return;
+    if (id === routedId) {
+      keptOutput = null;
+      if (state.outputNotice) { state.outputNotice = null; outputChanged("cleared", null, "back"); emitState(); }
+      return;
+    }
+    if (id === keptOutput || (state.outputNotice && state.outputNotice.current.id === id)) return;
+    keptOutput = null;
+    state.outputNotice = { kind: outputKind(id), current: deviceRef(id), routed: deviceRef(routedId) };
+    outputChanged(outputKind(id), id, null);
+    emitState();
+  }
+  function outputReset() {
+    keptOutput = null;
+    if (state.outputNotice) { state.outputNotice = null; outputChanged("cleared", null, "stopped"); }
+  }
+  const refuseWith = (code, message) => { const e = new Error(message); e.code = code; throw e; };
+  function previewOutputCmd(cmd) {
+    if (cmd === "output.keep") {
+      const n = state.outputNotice || refuseWith("invalid_argument", "There is no change of the Windows output to keep.");
+      keptOutput = n.current.id;
+      state.outputNotice = null;
+      outputChanged("cleared", keptOutput, "kept");
+      emitState();
+      return { kept: deviceRef(keptOutput) };
+    }
+    if (!state.isOn || state.testing) refuseWith("invalid_argument", "Spatial audio is off, so there is nothing to switch back.");
+    keptOutput = null;
+    if (state.outputNotice) { state.outputNotice = null; outputChanged("cleared", null, "switchedBack"); }
+    emitState();
+    return { switched: true, current: deviceRef(routedId) };
+  }
+
   // pages/preview-data.js may refuse headphone controls the way the engine's model check does.
   let hpGate = null;
   const send = (m) => {
@@ -307,9 +358,13 @@ window.Bridge = (() => {
       case "hello": emitState(); emitHp(); setTimeout(() => fire("engineInfo", copy(engineInfo)), 30); setTimeout(() => fire("info", copy(engineInfo)), 30); break;
       case "toggleSpatial": case "setSpatial": {
         const on = m.cmd === "setSpatial" ? m.on : !state.isOn;
+        outputReset();
         state.isOn = on; state.testing = false;
         state.statusText = on ? "Starting…" : "Off"; state.statusKind = "idle"; state.engineState = on ? "Starting" : "Idle"; emitState();
-        if (on) setTimeout(() => { state.isRunning = true; state.engineState = "Running"; state.statusText = "On · head tracking active"; state.statusKind = "ok"; emitState(); }, 700);
+        if (on) setTimeout(() => {
+          state.isRunning = true; state.engineState = "Running"; state.statusText = "On · head tracking active"; state.statusKind = "ok"; emitState();
+          if (outputQuery === "1" || outputQuery === "hp") setTimeout(() => previewOutputChange(outputQuery === "hp" ? state.outputId : "spk"), 2500);
+        }, 700);
         else { state.isRunning = false; emitState(); }
         break;
       }
@@ -422,6 +477,7 @@ window.Bridge = (() => {
   // request (return a result or a Promise, or throw an Error with .code), previewEmit
   // fires an event to on() listeners.
   const previewResponders = {};
+  let settingsHook = null;
   const previewTransport = (m) => {
     const { id, deviceId, cmd, ...rest } = m;
     const args = Object.assign({}, rest);
@@ -437,6 +493,7 @@ window.Bridge = (() => {
     if (cmd === "defaults.set" && typeof args.enabled !== "boolean") { answer(() => { const e = new Error("\"enabled\" must be true or false."); e.code = "invalid_argument"; throw e; }); return Promise.resolve(); }
     if (cmd === "defaults.get" || cmd === "defaults.set") return send(Object.assign({ cmd }, args)).then(() => answer(() => copy(state.useDefaults)));
     if (cmd === "tracking.snapshot") { answer(() => trackingSnapshot()); return Promise.resolve(); }
+    if (cmd === "output.switchBack" || cmd === "output.keep") { answer(() => previewOutputCmd(cmd)); return Promise.resolve(); }
     if (cmd === "hello") { answer(() => copy(engineInfo)); return send({ cmd }); }
     return send(Object.assign({ cmd }, args)).then(() => answer(() => ({})));
   };
@@ -469,10 +526,16 @@ window.Bridge = (() => {
     previewModel,
     previewAllowUnverified: query.get("unverified") === "1",
     setPreviewHpGate: (fn) => { hpGate = typeof fn === "function" ? fn : null; },
+    previewOutputChange,
+    // The made-up devices and the ids the preview state picks (pages/preview-data.js's mixer).
+    previewDevices: devices.map((d) => Object.assign({}, d)),
+    previewDeviceIds: { output: "hp", source: "steam" },
+    // pages/preview-data.js imitates what happens after a Windows settings page opens.
+    setPreviewSettingsHook: (fn) => { settingsHook = typeof fn === "function" ? fn : null; },
     snapshot: () => Promise.resolve({ state: null, headphones: null, forcedClassic: false, engineInfo: null, capabilities: [], health: null }),
     ready: () => Promise.resolve(),
     openRelease: (url) => { window.open(url, "_blank"); return Promise.resolve(); },
-    openSoundSettings: () => Promise.resolve(),
+    openSoundSettings: (which) => { if (settingsHook) settingsHook(which); return Promise.resolve(); },
     getAutostart: () => Promise.resolve(autostart),
     setAutostart: (v) => { autostart = v; return Promise.resolve(v); },
     getShortcuts: () => Promise.resolve(shortcutInfo()),

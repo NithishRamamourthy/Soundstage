@@ -93,10 +93,23 @@ ported tracker's axis convention is documented as correct for the WH-1000XM5 and
 - With **Switch the Windows output for me** on, Soundstage remembers the output that was in
   use, switches Windows to the virtual device while spatial audio is on, and switches back
   afterwards (to the remembered device, or to the headphones if that is gone).
-- If another program changes the Windows output while spatial audio is on, Soundstage does
-  not switch it back. The Rust engine records the change, and the Diagnostics assistant
-  says when Windows' default output is not the capture device; the classic engine does not
-  notice until the next start.
+- If another program (or you, in Windows sound settings) moves the Windows output away from
+  the virtual device while spatial audio is on, your apps no longer go through Soundstage.
+  After about 1.5 s Soundstage shows a notice, as a toast and as a banner on the Dashboard
+  and Spatial audio pages: "Windows now plays to “…”, so Soundstage isn't processing it."
+  When Windows plays straight to your headphones, it says so ("you hear apps without
+  spatial audio"). It never switches back by itself:
+  - **Switch back** makes the virtual device the Windows output again. Turning spatial audio
+    off later still restores the output you had before you turned it on.
+  - **Keep "…"** leaves Windows on the new output. Soundstage does not ask about it again
+    until you turn spatial audio off and on, or the output changes again, and it does not
+    move the output back when it restarts audio (after a setting change, say). Turning
+    spatial audio off leaves the kept output playing, and it becomes the output Soundstage
+    restores if Windows ends up on the virtual device again.
+  - A brief flip (a device reconnecting) shows nothing. If you go back to the virtual
+    device in Windows yourself, the notice goes away.
+  The notice only appears while **Switch the Windows output for me** is on. The Rust
+  engine also lists the change under Diagnostics (device events).
 - Changing the virtual device from stereo to surround while playing restarts the session
   with the new layout.
 

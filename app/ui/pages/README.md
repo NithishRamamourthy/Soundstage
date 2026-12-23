@@ -19,9 +19,9 @@ inline scripts and no `eval`).
 | `calibration` | `calibration.js`, `calibration.css` | Headphone correction per model, ear profile listening test |
 | `diagnostics` | `diagnostics.js`, `diagnostics.css` | Diagnostics, troubleshooting assistant, report |
 | `profiles` | `profiles.js`, `profiles.css` | Configuration profiles |
-| (preview) | `preview-data.js` | Made-up engine answers for the `speakers`, `eq`, `room`, `hrtf` and `devices` pages, the Calibration page's headphone correction (`?hpc=1` preloads a made-up correction), the Headphones page's capability states and the `fx`/`correction` answers while *Use Soundstage defaults* is on, browser preview only |
+| (preview) | `preview-data.js` | Made-up engine answers for the `speakers`, `eq`, `room`, `hrtf`, `devices` and `mixer` pages (the mixer's placement steps in both states; `?routes=none` for no spare device), the Calibration page's headphone correction (`?hpc=1` preloads a made-up correction), the Headphones page's capability states and the `fx`/`correction` answers while *Use Soundstage defaults* is on, browser preview only |
 
-The `spatial`, `headphones` and `settings` pages stay in `index.html` / `app.js`. Shared helpers loaded by `index.html` before the pages: `ear-groups.js` (`window.EarGroups`), `hp-access.js` (`window.HpAccess`) and `use-defaults.js` (`window.UseDefaults`: the *Use Soundstage defaults* summary, page notes and a `banner(api, page)` the EQ, Room and HRTF pages show while the defaults play). A page
+The `spatial`, `headphones` and `settings` pages stay in `index.html` / `app.js`. Shared helpers loaded by `index.html` before the pages: `ear-groups.js` (`window.EarGroups`), `hp-access.js` (`window.HpAccess`), `use-defaults.js` (`window.UseDefaults`: the *Use Soundstage defaults* summary, page notes and a `banner(api, page)` the EQ, Room and HRTF pages show while the defaults play) and `output-notice.js` (`window.OutputNotice`: the Windows output notice's text, its `banner(api)` on the Dashboard and Spatial audio pages and the toast with *Switch back* and *Keep*). A page
 whose files are missing from the build is left out of the sidebar
 ([docs/user-interface.md](../../../docs/user-interface.md#sections)).
 
@@ -54,7 +54,8 @@ window.SoundstagePages["<name>"] = {
 | `request(cmd, args, timeoutMs)` | Command with a request id. Resolves with the reply's `result`; rejects with an `Error` whose `.code` is the engine's error code (`invalid_argument`, `unknown_command`, …), `timeout`, `engine_down` or `send_failed`. Same semantics as `Bridge.request` (docs/protocol.md). |
 | `on(type, fn)` | Subscribes to an engine event by its protocol name (`state`, `status`, `fx`, `spectrum`, `spatial.layout`, `hrtf.list`, …). Returns an unsubscribe function. |
 | `state()` | The latest `state` event data, or `null`. |
-| `toast(message, kind)` | Shows a toast; `kind` is `""` or `"error"`. |
+| `toast(message, kind, opts)` | Shows a toast; `kind` is `""`, `"ok"`, `"warn"` or `"error"`. `opts` (optional): `{key, actions: [{label, onclick, primary}], sticky}`. |
+| `dismissToast(key)` | Takes down the toast shown with that key. |
 | `t.debounce(fn, ms)` | Debounce helper (the pages here use their own, which can also be flushed). |
 
 ### Rules every page follows
