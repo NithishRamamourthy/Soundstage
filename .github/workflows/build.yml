@@ -7,14 +7,17 @@ name: build
 #                           syntax and element ids. Style and lint checks fail the build:
 #                           rustfmt (engine and shell), clippy with -D warnings on the engine
 #                           for Linux and the Windows target, the C# build with warnings as
-#                           errors, and dotnet format whitespace.
+#                           errors, and dotnet format whitespace. Also checks that
+#                           THIRD-PARTY-NOTICES.txt matches both Cargo.lock files.
 #   audit    (Linux)        Known vulnerabilities in Rust and NuGet dependencies
 #                           (.github/workflows/audit.yml). Reported, not waited for.
 #   build    (Windows)      Needs checks, so a failing test stops a release. Builds both
 #                           engines (the Rust one and the classic C# one), runs their
 #                           self-tests and the C# tests again on Windows, runs clippy with
 #                           -D warnings on the Tauri shell (it only builds on Windows), builds
-#                           the Tauri app, its installer and the portable zip, checks what is inside
+#                           the Tauri app, its installer and the portable zip (with
+#                           THIRD-PARTY-NOTICES.txt plus the bundled .NET runtime's own
+#                           notices), checks what is inside
 #                           them and writes SHA256SUMS.txt. When the updater signing key is
 #                           a repository secret and its public key is in tauri.conf.json, the
 #                           installer is also signed for one-click updates (its .sig); without
@@ -44,6 +47,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CARGO_TERM_COLOR: never
+      # Pinned: the notices file is compared byte for byte (tools/third-party-notices.py).
+      CARGO_ABOUT_VERSION: 0.9.3
     steps:
       - uses: actions/checkout@v4
 
@@ -115,6 +120,23 @@ jobs:
           if-no-files-found: ignore
 
       # ---- interface ----
+      # ---- third-party licences ----
+      - name: Cache cargo-about
+        id: cache-about
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-about
+          key: cargo-about-${{ env.CARGO_ABOUT_VERSION }}-${{ runner.os }}
+
+      - name: Install cargo-about
+        if: steps.cache-about.outputs.cache-hit != 'true'
+        run: cargo install cargo-about --version "$CARGO_ABOUT_VERSION" --locked --features cli
+
+      - name: THIRD-PARTY-NOTICES.txt is up to date
+        # Regenerates it from both lockfiles; a dependency change or a licence outside
+        # about.toml's list fails here. Run python3 tools/third-party-notices.py to fix.
+        run: python3 tools/third-party-notices.py --check
+
       - name: Interface scripts parse
         run: for f in app/ui/*.js app/ui/pages/*.js; do echo "node --check $f"; node --check "$f"; done
 
@@ -202,6 +224,11 @@ jobs:
           -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
           -o dist\engine --nologo
 
+      - name: Add the bundled .NET runtime's notices to THIRD-PARTY-NOTICES.txt
+        # From the exact runtime pack the publish above bundled; the installer and the
+        # portable zip ship the result.
+        run: python tools/third-party-notices.py --append-dotnet-notices
+
       - name: Hand both engines to the Tauri build
         shell: pwsh
         run: |
@@ -260,7 +287,7 @@ jobs:
           Copy-Item app\src-tauri\target\release\Soundstage.exe dist\portable\
           Copy-Item app\src-tauri\target\release\soundstage-engine.exe dist\portable\
           Copy-Item app\src-tauri\target\release\soundstage-engine-classic.exe dist\portable\
-          Copy-Item LICENSE, NOTICE.md dist\portable\
+          Copy-Item LICENSE, NOTICE.md, THIRD-PARTY-NOTICES.txt dist\portable\
           Copy-Item src\Soundstage.Engine\Assets\sony-head-tracker.LICENSE.txt dist\portable\
           Copy-Item -Recurse assets\ear-profiles dist\portable\ear-profiles
           Compress-Archive -Path dist\portable\* -DestinationPath dist\out\Soundstage-portable.zip
@@ -288,9 +315,13 @@ jobs:
           if (Test-Path $x) { Remove-Item -Recurse -Force $x }
           Expand-Archive dist\out\Soundstage-portable.zip -DestinationPath $x
           $required = 'Soundstage.exe', 'soundstage-engine.exe', 'soundstage-engine-classic.exe',
-                      'LICENSE', 'NOTICE.md', 'sony-head-tracker.LICENSE.txt',
+                      'LICENSE', 'NOTICE.md', 'THIRD-PARTY-NOTICES.txt', 'sony-head-tracker.LICENSE.txt',
                       'ear-profiles\index.json', 'ear-profiles\SADIE-LICENSE.txt', 'ear-profiles\ATTRIBUTION.txt'
           foreach ($r in $required) { if (-not (Test-Path (Join-Path $x $r))) { $problems += "portable zip lacks $r" } }
+          $notices = Join-Path $x 'THIRD-PARTY-NOTICES.txt'
+          if ((Test-Path $notices) -and -not (Select-String -Path $notices -SimpleMatch 'D. Third-party notices of the .NET runtime' -Quiet)) {
+            $problems += "THIRD-PARTY-NOTICES.txt in the portable zip lacks the .NET runtime's notices"
+          }
           $indexPath = Join-Path $x 'ear-profiles\index.json'
           if (Test-Path $indexPath) {
             $index = Get-Content $indexPath -Raw | ConvertFrom-Json
