@@ -25,7 +25,7 @@ left out of the sidebar, never shown empty.
 | | Room acoustics | `pages/room.js` | |
 | Hardware | Headphones | built in | The headphones' own controls; controls not verified on the connected model are greyed out (below) |
 | | Devices | `pages/devices.js` | |
-| | HRTF library | `pages/hrtf.js` | |
+| | HRTF library | `pages/hrtf.js` | Imports .hrir packs and SOFA files (below) |
 | | Calibration | `pages/calibration.js` | Headphone correction per model (below), then the ear profile listening test |
 | System | Diagnostics | `pages/diagnostics.js` | Includes the troubleshooting assistant |
 | | Profiles | `pages/profiles.js` | |
@@ -208,6 +208,34 @@ on/off switch and the *None* model. A profile you apply never switches the defau
 `UseDefaults` in settings.json ([configuration.md](configuration.md#use-soundstage-defaults));
 an engine without it (`state.useDefaults` absent) shows no switch. The shared code is
 `app/ui/use-defaults.js`.
+
+## HRTF library: importing a SOFA file
+
+The *Import a profile* card takes the absolute path of a `.hrir` pack or a `.sofa` file
+(SimpleFreeFieldHRIR). **Validate** asks the engine to read it (`hrtf.validate`); for a
+SOFA file the engine converts it the way the bundled profiles are made, which can take a
+few seconds, so the card shows a moving bar and "Reading and converting the SOFA file…"
+(the request waits up to 2 minutes instead of 15 seconds), and Validate and Import are
+disabled meanwhile. The result lists what the file states (convention and version, title,
+measurement rate, directions and distance, response length, position type, the licence it
+states or "None stated in the file", organization, database and subject) above the
+converted pack's facts, or the engine's error message, which names what is unsupported.
+
+The file's own attributes fill the empty metadata fields (name, dataset, subject, licence,
+attribution) for the user to edit; anything already typed is kept, and a line says which
+came from the file and, when it states no licence, to check where it came from before
+sharing. The licence field is never filled with anything the file does not state.
+**Import** (`hrtf.import`) then converts again and installs the profile; for a SOFA file
+every field is sent, empty ones too, so a field the user cleared stays empty (the engine
+fills only absent fields from the file).
+
+When the running engine lacks the `hrtf.sofaImport` capability, the card's hint says that
+it imports packs only, and a `.sofa` path is refused before anything is sent. The pure
+helpers (`sourceKind`, `sofaRows`, `fillFromSofa`, `importArgs`) are tested by
+`tools/test-ui-pages.js`. In the browser preview a `.sofa` path is "converted" after a
+short wait with made-up facts (a path containing `bad` or `broken` shows a refusal),
+importing adds a user profile to the preview's list, and it can be removed again; `.hrir`
+packs cannot be read there.
 
 ## Calibration page: headphone model
 
@@ -451,7 +479,7 @@ is downloaded by the browser instead.
 ```sh
 for f in app/ui/*.js app/ui/pages/*.js; do node --check "$f"; done
 python3 tools/check-ui.py        # ids, references, page modules, page CSS scoping
-node tools/test-ui-pages.js      # troubleshooting rules, report privacy, profile name/path checks, Headphones control states, auto rule edits, output notice
+node tools/test-ui-pages.js      # troubleshooting rules, report privacy, profile name/path checks, Headphones control states, auto rule edits, output notice, placement guide, SOFA import helpers
 cd app/src-tauri
 rustc --edition 2021 --test src/shortcuts.rs -o /tmp/shortcuts && /tmp/shortcuts
 rustc --edition 2021 --test src/forward.rs -o /tmp/forward && /tmp/forward
@@ -469,7 +497,7 @@ Tauri toolchain (which needs WebView2 or WebKitGTK); CI's `checks` job runs them
   folder are reasoned, not observed.
 - The window cannot tell which app holds a shortcut Windows refuses; it only reports that
   one does.
-- Import and export paths (profiles, EQ files, impulse responses, ear profiles) are typed
-  or pasted; there is no file picker.
+- Import and export paths (profiles, EQ files, impulse responses, ear profiles, SOFA files)
+  are typed or pasted; there is no file picker.
 - Sign conventions of the head pose drawing (pitch up, roll right) follow the engine's
   angles as documented; they have not been checked against real head movement.

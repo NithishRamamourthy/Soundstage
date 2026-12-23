@@ -222,7 +222,7 @@ window.Bridge = (() => {
   };
   const capabilities = ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "profiles.auto", "headphones",
     "audio.diagnostics", "audio.recovery", "audio.buffering", "audio.formats", "tracking.diagnostics", "tracking.config",
-    "spatial.layouts", "spatial.liveSwitch", "hrtf.library", "fx.chain", "fx.spectrum", "room.acoustics", "room.impulseResponse",
+    "spatial.layouts", "spatial.liveSwitch", "hrtf.library", "hrtf.sofaImport", "fx.chain", "fx.spectrum", "room.acoustics", "room.impulseResponse",
     "devices.management", "devices.capabilities", "devices.batteryAlerts", "devices.presets", "calibration.headphoneCorrection", "sound.defaults", "output.switchBack"];
   const engineInfo = { protocol: 2, minProtocol: 1, engine: "rust", version: state.version, schemaVersion: 2, capabilities, client: "preview", clientProtocol: 2 };
   const copy = (v) => JSON.parse(JSON.stringify(v));

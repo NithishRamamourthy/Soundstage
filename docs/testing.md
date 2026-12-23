@@ -23,8 +23,19 @@ tracking or the headphone controls work on a real PC with real headphones; that 
 `#[cfg(test)]` modules next to the code, covering the platform-independent parts (queue and
 resampler, formats, recovery, head pose and tracker, renderers, layouts, HRTF library,
 processing chain and room, protocol, settings and profiles, hardware layer, mixer logic,
-calibration scoring). There were none at v0.5.0; 0.7.1 has 330. They must pass on Linux
+calibration scoring, SOFA import). There were none at v0.5.0; 0.7.1 has 330. They must pass on Linux
 with `cargo test --release`.
+
+The SOFA import tests (`dsp::sofa`) convert the synthetic fixtures in `tests/fixtures/sofa`
+and compare the packs with the ones `tools/ear-profiles/build.py` made from them (header and
+grid exact, samples within one step), check the metadata and the refusals, and feed
+truncated and corrupted copies to the reader, which must answer with an error or a result
+and never panic. Two ignored tests take local files that are not in the repository:
+`SOUNDSTAGE_SOFA_CORPUS=<folder> cargo test --release corpus -- --ignored --nocapture` reads
+and converts every `.sofa` file in a folder (with `SOUNDSTAGE_SOFA_OUT=<folder>` it also writes
+the packs, for comparing with `build.py`), and `SOUNDSTAGE_SOFA_FUZZ=<folder>` with
+`fuzz_folder` corrupts each file many times (best in a debug build, which also traps
+arithmetic overflow).
 
 ## Self-tests
 
@@ -34,7 +45,8 @@ does, growth after a stall), interaural level and time differences of both rende
 source/head positions including every 7.1 channel, front/back tone difference, timbre match
 (worst octave band within 2.5 dB and at most half of the uncorrected error), render cost of
 7.1 with the room (under 25 % of one core) and every installed ear profile. The Rust one
-also checks the head-tracker maths and the headphone message framing. Run them from the
+also checks the head-tracker maths, the headphone message framing and the SOFA import (the
+dense fixture converts to `build.py`'s pack; skipped outside the repository). Run them from the
 repository root so they find `assets/ear-profiles`. Each prints `PASS` and exits 0, or
 `FAIL (n)` and exits 1.
 
@@ -44,7 +56,7 @@ repository root so they find `assets/ear-profiles`. Each prints `PASS` and exits
 numerical tolerances stated in each test: speaker layouts from channel masks, head-frame
 rotation, direction cues of both renderers (side, centre, mirror symmetry, head turns, 7.1,
 front/back, room), HRIR loading, resampling and interpolation continuity, ear profile index
-rules (path traversal, duplicates, malformed index), head pose smoothing, recentre,
+rules (path traversal, duplicates, malformed index), loading the packs converted from the SOFA fixtures, head pose smoothing, recentre,
 auto-centre and yaw unwrap, the timbre match filter and FFT, and headphone model detection
 and the control gate (`HeadphoneModels`, the same table and messages as the Rust engine). The Windows output notice's watch (`OutputWatch`: settling time, keep, switch back, what
 "Keep" remembers) has the same cases as the Rust engine's `output_route.rs` tests. One test is skipped as a
@@ -56,7 +68,7 @@ test project compiles the engine's source files into the test assembly instead o
 referencing the project. Adding `<InternalsVisibleTo Include="Soundstage.Tests" />` to
 `Soundstage.Engine.csproj` would allow a normal project reference later.
 
-Result on 23 December 2026 (Linux, with the 40 ear profiles): 97 passed, 1 skipped, about 4 seconds.
+Result on 23 December 2026 (Linux, with the 40 ear profiles and the SOFA fixtures): 100 passed, 1 skipped, about 4 seconds.
 
 ## Cross-engine conformance
 

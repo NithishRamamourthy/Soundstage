@@ -56,7 +56,7 @@ and a virtual playback device.
 - Binaural rendering of stereo, 5.1, 7.1 and 7.1.4 with measured ear responses (minimum-phase filters with a separate fractional interaural delay, so directions between measurements keep their treble)
 - Speaker layouts: Auto, Stereo, Quadraphonic, 5.1, 7.1, 7.1.4 or Custom, each speaker with its own direction, height, distance, level, mute and solo, edited in an interactive 3D view
 - Distance cues: level, air absorption, optional near-field boost and travel delay
-- 40 ear profiles: MIT KEMAR built in, all 20 from SADIE II, 10 from HUTUBS (the FABIAN dummy head and listeners across head sizes) and 9 from the Viking dataset (one KEMAR head with different ears); grouped with a short "Recommended to start" set of dummy heads; search, filter, sort by head size, compare, preview, import and export your own; switch without stopping audio ([hrtf-library.md](docs/hrtf-library.md))
+- 40 ear profiles: MIT KEMAR built in, all 20 from SADIE II, 10 from HUTUBS (the FABIAN dummy head and listeners across head sizes) and 9 from the Viking dataset (one KEMAR head with different ears); grouped with a short "Recommended to start" set of dummy heads; search, filter, sort by head size, compare, preview, import your own (Soundstage packs or SOFA files, converted in the app) and export; switch without stopping audio ([hrtf-library.md](docs/hrtf-library.md))
 - **Match direct sound**: corrects the spatial mix's tone and level toward plain playback (self-test: worst octave band 5.2 dB without it, 1.9 dB with it)
 - Simple structural head model as an alternative renderer
 - Two engines, one switch (Settings → Audio engine); the classic engine takes over if the Rust one cannot start or keeps stopping

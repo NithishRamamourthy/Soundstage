@@ -3,8 +3,8 @@
 The Rust engine's measured renderer uses one *ear profile*: a set of head-related impulse
 responses (HRIRs) measured on a dummy head or a listener. This page covers where
 profiles come from, their metadata, validation, importing and exporting your own,
-switching while audio plays, and the `hrtf.*` protocol commands. Rendering itself is in
-[spatial-audio.md](spatial-audio.md).
+switching while audio plays, importing SOFA files, and the `hrtf.*` protocol commands.
+Rendering itself is in [spatial-audio.md](spatial-audio.md).
 
 Status: implemented and tested on Linux (unit tests and `--selftest`, which also runs
 an import/export round trip in a temporary folder, so the Windows CI build exercises the
@@ -181,7 +181,7 @@ When a profile is loaded (and before anything is imported):
 - **Checksum**: when the index records a SHA-256, the file must match it, or the profile
   is refused with "failed its checksum (the file is damaged or was changed)".
 - `hrtf.import` and `hrtf.validate` additionally process the pack at 44.1, 48 and
-  96 kHz.
+  96 kHz. A pack converted from a SOFA file goes through all of these checks too.
 
 Loaded sets are cached per (id, checksum, engine rate), so a re-imported profile with
 the same id is reloaded rather than served stale.
@@ -189,10 +189,12 @@ the same id is reloaded rather than served stale.
 ## Importing, exporting, removing
 
 Paths from the app must be absolute, contain no `..` component, not use the Windows
-device namespace (`\\.\`, `\\?\`) and end in `.hrir` (any case).
+device namespace (`\\.\`, `\\?\`) and end in `.hrir` (any case); `hrtf.validate` and
+`hrtf.import` also take `.sofa` ([below](#importing-sofa-files)).
 
 - **Import** (`hrtf_library::import`): the source must be a regular file (links and
-  folders are refused) of at most 4 MiB. It is read, fully validated, refused if the same
+  folders are refused) of at most 4 MiB (a SOFA file: 100 MB). It is read (a SOFA file is
+  converted to a pack in memory), fully validated, refused if the same
   pack (by SHA-256) is already installed, and copied to the user folder under a
   generated name `user-<slug>.hrir`, where the slug comes from the display name
   (lower-case ASCII letters, digits and dashes, at most 32 characters, `-2`, `-3` ...
@@ -207,6 +209,116 @@ device namespace (`\\.\`, `\\?\`) and end in `.hrir` (any case).
   link.
 - **Remove** (`hrtf_library::remove`): only user profiles; removes the index entry and
   deletes the file. If it was selected, the engine switches to the built-in profile.
+
+## Importing SOFA files
+
+The HRTF library page (and `hrtf.validate` / `hrtf.import`) also takes an AES69 SOFA file
+of the **SimpleFreeFieldHRIR** convention, the usual format of published HRTF sets. The
+Rust engine reads it, converts it to a pack with the same processing as
+`tools/ear-profiles/build.py` (so an imported file sounds like a bundled profile made from
+the same data would), checks the result like any pack, and stores it as a user profile.
+Nothing is written before the conversion and the checks pass. Engine capability:
+`hrtf.sofaImport`; the classic engine cannot read SOFA files (it never sees user profiles
+either), and the page says so when the running engine lacks the capability.
+
+### Conversion (the same as the bundled sets)
+
+`dsp/sofa/convert.rs` ports `convert()` and `encode()` from `build.py` step by step:
+resampling to 48 kHz with SciPy's `resample_poly` (Kaiser-windowed polyphase filter, beta 5,
+10 zero crossings), picking rings from -45 to 90 degrees elevation (elevations rounded to
+half a degree; azimuths every 10 degrees up to 40 degrees elevation, 15 up to 60, 30 below
+90, one at the top; rings with fewer than three picks dropped), diffuse-field equalization
+(a 256-tap minimum-phase inverse of the ring-area-weighted mean power, smoothed to a third
+of an octave, within +-15 dB, faded out below 300 Hz and above 14 kHz), 192 samples from 16
+before the earlier ear's onset, and one scale for the whole set (largest sample at 95% of
+full scale). Rounding that decides a ring, an azimuth or a sample is half-to-even, as in
+NumPy.
+
+**Parity.** On Linux the in-app conversion gives byte-identical packs to `build.py` for both
+committed fixtures and for the 18 SimpleFreeFieldHRIR test files of the libmysofa project
+(MIT KEMAR, CIPIC, LISTEN, FHK, ARI, TU Berlin, Mesh2HRTF, SADIE II H20 at 44.1 kHz and
+others; 0 of about 2.8 million samples differ). The unit test
+(`dsp::sofa::tests::*_matches_the_python_pipeline`) and the self-test allow one step (1/32768)
+per sample, because another platform's maths library may round `sin`, `exp` or `log10`
+differently; header, rings and azimuths must match exactly.
+
+The fixtures in `tests/fixtures/sofa` are synthetic (a spherical-head model, no measured
+data) and are written by `tests/fixtures/sofa/make_fixtures.py` with h5py in two HDF5
+layouts; the same script writes the reference packs with `build.py`. When `build.py`'s
+processing changes, change `convert.rs` with it and run the script again.
+
+### What is read
+
+- **Global attributes:** `Conventions` must be `SOFA`, `SOFAConventions`
+  `SimpleFreeFieldHRIR`, and `DataType` (when present) `FIR`. Other conventions are refused
+  with their name (for example SimpleFreeFieldHRTF and SimpleFreeFieldSOS store filters,
+  MultiSpeakerBRIR room responses).
+- **`Data.IR`:** measurements x 2 receivers x samples; 3 to 100 000 measurements, 16 to
+  16 384 samples, numbers only, no NaN or infinity. Receiver 1 is the left ear, as SOFA
+  defines.
+- **`Data.SamplingRate`:** one value (or one per measurement, all equal), units hertz when
+  stated, 8 to 384 kHz, a whole number of hertz whose ratio to 48 kHz needs factors of at
+  most 16 000 (every common rate does).
+- **`SourcePosition`:** measurements x 3, `Type` spherical (units degree, degree, metre or
+  meter) or cartesian (metres), converted as `build.py` does; elevations within -90 to 90
+  degrees; no NaN or infinity. Without `Type`, the units decide; without either, refused.
+- **`Data.Delay`:** when present it must be all zero. Files that store responses time-aligned
+  with separate delays are refused (the pipeline expects the time of arrival inside each
+  response, as measured sets keep it).
+- Other variables (listener, receiver and emitter positions, dimension scales) are ignored.
+
+### Metadata
+
+`Title`, `License`, `Organization`, `References`, `DatabaseName` and `ListenerShortName`
+are read and offered on the import form for the user to edit: name (the title, or database
+and listener, or the file name), dataset, subject, licence (only what `License` states;
+never filled otherwise) and attribution (references, then organization). `hrtf.validate`
+returns them with the measurement facts; `hrtf.import` takes absent fields from the file
+and keeps a field the user cleared empty. The profile's `source` reads `Converted from
+<file> (SOFA)` and it records `measuredRate`, `measuredDirections` and `distanceM`; there
+is no `itdUs` (head-width cue) for imported profiles.
+
+### The reader and its limits
+
+SOFA files are netCDF-4, which is HDF5. `dsp/sofa/hdf5.rs` is a small read-only HDF5
+reader written for this (about 1 500 lines with its unit tests); deflate comes from the
+`miniz_oxide` crate (pure Rust, MIT OR Zlib OR Apache-2.0, already used by the app shell).
+The pure-Rust HDF5 crates on crates.io were not used: the established `hdf5` crates bind the
+C library, and the pure-Rust ones (`hdf5-pure`, `hdf5-reader`, both first published in
+2026) are young and bring many dependencies for a format this small part of which SOFA
+uses. The reader supports exactly:
+
+- superblock versions 0 to 3, 2-, 4- or 8-byte addresses and lengths, a user block;
+- object header versions 1 and 2 with continuation blocks;
+- the root group's hard links as a symbol table (version 1 B-tree, local heap), link
+  messages, or dense storage (fractal heap with a name-index B-tree of depth 0 or 1);
+- attributes in the object header or dense storage; fixed-length strings,
+  variable-length strings (global heap) and numbers;
+- datasets of IEEE 754 floats (4 or 8 bytes) or integers (1 to 8 bytes), either byte
+  order; compact, contiguous or chunked storage with a version 1 B-tree, single-chunk,
+  implicit or unpaged fixed-array chunk index; filters deflate and shuffle.
+
+Refused, each with a message naming it: netCDF classic files, other filters (Fletcher-32,
+szip, n-bit, scale-offset, plugins), extensible-array and version 2 B-tree chunk indexes
+(datasets with an unlimited dimension written by HDF5 1.10+ defaults), paged fixed arrays,
+data layout message versions 1 and 2, shared or committed datatypes, virtual datasets,
+huge or filtered fractal-heap objects, name indexes deeper than one level. Checksums are
+not verified; structure and sizes are.
+
+Limits, for an untrusted file: 100 MB file; 256 MB per dataset once read and 512 MB of
+decompressed data per file; every chunk must decompress to exactly its size (the
+inflater stops at that size); at most 2 000 000 structures visited (messages, links,
+attributes, tree nodes, chunks); 256 continuation blocks per object header; tree levels
+must strictly descend (no loops); fractal heaps at most 8 levels deep; dataset rank at
+most 8; attribute values at most 1 MiB; text kept at most 2 000 characters; responses at
+most 32 768 samples once resampled to 48 kHz, and at most 4 billion multiply-adds of
+equalization work (a few seconds), so a crafted file cannot keep the engine busy. Every
+address, length and count is checked against the file before use, arithmetic is checked,
+and missing chunks are an error rather than zeros. The read and conversion also run under
+`catch_unwind`, so an unexpected structure becomes an error message, not a crash. The
+tests feed truncated and corrupted copies of the fixtures to the reader (no panic allowed),
+and of the 23 damaged files from libmysofa's crash reports, 21 are refused with a message
+and 2 (damaged only where an import does not read) import normally; none crashes.
 
 ## Switching profiles while audio plays
 
@@ -247,8 +359,8 @@ follow it; `hrtf.list`'s `selected` stays the stored choice.
 | command | arguments | reply event |
 | --- | --- | --- |
 | `hrtf.list` | none | `hrtf.list` |
-| `hrtf.validate` | `path` | `hrtf.validated` |
-| `hrtf.import` | `path`, optional `name`, `dataset`, `subject`, `licence`, `sourceUrl`, `attribution`, `select` (bool) | `hrtf.imported`, then `hrtf.list` and `state` on success |
+| `hrtf.validate` | `path` (`.hrir` or `.sofa`) | `hrtf.validated` |
+| `hrtf.import` | `path` (`.hrir` or `.sofa`), optional `name`, `dataset`, `subject`, `licence`, `sourceUrl`, `attribution`, `select` (bool) | `hrtf.imported`, then `hrtf.list` and `state` on success |
 | `hrtf.export` | `profileId`, `path`, optional `overwrite` (bool) | `hrtf.exported` |
 | `hrtf.remove` | `profileId` | `hrtf.removed`, then `hrtf.list` and `state` on success |
 | `hrtf.preview` | optional `profileId` (switch to it first), optional `stop` (bool) | `hrtf.preview`; plays the existing test sound through the selected profile |
@@ -277,6 +389,7 @@ Events:
 {"type":"hrtf.list","data":{"profiles":[...],"selected":"mit-kemar","userFolder":"C:\\Users\\...\\Soundstage\\ear-profiles","liveSwitches":{"applied":0,"rejected":0}}}
 {"type":"hrtf.validated","data":{"path":"...","ok":true,"pack":{"sampleRate":48000,"taps":192,"rings":18,"directions":276,"minElevation":-45,"maxElevation":90,"formatVersion":1,"sha256":"..."}}}
 {"type":"hrtf.validated","data":{"path":"...","ok":false,"error":"Unsupported pack format version 2 (this engine reads version 1)."}}
+{"type":"hrtf.validated","data":{"path":"D:\\H7.sofa","ok":true,"pack":{...},"sofa":{"conventions":"SimpleFreeFieldHRIR","conventionsVersion":"1.0","title":"...","license":"CC BY 4.0","organization":"...","references":"...","database":"...","listener":"H7","comment":"...","dateCreated":"...","application":"...","measuredRate":44100,"measuredDirections":2114,"distanceM":1.2,"taps":256,"positionType":"spherical","suggested":{"name":"...","dataset":"...","subject":"H7","licence":"CC BY 4.0","attribution":"..."}}}}
 {"type":"hrtf.imported","data":{"ok":true,"profile":{...}}}
 {"type":"hrtf.imported","data":{"ok":false,"path":"...","error":"This ear profile is already installed as \"Listener 3\"."}}
 {"type":"hrtf.exported","data":{"ok":true,"id":"mit-kemar","path":"D:\\kemar.hrir","profile":{...}}}
@@ -286,8 +399,10 @@ Events:
 
 ## Known limitations
 
-- Only the SSHR pack format is accepted; SOFA files must be converted first (as
-  `tools/ear-profiles/build.py` does for the bundled sets). There is no in-engine SOFA reader.
+- Only SSHR packs and SOFA SimpleFreeFieldHRIR files are accepted; the SOFA reader covers the
+  HDF5 subset listed above, and files that store separate delays (`Data.Delay`) are refused.
+- SOFA import is Rust-engine only, takes up to a few seconds for large files (the command
+  thread is busy meanwhile), and gives no head-width cue (`itdUs`) for the imported profile.
 - User profiles are known only to the Rust engine.
 - The HRTF library page imports and exports through a typed or pasted absolute path; the
   app has no file picker.

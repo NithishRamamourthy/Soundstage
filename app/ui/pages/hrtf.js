@@ -2,9 +2,11 @@
 // their metadata, attribution and licence, grouped like the Sound card's dropdown
 // (recommended first, then by dataset; ear-groups.js); search, filters and a head-size
 // sort; side-by-side comparison
-// with a quick A/B listen; preview; choosing the profile; importing a .hrir pack after
-// validating it; exporting; removing user profiles. Everything shown comes from the
-// engine (hrtf.list and the replies of hrtf.validate / import / export).
+// with a quick A/B listen; preview; choosing the profile; importing a .hrir pack or a SOFA
+// file (converted by the engine; capability hrtf.sofaImport) after validating it, with the
+// SOFA file's own metadata offered for editing; exporting; removing user profiles.
+// Everything shown comes from the engine (hrtf.list and the replies of hrtf.validate /
+// import / export).
 // Contract: pages/README.md.
 "use strict";
 
@@ -44,6 +46,49 @@
       cancel.focus();
     });
   }
+  // ------------------------------------------------- import helpers (tested)
+  // "sofa", "hrir" or "" for a path typed into the import field.
+  function sourceKind(path) {
+    const m = /\.(sofa|hrir)$/i.exec(String(path || "").trim());
+    return m ? m[1].toLowerCase() : "";
+  }
+  const kHz = (hz) => (hz / 1000).toFixed(1).replace(/\.0$/, "") + " kHz";
+  // The rows describing a converted SOFA file (hrtf.validated's `sofa`), as [label, value].
+  function sofaRows(s) {
+    if (!s) return [];
+    const rows = [
+      ["Convention", [s.conventions, s.conventionsVersion].filter(Boolean).join(" ")],
+      ["Title", s.title],
+      ["Measured", [s.measuredRate ? kHz(s.measuredRate) : "", s.measuredDirections ? s.measuredDirections + " directions" : "", s.distanceM ? s.distanceM + " m away" : ""].filter(Boolean).join(", ")],
+      ["Responses", s.taps ? s.taps + " samples, " + (s.positionType || "spherical") + " positions" : ""],
+      ["Licence stated", s.license || "None stated in the file"],
+      ["Organization", s.organization],
+      ["Database", [s.database, s.listener].filter(Boolean).join(", ")],
+    ];
+    return rows.filter(([, v]) => v);
+  }
+  // Fills metadata fields from the file's suggestions, never over what the user typed.
+  // current: { field: text }; returns { values, filled: [field names that were filled] }.
+  function fillFromSofa(current, suggested) {
+    const values = Object.assign({}, current);
+    const filled = [];
+    for (const k of ["name", "dataset", "subject", "licence", "attribution"]) {
+      const v = suggested && typeof suggested[k] === "string" ? suggested[k].trim() : "";
+      if (v && !String(values[k] || "").trim()) { values[k] = v; filled.push(k); }
+    }
+    return { values, filled };
+  }
+  // hrtf.import arguments. For a SOFA file every field is sent, empty ones too, so a field
+  // the user cleared stays empty (the engine fills absent fields from the file).
+  function importArgs(path, fields, select, isSofa) {
+    const args = { path, select: !!select };
+    for (const [k, v] of Object.entries(fields)) {
+      const t = String(v || "").trim();
+      if (t || isSofa) args[k] = t;
+    }
+    return args;
+  }
+
   function textField(label, placeholder, opts = {}) {
     const input = h(opts.area ? "textarea" : "input", Object.assign({ class: "hr-text" + (opts.area ? " hr-area" : ""), placeholder, "aria-label": label, maxlength: String(opts.max || 4096) }, opts.area ? { rows: "3" } : { type: "text" }));
     return { input, el: h("label", { class: "hr-field" }, h("span", { class: "field-label", text: label }), input) };
@@ -63,8 +108,9 @@
     let kindFilter = "all";
     let sortBy = "groups";
     let previewing = null;      // { id, before } while the preview plays
-    let validated = null;       // { path, pack } after a successful validation
+    let validated = null;       // { path, pack, sofa } after a successful validation
     let inflight = 0;
+    let busy = "";              // "validate" or "import" while the engine works on a file
 
     const preview = !!(window.Bridge && window.Bridge.preview);
     const banner = h("div", { class: "banner warn", hidden: true });
@@ -88,7 +134,10 @@
     const libLine = h("p", { class: "hint hr-libline" });
 
     // Import.
-    const impPath = textField("Pack file (absolute path, .hrir)", "C:\\Users\\you\\Documents\\my-ears.hrir");
+    const impPath = textField("Ear profile file (absolute path, .hrir or .sofa)", "C:\\Users\\you\\Documents\\my-ears.sofa");
+    const impHint = h("p", { class: "hint" });
+    const progress = h("div", { class: "hr-progress", role: "status", "aria-live": "polite", hidden: true }, h("span", { class: "hr-progressbar", "aria-hidden": "true" }), h("span", { class: "hr-progresstext" }));
+    const fillNote = h("p", { class: "hint hr-fillnote", hidden: true });
     const validateBtn = h("button", { class: "btn small", type: "button", onclick: () => validate() }, "Validate");
     const valBox = h("div", { class: "hr-valbox", hidden: true, role: "status" });
     const meta = {
@@ -101,7 +150,7 @@
     };
     const selectAfter = h("input", { type: "checkbox", "aria-label": "Use it after importing" });
     const importBtn = h("button", { class: "btn small primary", type: "button", disabled: true, onclick: () => doImport() }, "Import");
-    impPath.input.addEventListener("input", () => { if (validated && validated.path !== api.cleanPath(impPath.input.value)) { validated = null; renderImport(); } });
+    impPath.input.addEventListener("input", () => { if (validated && validated.path !== api.cleanPath(impPath.input.value)) { validated = null; fillNote.hidden = true; renderImport(); } });
 
     // While "Use Soundstage defaults" plays (use-defaults.js), say that these settings are kept.
     const defaultsNote = window.UseDefaults ? window.UseDefaults.banner(api, "hrtf") : null;
@@ -118,18 +167,20 @@
           h("section", { class: "card", "data-search": "hrtf-detail" }, detail),
           h("section", { class: "card", "data-search": "hrtf-compare" }, h("div", { class: "card-head" }, h("div", null, h("h2", { text: "Compare" }), h("p", { class: "hint", text: "Pick A and B in the list (the A and B buttons on each row)." }))), compareBox),
           h("section", { class: "card", "data-search": "hrtf-import" },
-            h("div", { class: "card-head" }, h("div", null, h("h2", { text: "Import a profile" }), h("p", { class: "hint", text: "Soundstage pack format (SSHR, .hrir). SOFA files must be converted first (tools/ear-profiles/build.py does this for the bundled sets). The pack is checked before anything is copied." }))),
+            h("div", { class: "card-head" }, h("div", null, h("h2", { text: "Import a profile" }), impHint)),
             h("div", { class: "hr-row" }, impPath.el, validateBtn),
+            progress,
             valBox,
+            fillNote,
             h("div", { class: "hr-meta" }, meta.name.el, meta.dataset.el, meta.subject.el, meta.licence.el, meta.sourceUrl.el, meta.attribution.el),
             h("div", { class: "hr-row hr-importrow" }, h("label", { class: "hr-check" }, selectAfter, h("span", { text: "Use it after importing" })), importBtn)))));
     el.append(root);
 
     // --------------------------------------------------------- engine I/O
-    async function request(cmd, args, quiet) {
+    async function request(cmd, args, quiet, timeoutMs) {
       inflight++;
       try {
-        return await api.request(cmd, args || {}, 15000);
+        return await api.request(cmd, args || {}, timeoutMs || 15000);
       } catch (e) {
         if (e && e.code === "unknown_command") { unsupported = true; render(); }
         else if (!quiet) api.toast(errText(e), "error");
@@ -193,27 +244,57 @@
         api.toast(`Removed “${p.name}”.`);
       } catch (e) { /* toasted */ }
     }
+    // SOFA files are converted by the engine; an engine without hrtf.sofaImport reads packs only.
+    const sofaSupported = () => !api.has || api.has("hrtf.sofaImport") || !(api.capabilities && api.capabilities().length);
+    function setProgress(text) {
+      progress.hidden = !text;
+      progress.lastChild.textContent = text || "";
+    }
     async function validate() {
       const path = api.cleanPath(impPath.input.value);
       validated = null;
-      if (!path) { impPath.input.focus(); showVal(false, "Type the full path of a .hrir pack first."); return; }
-      validateBtn.disabled = true;
-      showVal(null, "Checking the pack…");
+      fillNote.hidden = true;
+      const kind = sourceKind(path);
+      if (!path) { impPath.input.focus(); showVal(false, "Type the full path of a .hrir pack or a .sofa file first."); return; }
+      if (!kind) { showVal(false, "Ear profiles are imported from .hrir packs or .sofa files."); return; }
+      if (kind === "sofa" && !sofaSupported()) { showVal(false, "This audio engine cannot read SOFA files. Update Soundstage, or convert the file to a .hrir pack with tools/ear-profiles/build.py."); renderImport(); return; }
+      busy = "validate";
+      renderImport();
+      valBox.hidden = true;
+      setProgress(kind === "sofa" ? "Reading and converting the SOFA file (resampling, equalizing, checking)… Large files take a few seconds." : "Checking the pack…");
       try {
-        const r = await request("hrtf.validate", { path }, true);
-        if (r && r.pack) { validated = { path, pack: r.pack }; showVal(true); }
-        else showVal(false, "The engine did not return the pack details; this engine may be older than the app.");
+        const r = await request("hrtf.validate", { path }, true, kind === "sofa" ? 120000 : 15000);
+        if (r && r.pack) {
+          validated = { path, pack: r.pack, sofa: r.sofa || null };
+          showVal(true);
+          if (r.sofa) applySuggestions(r.sofa);
+        } else showVal(false, "The engine did not return the pack details; this engine may be older than the app.");
       } catch (e) {
         showVal(false, unsupported ? "Needs the Rust engine." : errText(e));
-      } finally { validateBtn.disabled = false; renderImport(); }
+      } finally { busy = ""; setProgress(""); renderImport(); }
+    }
+    function applySuggestions(sofa) {
+      const current = {};
+      for (const [k, f] of Object.entries(meta)) current[k] = f.input.value;
+      const { values, filled } = fillFromSofa(current, sofa.suggested);
+      for (const k of filled) meta[k].input.value = values[k];
+      const parts = [];
+      if (filled.length) parts.push("Filled in from the file's own attributes; edit them before importing.");
+      parts.push(sofa.license ? "The licence shown is the one the file states." : "The file states no licence: check where it came from before you share the profile.");
+      fillNote.textContent = parts.join(" ");
+      fillNote.hidden = false;
     }
     async function doImport() {
       if (!validated) return;
-      const args = { path: validated.path, select: selectAfter.checked };
-      for (const [k, f] of Object.entries(meta)) { const v = f.input.value.trim(); if (v) args[k] = v; }
-      importBtn.disabled = true;
+      const fields = {};
+      for (const [k, f] of Object.entries(meta)) fields[k] = f.input.value;
+      const isSofa = !!validated.sofa;
+      const args = importArgs(validated.path, fields, selectAfter.checked, isSofa);
+      busy = "import";
+      renderImport();
+      setProgress(isSofa ? "Converting and importing the SOFA file…" : "Importing…");
       try {
-        const r = await request("hrtf.import", args, true);
+        const r = await request("hrtf.import", args, true, isSofa ? 120000 : 15000);
         applyList(r);
         const p = r && r.profile;
         if (p) detailId = p.id;
@@ -222,10 +303,11 @@
         impPath.input.value = "";
         for (const f of Object.values(meta)) f.input.value = "";
         valBox.hidden = true;
+        fillNote.hidden = true;
         render();
       } catch (e) {
         showVal(false, errText(e));
-      } finally { renderImport(); }
+      } finally { busy = ""; setProgress(""); renderImport(); }
     }
 
     // ------------------------------------------------------------- render
@@ -236,8 +318,10 @@
       valBox.textContent = "";
       if (ok === true && validated) {
         const p = validated.pack;
-        valBox.append(h("div", { class: "hr-valtitle", text: "Valid pack" }),
-          h("div", { class: "hr-kv" }, kv("Sample rate", p.sampleRate + " Hz"), kv("Taps", p.taps), kv("Rings", p.rings), kv("Directions", p.directions), kv("Elevations", `${p.minElevation}° to ${p.maxElevation}°`), kv("Format version", p.formatVersion), kv("SHA-256", p.sha256, true)));
+        const s = validated.sofa;
+        valBox.append(h("div", { class: "hr-valtitle", text: s ? "SOFA file read and converted" : "Valid pack" }));
+        if (s) valBox.append(h("div", { class: "hr-kv hr-sofakv" }, ...sofaRows(s).map(([k, v]) => kv(k, v))), h("div", { class: "hr-valsub", text: "Converted pack" }));
+        valBox.append(h("div", { class: "hr-kv" }, kv("Sample rate", p.sampleRate + " Hz"), kv("Taps", p.taps), kv("Rings", p.rings), kv("Directions", p.directions), kv("Elevations", `${p.minElevation}° to ${p.maxElevation}°`), kv("Format version", p.formatVersion), kv("SHA-256", p.sha256, true)));
       } else {
         valBox.append(h("div", { class: "hr-valtitle", text: ok === false ? "Not accepted" : "" }), h("div", { text: text || "" }));
       }
@@ -391,8 +475,12 @@
     }
 
     function renderImport() {
-      importBtn.disabled = !validated || unsupported;
-      validateBtn.disabled = unsupported;
+      importBtn.disabled = !validated || unsupported || !!busy;
+      validateBtn.disabled = unsupported || !!busy;
+      importBtn.textContent = busy === "import" ? "Importing…" : "Import";
+      impHint.textContent = sofaSupported()
+        ? "A Soundstage pack (.hrir) or a SOFA file (.sofa, SimpleFreeFieldHRIR). A SOFA file is converted the way the bundled profiles are (48 kHz, half sphere, diffuse-field equalized, 192 samples). Everything is checked before anything is copied."
+        : "Soundstage pack format (SSHR, .hrir). This audio engine cannot read SOFA files; convert them first with tools/ear-profiles/build.py. The pack is checked before anything is copied.";
     }
 
     // ------------------------------------------------------------ events
@@ -426,8 +514,9 @@
       { label: "Ear profiles (HRTF library)", keywords: ["hrtf", "hrir", "ear profile", "kemar", "sadie", "hutubs", "viking", "fabian", "ku 100", "dummy head", "recommended", "head size"], anchor: "hrtf-list" },
       { label: "Ear profile attribution and licence", keywords: ["licence", "license", "attribution", "source", "checksum", "sha-256"], anchor: "hrtf-detail" },
       { label: "Compare ear profiles", keywords: ["compare", "a/b", "listen"], anchor: "hrtf-compare" },
-      { label: "Import an ear profile", keywords: ["import hrtf", "validate", "sofa", "pack"], anchor: "hrtf-import" },
+      { label: "Import an ear profile", keywords: ["import hrtf", "validate", "sofa", "aes69", "pack"], anchor: "hrtf-import" },
     ],
+    _test: { sourceKind, sofaRows, fillFromSofa, importArgs },
     mount(el, api) { if (teardown) teardown(); teardown = mount(el, api); },
     unmount() { if (teardown) teardown(); teardown = null; },
   };

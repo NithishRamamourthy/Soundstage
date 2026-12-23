@@ -63,7 +63,7 @@ namespace Soundstage.Engine
                 return Load(s, sampleRate);
         }
 
-        static HrtfSet Load(Stream stream, int sampleRate)
+        internal static HrtfSet Load(Stream stream, int sampleRate)
         {
             BinaryReader br = new BinaryReader(stream);
             if (new string(br.ReadChars(4)) != "SSHR") throw new InvalidDataException("Not an HRIR pack.");
