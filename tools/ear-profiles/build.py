@@ -47,7 +47,7 @@ import zipfile
 
 import h5py
 import numpy as np
-from scipy.signal import resample_poly
+from scipy.signal import butter, resample_poly, sosfiltfilt
 
 RATE = 48000
 TAPS = 192          # 4 ms at 48 kHz: the onset plus everything the engines keep
@@ -63,29 +63,29 @@ PROCESSING = f"half sphere, diffuse-field equalized, {TAPS} samples at 48 kHz"
 # Pinned SHA-256 of every source file (cache-relative path). Run without
 # --require-pins to print the hashes of new files.
 SHA256 = {
-    "sadie/LICENSE.txt": None,
-    "sadie/D1_HRIR_SOFA.zip": None,
-    "sadie/D2_HRIR_SOFA.zip": None,
-    "sadie/H3_HRIR_SOFA.zip": None,
-    "sadie/H4_HRIR_SOFA.zip": None,
-    "sadie/H5_HRIR_SOFA.zip": None,
-    "sadie/H6_HRIR_SOFA.zip": None,
-    "sadie/H7_HRIR_SOFA.zip": None,
-    "sadie/H8_HRIR_SOFA.zip": None,
-    "sadie/H9_HRIR_SOFA.zip": None,
-    "sadie/H10_HRIR_SOFA.zip": None,
-    "sadie/H11_HRIR_SOFA.zip": None,
-    "sadie/H12_HRIR_SOFA.zip": None,
-    "sadie/H13_HRIR_SOFA.zip": None,
-    "sadie/H14_HRIR_SOFA.zip": None,
-    "sadie/H15_HRIR_SOFA.zip": None,
-    "sadie/H16_HRIR_SOFA.zip": None,
-    "sadie/H17_HRIR_SOFA.zip": None,
-    "sadie/H18_HRIR_SOFA.zip": None,
-    "sadie/H19_HRIR_SOFA.zip": None,
-    "sadie/H20_HRIR_SOFA.zip": None,
-    "hutubs/HRIRs.zip": None,
-    "viking/HRTFs.zip": None,
+    "sadie/LICENSE.txt": "49bbe9114e49214df2ccc324cb3ac8d1d1aa1c3a0947f94c286765e86647b32e",
+    "sadie/D1_HRIR_SOFA.zip": "366321fa78f211bacc0ec6bea96701625b196a5db54ec16748b0eab0b9705f75",
+    "sadie/D2_HRIR_SOFA.zip": "2561af2c09688c95f3909303cd2ac51cb8c15abb574903f17f635e1376cbce94",
+    "sadie/H3_HRIR_SOFA.zip": "8f0b198245e872458313492879af77d0d3ef937eaedb141a9adbe1e69c26dbda",
+    "sadie/H4_HRIR_SOFA.zip": "05d5908b6f0a87c992bfe00b8a3f4712d04b7f1c36249cbee20dd6c34bf92006",
+    "sadie/H5_HRIR_SOFA.zip": "458eb4d0e3e8213115153ef31806e3e5f334b7659bb6d12e25fb86a83fd9fabf",
+    "sadie/H6_HRIR_SOFA.zip": "6ab1d990700e74f407412667886f515c193a167ca8b7841161d1488f0478035a",
+    "sadie/H7_HRIR_SOFA.zip": "05fc2548205bdf5894e0abcc50015f6e788bb112c9150984f95aa5708cd9e2ef",
+    "sadie/H8_HRIR_SOFA.zip": "1a013368e5db6b9ee7837d8fa94c32f2970f133a45c14110b9ea11ec8f9abcfc",
+    "sadie/H9_HRIR_SOFA.zip": "b4889c5a9bcd6b9304da8da429dd1bdb7213bb78349108b3e94168a1852fb5e4",
+    "sadie/H10_HRIR_SOFA.zip": "9fa9b2043af37c97fa36907d8d4e96f52d527027a15a84320e03f7360a3de0a4",
+    "sadie/H11_HRIR_SOFA.zip": "110b014606c2c694e2c7490070bf6ce888567a911fbb151d7865a1d7f609dffc",
+    "sadie/H12_HRIR_SOFA.zip": "3c8d15bfee55f034d646f3361b7cc0c482f82f22e860d15b437509c26b5a117a",
+    "sadie/H13_HRIR_SOFA.zip": "da17e58786fdb23ba909c0fce3d07b206ad51a83dbe4370decd0ed9308c348d7",
+    "sadie/H14_HRIR_SOFA.zip": "a5f123e31ab2e42697b4a7e77c8ff9fc6f87e4c0c47ee0791af121f4bd72657a",
+    "sadie/H15_HRIR_SOFA.zip": "6e42fe947e6160b0c04e3382c21c294deacffe293f65fddcd0e7792de94dbfb2",
+    "sadie/H16_HRIR_SOFA.zip": "4687777d25dcc904dd286748c96ea220c6a5c3a48cc81125d42748b5bc33033b",
+    "sadie/H17_HRIR_SOFA.zip": "018e01ef8d11b59c56e0b0867131f1cc7b6c23cc950c51a65f091438f969da88",
+    "sadie/H18_HRIR_SOFA.zip": "7720ddfeecbbf00ea54b3e925aecb1577caee49bc22299aac79ed8ebc1f7b0c3",
+    "sadie/H19_HRIR_SOFA.zip": "8907977ae5dbac71bbf29cb2a2cbbb6bde3199780d23ec1614b3fe982e78039d",
+    "sadie/H20_HRIR_SOFA.zip": "b92225f994b1e6ab425c0a58e1e18ce7ebf22dcd8512d04448d2d4afd1c4ea3f",
+    "hutubs/HRIRs.zip": "fe7b03dad4b6aa0f2a57a47e8ee3c7040314fb17e37eb8c7a32e87eee8619757",
+    "viking/HRTFs.zip": "90971278359d667b962cc7f1d14ff5e8b8755349ebfc158245ec9b4a3a347fb0",
 }
 
 SADIE_URL = "https://zenodo.org/records/12092466/files/{name}?download=1"
@@ -346,16 +346,18 @@ def encode(rings, peak):
 
 def itd_us(rings):
     """Interaural time difference for a source at the right side (90 degrees on the
-    ear-level ring), from the ears' onsets at 8x the pack rate, in microseconds."""
+    ear-level ring): the lag of the ears' cross-correlation below 1.5 kHz, at 8x the pack
+    rate, in microseconds. It grows with head width."""
     level = min(rings, key=abs)
     ring = rings[level]
     a = min(ring, key=lambda x: abs(x - 90))
-    left, right = (resample_poly(np.asarray(p, dtype=np.float64), 8, 1) for p in ring[a])
-
-    def onset(p):
-        return int(np.argmax(np.abs(p) > 0.15 * np.abs(p).max()))
-
-    return int(round(abs(onset(left) - onset(right)) / (8 * RATE) * 1e6))
+    fs = 8 * RATE
+    sos = butter(4, 1500, fs=fs, output="sos")
+    left, right = (sosfiltfilt(sos, np.pad(resample_poly(np.asarray(p, dtype=np.float64), 8, 1), (0, 2000))) for p in ring[a])
+    corr = np.correlate(left, right, "full")
+    lags = np.arange(-len(right) + 1, len(left))
+    near = np.abs(lags) <= 0.001 * fs
+    return int(round(abs(lags[near][np.argmax(corr[near])]) / fs * 1e6))
 
 
 def spectral_features(rings):
