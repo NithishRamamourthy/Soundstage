@@ -26,7 +26,7 @@ left out of the sidebar, never shown empty.
 | Hardware | Headphones | built in | The headphones' own controls; controls not verified on the connected model are greyed out (below) |
 | | Devices | `pages/devices.js` | |
 | | HRTF library | `pages/hrtf.js` | |
-| | Calibration | `pages/calibration.js` | |
+| | Calibration | `pages/calibration.js` | Headphone correction per model (below), then the ear profile listening test |
 | System | Diagnostics | `pages/diagnostics.js` | Includes the troubleshooting assistant |
 | | Profiles | `pages/profiles.js` | |
 | | Settings | built in | Includes the shortcut editor |
@@ -123,6 +123,37 @@ or a different engine starts. The engines refuse such a control anyway, with an 
 Actions that cannot be undone ask first, in one dialog: powering off the headphones,
 deleting a profile, saving the current settings over a profile, resetting the shortcuts or
 the head-tracking options, replacing an existing file on export or import.
+
+## Calibration page: headphone model
+
+The first card of the Calibration page is the headphone correction
+([calibration.md](calibration.md#headphone-correction)):
+
+- **Model in use**: *Automatic* names what was detected and where (the Windows output
+  device or the connected headphones), or says nothing supported was found; or one of the
+  WH-1000XM6, WH-1000XM5, WH-1000XM4 chosen by hand; or *None*. A hand choice is
+  remembered until *Automatic* is chosen again.
+- **No shareable measurement for this model**: shown for every model, because none is built
+  in; it names the published measurements that were found (by who measured them) and why
+  none can be included.
+- With a correction imported: an on/off switch, what the file holds (format, filters or
+  graphic points and the fit error, the preamp actually applied and why it differs from the
+  file's, the measured mode, the source, when it was imported), its curve (20 Hz to 20 kHz,
+  plus and minus 12 dB, the stage's preamp included), **Quick A/B** (*A: corrected* /
+  *B: without*, a 20 ms crossfade, not saved, switched back to A when leaving the page) and
+  *Measured in* to record the source's noise control mode.
+- **Notes** (amber) for what does not match or cannot be checked: mode not stated, cable
+  measurement, a different noise control mode on the connected headphones, a mode that
+  cannot be read on this model, the headphones' own EQ not flat, processing switched off.
+- **Import**: the absolute path of a `.txt` correction file, the mode it was measured in
+  and where it came from (optional). The page checks the path first; the engine checks the
+  file line by line and its refusal (with the line number) is shown under the field.
+  *Remove* deletes the model's correction. A link opens the Soundstage EQ for adjusting by
+  hand.
+- With the classic engine (or an engine without `calibration.headphoneCorrection`) the card
+  says the correction needs the new engine, and that saved corrections are kept.
+
+The listening test below works as before.
 
 ## First-run setup guide
 

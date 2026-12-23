@@ -59,6 +59,7 @@ each is optional and missing values use defaults:
 | `Devices` | Chosen headphones, battery alerts, per-headphone presets, *Allow unverified controls* | [hardware-abstraction.md](hardware-abstraction.md#settings) |
 | `Mixer` | App groups, rules and per-app choices | [app-mixer.md](app-mixer.md) |
 | `AutoProfiles` | Automatic profile switching: on/off, rules, what to go back to | [Automatic switching](#automatic-switching) below |
+| `HeadphoneCorrection` | Headphone correction: which model is in use (`auto`, `none` or a model), each model's imported correction file (filters or graphic EQ points, preamp, measured mode, source) and whether it is on | [calibration.md](calibration.md#correction-settings) |
 
 Neither engine ever
 drops a key it does not know: the Rust engine keeps them in `AppSettings::extra` (`#[serde(flatten)]`), the classic
@@ -102,7 +103,8 @@ Every `settings.json` key except these, which belong to the app or to the moment
 
 `SchemaVersion`, `ActiveProfile`, `CloseToTray`, `Hotkeys`, `CheckForUpdates`, `PreviousOutputId`, `SpatialOn`,
 `Devices` (the headphone selection, battery alerts and per-headphone presets; see [hardware-abstraction.md](hardware-abstraction.md#settings)),
-`AutoProfiles` (the automatic switching rules: a profile never brings or changes them).
+`AutoProfiles` (the automatic switching rules: a profile never brings or changes them),
+`HeadphoneCorrection` (each headphone model's correction belongs to the headphones, not to a setup; see [calibration.md](calibration.md#correction-settings)).
 
 The EQ presets you saved (`UserPresets` inside `Processing`) are not part of a profile either: applying one leaves
 them as they are, and a list in a profile file from an earlier version is ignored.

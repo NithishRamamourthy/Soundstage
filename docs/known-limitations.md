@@ -97,12 +97,23 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
   honours (`Devices.AllowUnverified`) can only be changed while the Rust engine runs.
 - Not implemented: multipoint device switching, touch-control customisation, firmware
   updates ([hardware-abstraction.md](hardware-abstraction.md)).
+- **No headphone correction data ships with Soundstage** for the WH-1000XM4, XM5 or XM6:
+  the published measurements and correction EQs found do not come with a licence that
+  allows including them. You import a correction file yourself (ParametricEQ, FixedBandEQ
+  or GraphicEQ text, as AutoEq publishes) or use the Soundstage EQ
+  ([calibration.md](calibration.md#what-data-ships-with-soundstage-none)). A correction
+  fits only the noise control mode and headphone EQ it was measured with; files do not say
+  which, so you set the mode by hand and the page can compare it only where the mode can be
+  read (the WH-1000XM6, or the XM5/XM4 with unverified controls allowed). A GraphicEQ file is
+  approximated by 31 filters (the fit error is shown; largest near the top octave at
+  44.1 kHz). Equalizer APO's per-channel and conditional commands are not supported. Not
+  heard on real headphones yet.
 
 ## Engines and settings
 
 - The **classic engine** is a fallback with fewer features. It has no Soundstage EQ, room
-  stage, speaker layouts, ear profile import, app mixer, `devices.*` commands, listening
-  test, profiles or detailed diagnostics. After a device goes away it retries every
+  stage, headphone correction, speaker layouts, ear profile import, app mixer, `devices.*`
+  commands, listening test, profiles or detailed diagnostics. After a device goes away it retries every
   4 seconds and gives up after three failed starts, and it does not receive Windows
   device-change notifications.
 - The two engines round half values in `setSetting` differently (Rust away from zero, C# to

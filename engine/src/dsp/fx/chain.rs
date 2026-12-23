@@ -1,6 +1,7 @@
 //! The processing chain itself (`FxChain`, audio side), the wrapper that puts it after
 //! any renderer (`ProcessedRenderer`), and the control-side handle (`FxHandle`).
 
+use super::correction::{self, Correction, CorrectionDesign, CorrectionProcessor};
 use super::crossfeed::{Crossfeed, CrossfeedParams};
 use super::dynamics::{CompParams, Compressor, LimParams, Limiter, LoudParams, LoudnessMeter, LoudnessNormalizer, SafetyLimiter};
 use super::eq::{EqDesign, EqProcessor};
@@ -25,6 +26,8 @@ pub struct FxParams {
     pub bass: BassParams,
     pub crossfeed: CrossfeedParams,
     pub stereo: StereoParams,
+    /// The headphone correction (identity when none applies or while comparing).
+    pub hpc: CorrectionDesign,
     pub loud: LoudParams,
     pub comp: CompParams,
     pub lim: LimParams,
@@ -32,6 +35,11 @@ pub struct FxParams {
 
 impl FxParams {
     pub fn compile(p: &ProcessingConfig, room: &RoomConfig, fs: f64, ir_loaded: bool, compare: bool) -> FxParams {
+        Self::compile_with(p, room, fs, ir_loaded, compare, None)
+    }
+
+    /// `compile` plus the headphone correction to apply (None: none, or comparing).
+    pub fn compile_with(p: &ProcessingConfig, room: &RoomConfig, fs: f64, ir_loaded: bool, compare: bool, hpc: Option<&Correction>) -> FxParams {
         FxParams {
             bypass: !p.enabled,
             room: room.compile(fs, ir_loaded, compare),
@@ -39,6 +47,7 @@ impl FxParams {
             bass: p.bass.compile(fs),
             crossfeed: p.crossfeed.compile(fs),
             stereo: StereoParams::new(p.width_percent, p.balance, p.mono),
+            hpc: hpc.map(|c| correction::design(c, fs).cascade).unwrap_or(CorrectionDesign::IDENTITY),
             loud: p.loudness.compile(),
             comp: p.compressor.compile(fs),
             lim: p.limiter.compile(fs),
@@ -98,6 +107,7 @@ pub struct FxChain {
     bass: BassManager,
     xfeed: Crossfeed,
     stereo: StereoStage,
+    hpc: CorrectionProcessor,
     agc: LoudnessNormalizer,
     comp: Compressor,
     lim: Limiter,
@@ -127,6 +137,7 @@ impl FxChain {
                 self.lim.reset(np.lim.lookahead);
             }
             self.eq.set(&np.eq);
+            self.hpc.set(&np.hpc);
             self.p = np;
         }
         if let Some(old) = self.room.retired.take() {
@@ -166,6 +177,9 @@ impl FxChain {
         if !self.stereo.settled_neutral(&p.stereo) {
             self.stereo.process(&p.stereo, buf, frames);
         }
+        // Headphone correction: after the stereo tools (closest to the headphones among
+        // the linear stages), before the dynamics, so the limiters see the corrected level.
+        self.hpc.process(buf, frames);
         if p.loud.enabled {
             self.agc.process(&p.loud, buf, frames);
         }
@@ -188,8 +202,9 @@ impl FxChain {
 
     /// The delay the chain adds with its settings as they are now, in samples: one
     /// convolution block while an impulse response plays and the limiter's look-ahead plus
-    /// its true-peak interpolator. Every other stage (EQ, bass, crossfeed, width, loudness,
-    /// compressor, safety limiter) works sample by sample with no look-ahead. Zero while
+    /// its true-peak interpolator. Every other stage (EQ, bass, crossfeed, width, headphone
+    /// correction, loudness, compressor, safety limiter) works sample by sample with no
+    /// look-ahead. Zero while
     /// the chain is off. Allocation-free.
     pub fn latency_frames(&self) -> usize {
         if self.p.bypass {
@@ -249,6 +264,11 @@ struct Control {
     chains: Vec<Weak<ChainShared>>,
     spectrum_on: bool,
     spectrum_gen: u64,
+    /// The headphone correction to apply (already resolved for the model in use and
+    /// switched on), if any.
+    hpc: Option<Correction>,
+    /// Quick A/B: play without the correction (not saved).
+    hpc_compare: bool,
 }
 
 impl Control {
@@ -258,7 +278,8 @@ impl Control {
     }
 
     fn params_for(&self, rate: u32) -> FxParams {
-        FxParams::compile(&self.processing, &self.room, rate as f64, self.ir.is_some(), self.compare)
+        let hpc = if self.hpc_compare { None } else { self.hpc.as_ref() };
+        FxParams::compile_with(&self.processing, &self.room, rate as f64, self.ir.is_some(), self.compare, hpc)
     }
 
     fn publish(&mut self) {
@@ -293,7 +314,7 @@ impl FxHandle {
             },
             None => (None, None),
         };
-        let c = Control { processing, room, compare: false, ir, ir_error, chains: Vec::new(), spectrum_on: false, spectrum_gen: 0 };
+        let c = Control { processing, room, compare: false, ir, ir_error, chains: Vec::new(), spectrum_on: false, spectrum_gen: 0, hpc: None, hpc_compare: false };
         FxHandle { inner: Arc::new(Mutex::new(c)) }
     }
 
@@ -326,6 +347,8 @@ impl FxHandle {
         }
         let mut eq = EqProcessor::new(fs);
         eq.set(&params.eq);
+        let mut hpc = CorrectionProcessor::new(fs);
+        hpc.set(&params.hpc);
         let mut lim = Limiter::new(fs);
         lim.reset(params.lim.lookahead);
         c.chains.push(Arc::downgrade(&shared));
@@ -338,6 +361,7 @@ impl FxHandle {
             bass: BassManager::default(),
             xfeed: Crossfeed::default(),
             stereo: StereoStage::new(fs),
+            hpc,
             agc: LoudnessNormalizer::new(fs),
             comp: Compressor::default(),
             lim,
@@ -354,6 +378,38 @@ impl FxHandle {
         c.room = room.clone();
         c.room.sanitize();
         c.publish();
+    }
+
+    /// Sets the headphone correction every running chain applies (None: none). The caller
+    /// resolves which model's correction applies and whether it is switched on.
+    pub fn set_correction(&self, c: Option<&Correction>) {
+        let mut ctl = self.lock();
+        let next = c.cloned();
+        if ctl.hpc == next {
+            return;
+        }
+        ctl.hpc = next;
+        ctl.publish();
+    }
+
+    /// Quick A/B for the headphone correction: true plays without it. Not saved.
+    pub fn set_correction_compare(&self, on: bool) {
+        let mut c = self.lock();
+        if c.hpc_compare != on {
+            c.hpc_compare = on;
+            c.publish();
+        }
+    }
+
+    pub fn correction_compare(&self) -> bool {
+        self.lock().hpc_compare
+    }
+
+    /// Whether a correction is being applied right now (set, not comparing, and the
+    /// processing chain on).
+    pub fn correction_active(&self) -> bool {
+        let c = self.lock();
+        c.hpc.is_some() && !c.hpc_compare && c.processing.enabled
     }
 
     pub fn set_compare(&self, on: bool) {
@@ -809,9 +865,16 @@ mod tests {
         let mut p2 = p.clone();
         let tap = h.clone();
         tap.set_spectrum(true, Arc::new(|_| {}));
+        let graphic = crate::dsp::fx::correction::parse(&crate::dsp::fx::correction::tests::graphic_text(|f| (f / 1000.0).log2().sin() * 3.0), "g").unwrap();
+        let parametric = crate::dsp::fx::correction::parse(crate::dsp::fx::correction::tests::PARAMETRIC, "p").unwrap();
         for round in 0..48 {
             // control-side changes between blocks (these may allocate; they are not counted)
             match round {
+                4 => h.set_correction(Some(&parametric)),
+                12 => h.set_correction(Some(&graphic)),
+                20 => h.set_correction_compare(true),
+                22 => h.set_correction_compare(false),
+                36 => h.set_correction(None),
                 8 => {
                     r.ir_enabled = true;
                     h.update(&p2, &r);
@@ -847,6 +910,85 @@ mod tests {
         tap.set_spectrum(false, Arc::new(|_| {}));
         assert_eq!(ops, 0, "process made {} heap operations", ops);
         let _ = std::fs::remove_file(path);
+    }
+
+    /// Steady-state gain of a sine through the chain, dB (the first half second settles
+    /// the crossfade).
+    fn sine_gain_db(chain: &mut FxChain, freq: f64) -> f64 {
+        let fs = 48000.0;
+        let n = 24000;
+        let mut t = 0usize;
+        let mut out_e = 0.0;
+        let mut in_e = 0.0;
+        for k in 0..4 {
+            let mut buf = vec![0f32; 2 * n];
+            for i in 0..n {
+                let v = (0.1 * (2.0 * std::f64::consts::PI * freq * t as f64 / fs).sin()) as f32;
+                t += 1;
+                buf[2 * i] = v;
+                buf[2 * i + 1] = v;
+            }
+            let input = buf.clone();
+            chain.process(&mut buf, n);
+            if k >= 2 {
+                in_e += input.iter().map(|v| (*v as f64).powi(2)).sum::<f64>();
+                out_e += buf.iter().map(|v| (*v as f64).powi(2)).sum::<f64>();
+            }
+        }
+        10.0 * (out_e / in_e).log10()
+    }
+
+    #[test]
+    fn headphone_correction_runs_in_the_chain() {
+        use crate::dsp::fx::correction::parse;
+        let p = ProcessingConfig::default();
+        let r = RoomConfig::default();
+        let h = FxHandle::new(&p, &r);
+        let mut chain = h.new_chain(48000);
+        let c = parse("Preamp: -2 dB\nFilter 1: ON PK Fc 1000 Hz Gain -6 dB Q 4\nFilter 2: ON PK Fc 5000 Hz Gain 3 dB Q 4", "x").unwrap();
+        assert!((sine_gain_db(&mut chain, 1000.0)).abs() < 0.01, "nothing applied yet");
+        h.set_correction(Some(&c));
+        assert!(h.correction_active());
+        // the stage's preamp is -3 dB (the file's -2 dB is not enough for its 3 dB boost)
+        let at1k = sine_gain_db(&mut chain, 1000.0);
+        let at5k = sine_gain_db(&mut chain, 5000.0);
+        assert!((at1k - (-6.0 - 3.0)).abs() < 0.1, "1 kHz: {}", at1k);
+        assert!((at5k - (3.0 - 3.0)).abs() < 0.1, "5 kHz: {}", at5k);
+        // no delay: the reported latency stays zero
+        assert_eq!(settled_latency(&mut chain), (0, 0));
+        // compare plays without it; turning compare off brings it back
+        h.set_correction_compare(true);
+        assert!(!h.correction_active() && h.correction_compare());
+        assert!(sine_gain_db(&mut chain, 1000.0).abs() < 0.01);
+        h.set_correction_compare(false);
+        assert!((sine_gain_db(&mut chain, 1000.0) - at1k).abs() < 0.01);
+        // the Soundstage EQ and the correction both apply
+        let mut p2 = p.clone();
+        p2.eq.enabled = true;
+        p2.eq.auto_preamp = false;
+        p2.eq.bands = vec![EqBand::new(FilterKind::Peaking, 1000.0, 4.0, 4.0)];
+        h.update(&p2, &r);
+        assert!((sine_gain_db(&mut chain, 1000.0) - (at1k + 4.0)).abs() < 0.1);
+        // the processing chain switched off bypasses everything, correction included
+        let mut off = p2.clone();
+        off.enabled = false;
+        h.update(&off, &r);
+        assert!(!h.correction_active());
+        let input = noise(4096, 0.5, 9);
+        let mut buf = input.clone();
+        chain.process(&mut buf, 4096);
+        assert_eq!(buf, input);
+        // removed: back to bit for bit with the default chain
+        h.update(&p, &r);
+        h.set_correction(None);
+        for _ in 0..4 {
+            let mut b = noise(4800, 0.1, 3);
+            chain.process(&mut b, 4800);
+        }
+        let input = noise(4096, 0.1, 10);
+        let mut buf = input.clone();
+        chain.process(&mut buf, 4096);
+        assert_eq!(buf, input);
     }
 
     #[test]

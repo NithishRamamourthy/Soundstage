@@ -106,6 +106,16 @@ Model detection (`models::identify`): the model string the headset reports wins;
 the Bluetooth name. Spaces, hyphens, underscores and case are ignored, so "LE_WH-1000XM5" and
 "WH1000XM5" match, and a renamed device that still contains the model number is recognised.
 
+**Headphone correction.** The audio correction on the Calibration page
+([calibration.md](calibration.md#headphone-correction)) uses the same identification to pick
+a model's correction automatically: `models::detect` on the Windows output device's name
+first, then `models::identify` for the connected control channel. It sends no device
+commands, so it is the same on all three table models and does not depend on the
+capability table, except that its notes read the noise control mode and the headphones'
+own EQ only where the table enables those features (`capabilities::gate`); on the XM5 and
+XM4 they are not verified, so the note says the mode cannot be checked unless *Allow
+unverified controls* is on. The XM5/XM4 device controls stay greyed out as before.
+
 ## Device management
 
 - **Discovery**: paired Bluetooth devices whose name looks like Sony headphones (WH-, WF-,

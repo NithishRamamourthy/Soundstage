@@ -671,7 +671,10 @@ def drive(sb, which, res):
 def classic_keeps_rust_keys(sb, res):
     """Settings only the Rust engine knows must survive a save by the classic engine."""
     rust_only = {"Spatial": {"Preset": "7.1", "AirAbsorption": False}, "TrackingConfig": {"Sensitivity": 1.5},
-                 "Buffering": {"QueueMs": 12.0}, "SomeFutureKey": [1, 2, 3]}
+                 "Buffering": {"QueueMs": 12.0}, "SomeFutureKey": [1, 2, 3],
+                 "HeadphoneCorrection": {"Version": 1, "Model": "WH-1000XM5", "Models": {"WH-1000XM5": {
+                     "Enabled": True, "Name": "made-up", "Format": "ParametricEQ", "Source": "", "MeasuredMode": "nc", "PreampDb": -3.0,
+                     "Filters": [{"Kind": "Peaking", "Freq": 1000.0, "GainDb": -3.0, "Q": 1.0}], "Points": [], "ImportedAt": 0}}}}
     seed = dict(SEED)
     seed.update(rust_only)
     sb.write_settings(seed)
@@ -686,6 +689,75 @@ def classic_keeps_rust_keys(sb, res):
     lost = sorted(k for k, v in rust_only.items() if saved.get(k) != v)
     res.add("contract", "settings: the classic engine keeps keys it does not know when it saves",
             not lost and num_eq(saved.get("Latency"), 1), f"lost or changed: {lost}")
+
+
+# Made-up values in the AutoEq ParametricEQ layout (not a measurement).
+CORRECTION_FILE = ("Preamp: -6.4 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70\n"
+                   "Filter 2: ON PK Fc 2234 Hz Gain -3.8 dB Q 1.41\nFilter 3: ON HSC Fc 10000 Hz Gain -2.5 dB Q 0.70\n")
+
+
+def rust_headphone_correction(sb, res):
+    """The Rust engine's headphone correction commands (the classic engine has no
+    processing chain and does not offer them): import, choose, switch, clear, refuse."""
+    sb.write_settings(SEED)
+    good = os.path.join(sb.home, "Sony WH-1000XM5 ParametricEQ.txt")
+    bad = os.path.join(sb.home, "broken.txt")
+    with open(good, "w", encoding="utf-8") as f:
+        f.write(CORRECTION_FILE)
+    with open(bad, "w", encoding="utf-8") as f:
+        f.write("Filter 1: ON PK Fc 1000 Hz Gain 99 dB Q 1\n")
+    eng = sb.engine("rust")
+
+    def model(ev, mid):
+        return next((m for m in ev["data"].get("models", []) if m.get("id") == mid), {}) if ev else {}
+
+    def after(cmd, pred, timeout=8.0):
+        since = eng.mark()
+        eng.send(cmd)
+        return eng.wait(lambda e: e["type"] == "correction" and pred(e["data"]), since, timeout)
+
+    try:
+        first_state(eng)
+        ev = eng.wait(lambda e: e["type"] == "correction", 0, 10.0)
+        ok = ev is not None and ev["data"].get("supported") is True and ev["data"].get("model") == "auto" \
+            and [m.get("id") for m in ev["data"].get("models", [])] == ["WH-1000XM6", "WH-1000XM5", "WH-1000XM4"] \
+            and all(m.get("builtIn") is False and "No shareable measurement" in m.get("note", "") for m in ev["data"]["models"])
+        res.add("contract", "correction[rust]: hello sends the correction state; no model has built-in data", ok, f"{ev and ev['data'].get('models')}")
+        ev = after({"cmd": "correction.import", "model": "WH-1000XM5", "path": good, "measuredMode": "nc"},
+                   lambda d: (model({"data": d}, "WH-1000XM5").get("correction") or {}).get("format") == "ParametricEQ")
+        c = model(ev, "WH-1000XM5").get("correction") or {}
+        res.add("contract", "correction[rust]: a ParametricEQ file imports for the named model",
+                ev is not None and len(c.get("filters", [])) == 3 and c.get("measuredMode") == "nc" and c.get("enabled") is True
+                and c.get("appliedPreampDb") == -6.4 and c.get("name") == "Sony WH-1000XM5 ParametricEQ", f"{c}")
+        ev = after({"cmd": "correction.set", "choice": "WH-1000XM5"}, lambda d: d.get("effective") == "WH-1000XM5")
+        res.add("contract", "correction[rust]: a model chosen by hand is in use and applied",
+                ev is not None and ev["data"].get("manual") is True and ev["data"].get("active") is True, f"{ev and ev['data'].get('effective')}")
+        ev = after({"cmd": "correction.compare", "on": True}, lambda d: d.get("compare") is True)
+        res.add("contract", "correction[rust]: compare plays without the correction", ev is not None and ev["data"].get("active") is False, "")
+        after({"cmd": "correction.compare", "on": False}, lambda d: d.get("compare") is False)
+        ev = after({"cmd": "correction.set", "enabled": False}, lambda d: (model({"data": d}, "WH-1000XM5").get("correction") or {}).get("enabled") is False)
+        res.add("contract", "correction[rust]: switching it off keeps it but stops applying it", ev is not None and ev["data"].get("active") is False, "")
+        time.sleep(0.3)
+        saved = sb.read_settings().get("HeadphoneCorrection", {})
+        res.add("contract", "correction[rust]: saved under HeadphoneCorrection in settings.json",
+                saved.get("Model") == "WH-1000XM5" and saved.get("Models", {}).get("WH-1000XM5", {}).get("Enabled") is False
+                and len(saved["Models"]["WH-1000XM5"].get("Filters", [])) == 3, f"{saved}")
+        since = eng.mark()
+        for cmd in ({"cmd": "correction.import", "model": "WH-1000XM4", "path": bad},
+                    {"cmd": "correction.import", "model": "WH-1000XM4", "path": "relative.txt"},
+                    {"cmd": "correction.import", "model": "WF-1000XM5", "path": good},
+                    {"cmd": "correction.set", "choice": "speakers"}):
+            eng.send(cmd)
+        st = eng.barrier()
+        changed = [e for e in eng.events[since:] if e["type"] == "correction"]
+        res.add("contract", "correction[rust]: bad files, paths and models are refused and change nothing",
+                st is not None and not changed and "WH-1000XM4" not in sb.read_settings().get("HeadphoneCorrection", {}).get("Models", {}),
+                f"{len(changed)} correction event(s)")
+        ev = after({"cmd": "correction.clear", "model": "WH-1000XM5"}, lambda d: model({"data": d}, "WH-1000XM5").get("correction") is None)
+        res.add("contract", "correction[rust]: clear removes the model's correction", ev is not None, "")
+        eng.stop("shutdown")
+    finally:
+        eng.kill()
 
 
 def handoff(sb, writer, reader, res):
@@ -834,6 +906,7 @@ def main():
                 handoff(sb, "rust", "classic", res)
                 handoff(sb, "classic", "rust", res)
                 classic_keeps_rust_keys(sb, res)
+                rust_headphone_correction(sb, res)
         finally:
             sb.cleanup()
 

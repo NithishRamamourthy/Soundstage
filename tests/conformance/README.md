@@ -69,7 +69,16 @@ Then it compares the two engines: every key of the classic engine's `state`,
 the same JSON type (the Rust engine may send more), same version, identical ear profile
 list, same settings after every step, and the same keys and values in the
 `settings.json` each wrote. Finally each engine's settings file is handed to the other,
-which must report the same settings.
+which must report the same settings. The classic engine must keep keys only the Rust engine knows
+(including `HeadphoneCorrection`) when it saves.
+
+Rust only (the classic engine has no processing chain): the headphone correction commands
+(`correction.*`, docs/calibration.md) through the same pipes: `hello` sends the correction
+state with every model listed and none with built-in data; a made-up ParametricEQ file
+imports for a named model; choosing the model by hand applies it; compare and switching it
+off stop applying it; it is saved under `HeadphoneCorrection`; a file with an out-of-range
+gain, a relative path, a model outside the table and a bad choice are refused and change
+nothing; clear removes it.
 
 To know that a reported state already reflects a command, the suite sends
 `directCompare` with an alternating value after it and waits for the state that echoes

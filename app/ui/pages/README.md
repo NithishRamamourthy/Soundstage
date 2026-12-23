@@ -16,10 +16,10 @@ inline scripts and no `eval`).
 | `room` | `room.js`, `room.css` | Room acoustics |
 | `devices` | `devices.js`, `devices.css` | Headphone devices, feature table, battery alerts, presets |
 | `hrtf` | `hrtf.js`, `hrtf.css` | HRTF / ear profile library |
-| `calibration` | `calibration.js`, `calibration.css` | Ear profile listening test |
+| `calibration` | `calibration.js`, `calibration.css` | Headphone correction per model, ear profile listening test |
 | `diagnostics` | `diagnostics.js`, `diagnostics.css` | Diagnostics, troubleshooting assistant, report |
 | `profiles` | `profiles.js`, `profiles.css` | Configuration profiles |
-| (preview) | `preview-data.js` | Made-up engine answers for the `speakers`, `eq`, `room`, `hrtf` and `devices` pages (and the Headphones page's capability states), browser preview only |
+| (preview) | `preview-data.js` | Made-up engine answers for the `speakers`, `eq`, `room`, `hrtf` and `devices` pages, the Calibration page's headphone correction (`?hpc=1` preloads a made-up correction) and the Headphones page's capability states, browser preview only |
 
 The `spatial`, `headphones` and `settings` pages stay in `index.html` / `app.js`. A page
 whose files are missing from the build is left out of the sidebar

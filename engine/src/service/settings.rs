@@ -100,6 +100,10 @@ pub struct AppSettings {
     /// auto_profiles.rs). App behaviour, so never part of a profile.
     #[serde(default)]
     pub auto_profiles: super::auto_profiles::AutoProfilesConfig,
+    /// Headphone correction: imported corrections per headphone model and which model is
+    /// in use (see hp_correction.rs). Belongs to the headphones, so never part of a profile.
+    #[serde(default)]
+    pub headphone_correction: super::hp_correction::HeadphoneCorrectionConfig,
 }
 
 impl Default for AppSettings {
@@ -133,6 +137,7 @@ impl Default for AppSettings {
             devices: Default::default(),
             mixer: Default::default(),
             auto_profiles: Default::default(),
+            headphone_correction: Default::default(),
         }
     }
 }
@@ -533,6 +538,46 @@ mod tests {
         assert_eq!(s.room_percent, 33.0);
         assert!(s.auto_profiles.rules.is_empty());
         assert!(o.issue.unwrap().contains("AutoProfiles"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn headphone_correction_round_trips() {
+        let dir = temp_dir("settings-hpc");
+        let path = dir.join("settings.json");
+        // A file from before the key existed gets the defaults: follow the headphones, nothing imported.
+        write(&path, V1);
+        let (s, _) = AppSettings::load_from(&path);
+        assert_eq!(s.headphone_correction.model, "auto");
+        assert!(s.headphone_correction.models.is_empty());
+        s.save_to(&path).unwrap();
+        assert_eq!(read_json(&path)["HeadphoneCorrection"], json!({ "Version": 1, "Model": "auto", "Models": {} }));
+
+        let text = r#"{"SchemaVersion": 2, "HeadphoneCorrection": {"Version": 1, "Model": "WH-1000XM5", "Later": true,
+            "Models": {"WH-1000XM5": {"Enabled": true, "Name": "Sony WH-1000XM5 ParametricEQ", "Format": "ParametricEQ",
+              "Source": "my own download", "MeasuredMode": "nc", "PreampDb": -6.4,
+              "Filters": [{"Kind": "LowShelf", "Freq": 105.0, "GainDb": 5.5, "Q": 0.7}, {"Kind": "Peaking", "Freq": 2234.0, "GainDb": -3.8, "Q": 1.41}],
+              "Points": [], "ImportedAt": 1766400000, "Future": [1]}}}}"#;
+        write(&path, text);
+        let (s, o) = AppSettings::load_from(&path);
+        assert!(o.issue.is_none() && !o.changed);
+        let h = &s.headphone_correction;
+        assert_eq!(h.model, "WH-1000XM5");
+        let c = &h.models["WH-1000XM5"];
+        assert_eq!(c.measured_mode, crate::dsp::fx::correction::MeasuredMode::NoiseCancelling);
+        assert_eq!(c.filters.len(), 2);
+        assert!(c.validate().is_ok());
+        s.save_to(&path).unwrap();
+        let saved = read_json(&path);
+        let original: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(saved["HeadphoneCorrection"], original["HeadphoneCorrection"], "saved exactly as read, unknown fields included");
+
+        // A value of the wrong type resets only this key.
+        write(&path, "{\"SchemaVersion\": 2, \"RoomPercent\": 31, \"HeadphoneCorrection\": {\"Models\": [1, 2]}}");
+        let (s, o) = AppSettings::load_from(&path);
+        assert_eq!(s.room_percent, 31.0);
+        assert!(s.headphone_correction.models.is_empty());
+        assert!(o.issue.unwrap().contains("HeadphoneCorrection"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
