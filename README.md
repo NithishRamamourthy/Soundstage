@@ -69,7 +69,7 @@ calculated figure, not a measurement; **Not implemented**.
 | Binaural rendering of stereo, 5.1, 7.1 and 7.1.4 with measured ear responses (minimum-phase filters with a separate fractional interaural delay, so directions between measurements keep their treble) | Tested offline; hardware testing pending |
 | Speaker layouts: Auto, Stereo, Quadraphonic, 5.1, 7.1, 7.1.4 or Custom, each speaker with its own direction, height, distance, level, mute and solo, edited in an interactive 3D view | Tested offline; hardware testing pending |
 | Distance cues: level, air absorption, optional near-field boost and travel delay | Tested offline |
-| 21 ear profiles: MIT KEMAR built in, plus 20 from the SADIE II database; search, compare, preview, import and export your own; switch without stopping audio ([hrtf-library.md](docs/hrtf-library.md)) | Tested offline; hardware testing pending |
+| 40 ear profiles: MIT KEMAR built in, all 20 from SADIE II, 10 from HUTUBS (the FABIAN dummy head and listeners across head sizes) and 9 from the Viking dataset (one KEMAR head with different ears); grouped with a short "Recommended to start" set of dummy heads; search, filter, sort by head size, compare, preview, import and export your own; switch without stopping audio ([hrtf-library.md](docs/hrtf-library.md)) | Tested offline; hardware testing pending |
 | **Match direct sound**: corrects the spatial mix's tone and level toward plain playback (self-test: worst octave band 5.2 dB without it, 1.9 dB with it) | Tested offline |
 | Simple structural head model as an alternative renderer | Tested offline |
 | Two engines, one switch (Settings → Audio engine); the classic engine takes over if the Rust one cannot start or keeps stopping | Hardware testing pending |
@@ -237,7 +237,10 @@ See [NOTICE.md](NOTICE.md) for full attributions.
 - HRTF data: Bill Gardner and Keith Martin, "HRTF Measurements of a KEMAR Dummy-Head
   Microphone", MIT Media Lab, 1994. Used with citation, as its terms require.
 - Ear profiles: the SADIE II Database, University of York Audio Lab (C. Armstrong,
-  L. Thresh, D. Murphy and G. Kearney, 2018), Apache License 2.0.
+  L. Thresh, D. Murphy and G. Kearney, 2018), Apache License 2.0; the HUTUBS HRTF
+  database, TU Berlin (F. Brinkmann et al., 2019), CC BY 4.0; the Viking HRTF dataset v2,
+  Aalborg University and University of Iceland (S. Spagnol, R. Miccini and
+  R. Unnthorsson, 2020), CC BY 4.0. The packs made from the CC BY sets are CC BY 4.0 too.
 - Head-tracker sensor access: [sony-head-tracker](https://github.com/NicholasSlattery/sony-head-tracker)
   by Nicholas Slattery, MIT License. The Rust engine contains a port of its sensor reading,
   orientation filter and repair step; the classic engine bundles version 2.2.0 unmodified.

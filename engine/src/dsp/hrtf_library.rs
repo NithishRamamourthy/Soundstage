@@ -354,6 +354,49 @@ mod tests {
         assert!(validate_bytes(super::hrtf_set::built_in_pack()).is_ok());
     }
 
+    /// Every pack in the repository's assets/ear-profiles passes the import checks (at
+    /// 44.1, 48 and 96 kHz), matches the checksum and grid its index records, and the
+    /// index has the metadata the app groups by.
+    #[test]
+    fn every_bundled_pack_validates_and_matches_its_index() {
+        let dir = std::path::Path::new("../assets/ear-profiles");
+        let Ok(text) = std::fs::read_to_string(dir.join("index.json")) else { return };
+        let index: Value = serde_json::from_str(&text).expect("index.json parses");
+        let profiles = index["profiles"].as_array().expect("profiles");
+        assert!(profiles.len() >= 39, "expected the SADIE II, HUTUBS and Viking packs, found {}", profiles.len());
+        let mut ids = std::collections::HashSet::new();
+        let mut names = std::collections::HashSet::new();
+        let mut recommended = 0;
+        for p in profiles {
+            let id = p["id"].as_str().unwrap();
+            assert!(ids.insert(id.to_string()), "{}: id repeated", id);
+            assert!(names.insert(p["name"].as_str().unwrap().to_string()), "{}: name repeated", id);
+            let file = p["file"].as_str().unwrap();
+            assert!(is_plain_pack_name(file), "{}: file name", id);
+            let bytes = std::fs::read(dir.join(file)).unwrap_or_else(|e| panic!("{}: {}", id, e));
+            let v = validate_bytes(&bytes).unwrap_or_else(|e| panic!("{}: {}", id, e));
+            assert_eq!(Some(v.sha256.as_str()), p["sha256"].as_str(), "{}: checksum", id);
+            assert_eq!(v.info.sample_rate as u64, p["sampleRate"].as_u64().unwrap(), "{}: rate", id);
+            assert_eq!(v.info.rings as u64, p["rings"].as_u64().unwrap(), "{}: rings", id);
+            assert_eq!(v.info.directions as u64, p["directions"].as_u64().unwrap(), "{}: directions", id);
+            for key in ["dataset", "subject", "kind", "licence", "sourceUrl", "attribution"] {
+                assert!(!p[key].as_str().unwrap_or("").is_empty(), "{}: {} missing", id, key);
+            }
+            let itd = p["itdUs"].as_u64().unwrap_or(0);
+            assert!((400..=1000).contains(&itd), "{}: ITD {} us is not a head's", id, itd);
+            assert!(p["measuredRate"].as_u64().unwrap_or(0) >= 44100 && p["measuredDirections"].as_u64().unwrap_or(0) >= 200, "{}: measurement facts", id);
+            if p["recommended"].as_bool() == Some(true) {
+                recommended += 1;
+                assert_eq!(p["kind"].as_str(), Some("dummy head"), "{}: only dummy heads are recommended", id);
+            }
+        }
+        assert_eq!(recommended, 3, "one recommended profile per bundled dummy-head model besides the built-in KEMAR");
+        // Profile ids that settings files already store keep working.
+        for id in ["sadie-d1", "sadie-d2", "sadie-h3", "sadie-h20"] {
+            assert!(ids.contains(id), "{} missing", id);
+        }
+    }
+
     #[test]
     fn import_export_remove_round_trip() {
         let _g = DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());

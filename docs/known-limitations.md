@@ -49,10 +49,15 @@ remove it from this list. Planned work is in [roadmap.md](roadmap.md).
 
 ## Spatial audio
 
-- None of the 21 ear profiles is your own ears (non-individual HRTFs), so front/back and
+- None of the 40 ear profiles is your own ears (non-individual HRTFs), so front/back and
   height cues vary from person to person. The listening test on the Calibration page helps
   choose among the installed profiles; it does not measure your ears or make a personal
   HRTF ([calibration.md](calibration.md#limitations)).
+- The bundled subsets were picked by measured rules (HUTUBS listeners across head sizes,
+  Viking replica ears by spectral spread), not by listening. The nine Viking replica-ear
+  profiles share one KEMAR head, so they differ in pinna (front/back and height) cues, not
+  in head width. HUTUBS was measured at 440 directions, so its packs have rings every
+  10 degrees from -40 degrees up, coarser than the Viking packs.
 - For some SADIE II directions the stored delay split between the ears is not clean (see
   the [audit](audit-2026-12.md#4-technical-debt)); rendered cues are still correct, and the
   C# test for it is skipped as a known issue.

@@ -234,9 +234,15 @@ every result.
 
 ## How a test runs
 
-1. The listener picks the profiles to compare ("Top 4": the current profile, the built-in
-   one, then the next profiles in the list; or 1 to 6 chosen by hand), trials per profile
-   (4 to 60, default 16) and the tests.
+1. The listener picks the profiles to compare ("Top 4": the current profile, then the
+   "Recommended to start" profiles, one per dummy-head model (MIT KEMAR, KU 100, FABIAN,
+   KEMAR with large pinnae), then the built-in one and the rest of the list in order, up to
+   4; or 1 to 6 chosen by hand from the grouped list), trials per profile (4 to 60, default
+   16) and the tests. With 40 profiles installed, "next in the list" would have compared
+   near-duplicates, so the default compares distinct heads; the page shows the four it will
+   compare and sends them (`calibration::default_profiles` and `EarGroups.topPick` use the
+   same rule). To try listeners or different ears, run a second test with "Choose profiles",
+   for example the best of the first run plus a few from one dataset.
 2. Each trial plays short noise bursts from one target direction through the measured
    renderer, with **head tracking off** so the direction stays fixed relative to the head.
    The room setting and the processing chain stay as the listener has them, so the test

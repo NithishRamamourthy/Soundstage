@@ -257,26 +257,35 @@
   function introView() {
     const list = profiles();
     const current = api.state() && api.state().settings ? api.state().settings.earProfile : null;
-    const chosen = options.mode === "top" ? null : options.picked;
-    const count = options.mode === "top" ? Math.min(4, list.length) : options.picked.length;
+    // "Top 4" is worked out here with the engine's rule (ear-groups.js mirrors
+    // calibration::default_profiles) and sent, so the test compares what the page shows.
+    const top = EarGroups.topPick(list, current, 4);
+    const chosen = options.mode === "top" ? top : options.picked;
+    const count = chosen.length;
     const trials = count * options.trials;
     const minutes = Math.max(1, Math.round((trials * EST_SECONDS_PER_TRIAL) / 60));
 
-    const profileRows = list.map((p) => {
+    const profileRow = (p) => {
       const checked = options.picked.includes(p.id);
       return h("label", { class: "pg-calib-check" },
         h("input", {
-          type: "checkbox", checked, disabled: options.mode === "top" || (!checked && options.picked.length >= 6),
+          type: "checkbox", checked, disabled: !checked && options.picked.length >= 6,
           onchange: (e) => {
             options.picked = e.target.checked ? options.picked.concat(p.id) : options.picked.filter((x) => x !== p.id);
             render();
           },
         }),
         h("span", { text: p.name + (p.id === current ? " (current)" : "") }));
-    });
+    };
+    const byId = (id) => list.find((p) => p.id === id);
+    const profileRows = options.mode === "top"
+      ? h("ol", { class: "pg-calib-top" }, top.map((id) => h("li", { text: (byId(id) ? byId(id).name : id) + (id === current ? " (current)" : "") })))
+      : EarGroups.group(list).map((g) => h("div", { class: "pg-calib-group" },
+        h("div", { class: "pg-calib-grouplabel", text: g.label }),
+        h("div", { class: "pg-calib-profiles" }, g.items.map(profileRow))));
     const start = async () => {
       const args = { trials: options.trials, tests: options.tests };
-      if (chosen) args.profiles = chosen;
+      if (chosen.length) args.profiles = chosen;
       view = "auto";
       past = null;
       await run("calib.start", args);
@@ -296,8 +305,8 @@
         h("div", { class: "segmented two small pg-calib-seg", role: "radiogroup", "aria-label": "Which profiles to compare" },
           h("button", { role: "radio", "aria-checked": String(options.mode === "top"), class: options.mode === "top" ? "on" : "", onclick: () => { options.mode = "top"; render(); }, text: "Top 4" }),
           h("button", { role: "radio", "aria-checked": String(options.mode === "pick"), class: options.mode === "pick" ? "on" : "", onclick: () => { options.mode = "pick"; if (!options.picked.length && current) options.picked = [current]; render(); }, text: "Choose profiles" })),
-        h("p", { class: "hint", text: options.mode === "top" ? "Your current profile, the built-in one and the next ones in the list (up to 4)." : "Pick 2 to 6 profiles to compare (1 gives scores but no recommendation)." }),
-        list.length ? h("div", { class: "pg-calib-profiles" + (options.mode === "top" ? " muted" : "") }, profileRows) : h("p", { class: "hint", text: "Waiting for the engine's list of ear profiles…" }),
+        h("p", { class: "hint", text: options.mode === "top" ? "Your current profile and the recommended dummy heads (one of each model), up to 4. To try listeners or other ears, choose profiles instead." : "Pick 2 to 6 profiles to compare (1 gives scores but no recommendation). A useful set: the best of a Top 4 run plus a few from one dataset." }),
+        list.length ? h("div", { class: "pg-calib-pick" }, profileRows) : h("p", { class: "hint", text: "Waiting for the engine's list of ear profiles…" }),
         h("div", { class: "pg-calib-options" },
           h("label", { class: "field" }, h("span", { class: "field-label", text: "Trials per profile" }),
             h("div", { class: "select-wrap" }, h("select", { "aria-label": "Trials per profile", onchange: (e) => { options.trials = Number(e.target.value); render(); } },
