@@ -2,20 +2,21 @@
 //! tracking settings, and switching the Windows output. Every change happens on one
 //! command thread, in order, so two clicks (or a click and a shortcut) never race.
 
+use super::device_choice::{self, Choice};
 use super::headphones::HeadphonesService;
 use super::output_route;
 use super::profiles;
 use super::protocol::{self, emit, log, Args, CmdError, Code, Responder};
 use super::settings::AppSettings;
 use super::update;
-use crate::devices::{DeviceEvent, DeviceWatcher};
+use crate::devices::{DeviceEvent, DeviceState, DeviceWatcher};
 use crate::diag::{unix_ms, EngineState, ErrorRecord, Monitor};
 use crate::dsp::SpeakerLayout;
 use crate::engine::{EngineEvent, EngineHost, EngineOptions};
 use crate::fault::{default_message, Fault, FaultReason, Side};
 use crate::recovery::{Decision, Recovery};
 use crate::ring::LatencyMode;
-use crate::wasapi::{self, layout_name, DeviceInfo};
+use crate::wasapi::{self, layout_name, DeviceInfo, DeviceKind};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -83,6 +84,8 @@ pub struct AppService {
     devices: Vec<DeviceInfo>,
     output: Option<DeviceInfo>,
     source: Option<DeviceInfo>,
+    /// The output the user picked in this run: headphones that connect do not replace it.
+    picked_output: Option<String>,
     is_on: bool,
     testing: bool,
     direct_compare: bool,
@@ -96,7 +99,11 @@ pub struct AppService {
     born: Instant,
     is_fixing: bool,
     refreshing: bool,
+    /// A device changed while the list was being read: read it again.
+    refresh_again: bool,
     tracker_missing: bool,
+    /// Windows could not start the motion sensor: Fix tracker is needed.
+    tracker_blocked: bool,
     error: Option<String>,
     status_text: String,
     status_kind: &'static str,
@@ -132,10 +139,6 @@ pub struct AppService {
     hpc: correction_cmds::HpcState,
 }
 
-fn contains_ci(hay: &str, needle: &str) -> bool {
-    hay.to_lowercase().contains(&needle.to_lowercase())
-}
-
 impl AppService {
     pub fn new() -> (AppService, Receiver<Job>) {
         let (tx, rx) = channel::<Job>();
@@ -166,6 +169,7 @@ impl AppService {
             devices: Vec::new(),
             output: None,
             source: None,
+            picked_output: None,
             is_on: false,
             testing: false,
             direct_compare: false,
@@ -175,7 +179,9 @@ impl AppService {
             born: Instant::now(),
             is_fixing: false,
             refreshing: false,
+            refresh_again: false,
             tracker_missing: false,
+            tracker_blocked: false,
             // A settings file that could not be read is shown, not silently replaced.
             error: super::settings::take_load_issue(),
             status_text: "Off".into(),
@@ -748,26 +754,20 @@ impl AppService {
         next.mixer.restore = self.settings.mixer.restore.clone();
         next.mixer.sanitize();
         let mut notes: Vec<String> = Vec::new();
-        let present = |id: &Option<String>| {
-            id.as_ref()
-                .map(|id| self.devices.iter().any(|d| &d.id == id))
-                .unwrap_or(false)
-        };
-        if next.output_id != self.settings.output_id && !present(&next.output_id) {
-            notes.push(
-                "The profile's headphones are not connected, so the current ones were kept.".into(),
-            );
-            next.output_id = self.settings.output_id.clone();
-        }
-        if next.source_id != self.settings.source_id
-            && (!present(&next.source_id) || next.source_id == next.output_id)
-        {
-            notes.push(
-                "The profile's capture device is not available, so the current one was kept."
-                    .into(),
-            );
-            next.source_id = self.settings.source_id.clone();
-        }
+        let present = |id: &str| self.devices.iter().any(|d| d.id == id);
+        notes.extend(keep_if_missing(
+            &mut next.output_id,
+            &self.settings.output_id,
+            present,
+            "The profile's headphones are not connected, so the current ones were kept.",
+        ));
+        let output_id = next.output_id.clone();
+        notes.extend(keep_if_missing(
+            &mut next.source_id,
+            &self.settings.source_id,
+            |id| present(id) && output_id.as_deref() != Some(id),
+            "The profile's capture device is not available, so the current one was kept.",
+        ));
         if !crate::dsp::hrtf_set::profiles()
             .iter()
             .any(|p| p.id == next.ear_profile)
@@ -797,6 +797,7 @@ impl AppService {
         let source_changed = next.source_id != self.settings.source_id;
         self.settings = next;
         if output_changed {
+            self.picked_output = self.settings.output_id.clone();
             self.output = self
                 .devices
                 .iter()
@@ -993,9 +994,10 @@ impl AppService {
     // ----------------------------------------------------------------- devices
 
     /// Lists devices on a worker thread (asking drivers about formats is slow) and applies
-    /// the result on the command thread. Overlapping requests are dropped.
+    /// the result on the command thread. A request made meanwhile runs once afterwards.
     fn refresh_devices(&mut self, force: bool) {
         if self.refreshing {
+            self.refresh_again = true;
             return;
         }
         self.refreshing = true;
@@ -1011,6 +1013,9 @@ impl AppService {
                 a.refreshing = false;
                 a.max_channels.extend(cache);
                 a.apply_devices(found);
+                if std::mem::take(&mut a.refresh_again) {
+                    a.refresh_devices(false);
+                }
             });
         });
     }
@@ -1026,45 +1031,55 @@ impl AppService {
     fn apply_devices(&mut self, found: Vec<DeviceInfo>) {
         let channels_before = self.source.as_ref().map(|s| s.channels).unwrap_or(0);
         let source_before = self.source.as_ref().map(|s| s.id.clone());
-        // The user's saved choice wins, so the chosen devices are picked again when they
-        // come back after a stand-in was used.
-        let out_id = self
-            .settings
-            .output_id
-            .clone()
-            .or_else(|| self.output.as_ref().map(|d| d.id.clone()));
-        let src_id = self
+        let output_before = self.output.as_ref().map(|d| d.id.clone());
+        let source_wanted = self
             .settings
             .source_id
-            .clone()
-            .or_else(|| self.source.as_ref().map(|d| d.id.clone()));
+            .as_deref()
+            .or(source_before.as_deref());
+        let appeared = device_choice::just_appeared(&self.devices, &found);
+        let (output, source) = device_choice::choose(
+            &found,
+            &appeared,
+            Choice {
+                saved_output: self.settings.output_id.as_deref(),
+                picked_output: self.picked_output.as_deref(),
+                current_output: output_before.as_deref(),
+                source: source_wanted,
+            },
+        );
+        let headphones_connected = output
+            .as_ref()
+            .filter(|d| d.kind.worn() && appeared.contains(&d.id.as_str()))
+            .map(|d| d.id.clone());
+        let output_changed =
+            output.is_some() && output.as_ref().map(|d| &d.id) != output_before.as_ref();
         self.devices = found;
-        let by_name = |needle: &str| {
-            self.devices
-                .iter()
-                .find(|d| contains_ci(&d.name, needle))
-                .cloned()
-        };
-        let output = self
-            .devices
-            .iter()
-            .find(|d| Some(&d.id) == out_id.as_ref())
-            .cloned()
-            .or_else(|| by_name("WH-1000X"))
-            .or_else(|| by_name("WF-1000X"));
-        let out_id_now = output.as_ref().map(|d| d.id.clone());
-        let source = self
-            .devices
-            .iter()
-            .find(|d| Some(&d.id) == src_id.as_ref() && Some(&d.id) != out_id_now.as_ref())
-            .cloned()
-            .or_else(|| by_name("Steam Streaming Speakers"))
-            .or_else(|| by_name("Virtual Audio Driver"));
         self.output = output;
         self.source = source;
+        if let Some(id) = headphones_connected {
+            // Windows usually moves to them by itself: output_watch_tick undoes that.
+            let now = self.born.elapsed().as_millis() as u64;
+            self.output_watch.headphones_connected(now, &id);
+            self.output_check = true;
+        }
 
-        if !self.engine.is_running() {
-            self.update_idle_status();
+        if output_changed && (self.is_on || self.testing) {
+            log(&format!(
+                "output : now playing to {}",
+                self.output.as_ref().map_or("", |d| d.name.as_str())
+            ));
+            self.restart_if_running();
+        } else if output_changed
+            && self.settings.spatial_on
+            && self.recovery.on_device_back(Instant::now())
+        {
+            // Stopped for want of an output: this one will do.
+            self.recovery_tick();
+        } else if !self.engine.is_running() {
+            if !self.is_on && !self.testing {
+                self.update_idle_status();
+            }
         } else if !self.testing
             && self.source.as_ref().map(|s| s.id.clone()) == source_before
             && self.source.as_ref().map(|s| s.channels).unwrap_or(0) != channels_before
@@ -1084,12 +1099,13 @@ impl AppService {
         else {
             return;
         };
+        self.picked_output = Some(device.id.clone());
+        self.settings.output_id = Some(device.id.clone());
+        self.settings.save();
         if self.output.as_ref().map(|o| &o.id) == Some(&device.id) {
             return;
         }
-        self.settings.output_id = Some(device.id.clone());
         self.output = Some(device);
-        self.settings.save();
         self.restart_if_running();
         if !self.engine.is_running() {
             self.update_idle_status();
@@ -1590,7 +1606,8 @@ impl AppService {
     }
 
     /// If Windows is still pointed at the capture device, send it back to what it played
-    /// to before Soundstage switched it, or to the headphones if that is gone. A switch made
+    /// to before Soundstage switched it, or to the headphones (else any real device) if that
+    /// is gone. A switch made
     /// earlier is undone even if the setting has been turned off since.
     fn restore_output(&mut self) {
         let routed = self.routed_output.take();
@@ -1609,9 +1626,18 @@ impl AppService {
                 .as_ref()
                 .map(|o| o.id.as_str())
                 .or(self.settings.output_id.as_deref()),
+            others: self
+                .devices
+                .iter()
+                .filter(|d| d.kind != DeviceKind::Virtual && !d.name.contains("Steam Streaming"))
+                .map(|d| d.id.as_str())
+                .collect(),
         });
         for id in &candidates {
-            if wasapi::set_default_render(id) {
+            // Headphones remembered as the last output may be gone by now.
+            if wasapi::device_state(id) == Some(DeviceState::Active)
+                && wasapi::set_default_render(id)
+            {
                 return;
             }
         }
@@ -1655,26 +1681,36 @@ impl AppService {
     /// Five times a second: the status line while running.
     fn update_running_status(&mut self) {
         if !self.engine.is_running() {
-            if self.tracker_missing {
+            if self.tracker_missing || self.tracker_blocked {
                 self.tracker_missing = false;
+                self.tracker_blocked = false;
                 self.emit_state();
             }
             return;
         }
-        let missing = self.settings.tracking
-            && self.engine.tracker_rate() < 1.0
-            && self.since_start.elapsed().as_secs_f64() > 3.0;
+        let no_samples = self.settings.tracking && self.engine.tracker_rate() < 1.0;
+        let blocked = no_samples && crate::tracker::sensor_blocked();
+        let missing = blocked || no_samples && self.since_start.elapsed().as_secs_f64() > 3.0;
         let (text, kind) = if self.testing {
             ("Playing test sound", "ok")
+        } else if blocked {
+            ("On · head tracker needs a repair", "warn")
         } else if missing {
             ("On · no head tracking", "warn")
+        } else if no_samples {
+            ("On · looking for head tracker", "ok")
         } else if !self.settings.tracking {
             ("On · head tracking off", "ok")
         } else {
             ("On · head tracking active", "ok")
         };
-        if text != self.status_text || kind != self.status_kind || missing != self.tracker_missing {
+        if text != self.status_text
+            || kind != self.status_kind
+            || missing != self.tracker_missing
+            || blocked != self.tracker_blocked
+        {
             self.tracker_missing = missing;
+            self.tracker_blocked = blocked;
             self.set_status(text, kind);
             self.emit_state();
         }
@@ -1700,11 +1736,12 @@ impl AppService {
                 "engineState": self.engine_state().name(),
                 "recovering": self.recovery.is_recovering(),
                 "trackerMissing": self.tracker_missing,
+                "trackerBlocked": self.tracker_blocked,
                 "statusText": self.status_text,
                 "statusKind": self.status_kind,
                 "error": self.error,
                 "devices": self.devices.iter().map(|d| json!({
-                    "id": d.id, "name": d.name, "channels": d.channels, "maxChannels": d.max_channels, "sampleRate": d.sample_rate
+                    "id": d.id, "name": d.name, "channels": d.channels, "maxChannels": d.max_channels, "sampleRate": d.sample_rate, "kind": d.kind.name()
                 })).collect::<Vec<_>>(),
                 "outputId": self.output.as_ref().map(|d| d.id.clone()),
                 "sourceId": src.map(|d| d.id.clone()),
@@ -1764,6 +1801,22 @@ impl AppService {
     }
 }
 
+/// Keeps the `current` device when a profile's `wanted` one cannot be used, and returns the
+/// note to show; a profile that names no device keeps the current one without a note.
+fn keep_if_missing(
+    wanted: &mut Option<String>,
+    current: &Option<String>,
+    usable: impl Fn(&str) -> bool,
+    note: &str,
+) -> Option<String> {
+    if wanted == current || wanted.as_deref().is_some_and(usable) {
+        return None;
+    }
+    let named = wanted.is_some();
+    *wanted = current.clone();
+    named.then(|| note.to_string())
+}
+
 /// What `hello` answers with, and the `engineInfo` event.
 fn engine_info(client: Option<String>, client_protocol: u32) -> Value {
     json!({
@@ -1820,4 +1873,23 @@ fn emit_status(engine: &EngineHost, tracking: &AtomicBool) {
             "targetMs": s.target_ms,
         }),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::keep_if_missing;
+
+    #[test]
+    fn only_a_device_the_profile_names_is_reported_missing() {
+        let current = Some("spk".to_string());
+        let apply = |wanted: Option<&str>| {
+            let mut id = wanted.map(str::to_string);
+            let note = keep_if_missing(&mut id, &current, |id| id == "buds", "missing");
+            (id.unwrap_or_default(), note.is_some())
+        };
+        assert_eq!(apply(None), ("spk".into(), false));
+        assert_eq!(apply(Some("gone")), ("spk".into(), true));
+        assert_eq!(apply(Some("buds")), ("buds".into(), false));
+        assert_eq!(apply(Some("spk")), ("spk".into(), false));
+    }
 }

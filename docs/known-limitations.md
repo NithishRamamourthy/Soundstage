@@ -102,11 +102,15 @@ list. Planned work is in [roadmap.md](roadmap.md).
 - Only headphones that expose the Android Head Tracker sensor to Windows can be tracked.
   The ported tracker's axis convention is documented as correct for the WH-1000XM5 and
   later; the project has not checked it against real head movement.
+- With headphones that are not a supported Sony model there is no head tracking: the speakers
+  turn with your head.
 - The sensor's reset counter is not read, and the gyro units are assumed to be rad/s as in
   the original port ([head-tracking.md](head-tracking.md#known-limitations)).
 
 ## Headphones
 
+- Headset controls, battery and codec reporting exist for Sony only. Other headphones play the
+  spatial mix and are shown by name; this has not been tested on hardware by the project.
 - The control protocol was written against the **WH-1000XM6**; no model has been tested
   ([compatibility.md](compatibility.md)). Models that answer with the older protocol are
   refused.

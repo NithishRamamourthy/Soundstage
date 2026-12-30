@@ -401,7 +401,7 @@
   function devicesData() {
     const device = { id: "3f1c0a9b7d2e4c51", name: model, vendor: "sony", model, modelInTable: inTable, connected: devicesState.connected, active: devicesState.connected, selected: false, address: "\u2022\u2022:\u2022\u2022:\u2022\u2022:\u2022\u2022:AB:CD" };
     return {
-      selection: devicesState.selection, devices: [device], connected: devicesState.connected, connecting: false, status: devicesState.connected ? "Connected" : "Headphones disconnected.",
+      selection: devicesState.selection, devices: devicesState.audioOnly ? [] : [device], audioOnly: devicesState.audioOnly || null, connected: devicesState.connected, connecting: false, status: devicesState.connected ? "Connected" : devicesState.status || "Headphones disconnected.",
       current: devicesState.connected ? { id: device.id, name: model, vendor: "sony", model, reportedModel: model, firmware: "3.1.5", codec: "LDAC", codecReported: true, battery: 82, charging: false, address: device.address } : null,
       model, modelInTable: inTable, capabilities: capabilities(), allowUnverified: devicesState.allowUnverified,
       batteryAlerts: { enabled: true, thresholds: [20, 10], hysteresis: 5 }, presets: [], presetDevice: device.id,
@@ -410,7 +410,8 @@
   }
   const emitDevices = () => setTimeout(() => emit("devices", devicesData()), 10);
   // The engine sends `devices` with every `headphones` event.
-  B.on("headphones", (h) => { const on = !!(h && h.connected); if (on !== devicesState.connected) devicesState.connected = on; emitDevices(); });
+  B.on("headphones", (h) => { const on = !!(h && h.connected); if (on !== devicesState.connected) devicesState.connected = on;
+    devicesState.audioOnly = (h && h.audioOnly) || null; devicesState.status = h && h.status; emitDevices(); });
   // The engine's model check on hp.* commands (capabilities::check), with its error code.
   if (typeof B.setPreviewHpGate === "function") {
     B.setPreviewHpGate((cmd) => {

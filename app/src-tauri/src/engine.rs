@@ -72,6 +72,8 @@ struct Inner {
     info: Option<Value>,
     /// The latest `health` event.
     health: Option<Value>,
+    /// Why no engine could be started: the event fires before the window can listen.
+    down: Option<Value>,
     restarts: Vec<Instant>,
     /// The engine running now (or last started).
     kind: Kind,
@@ -163,10 +165,9 @@ impl Engine {
                     "The Soundstage engine could not be started ({}). Try reinstalling Soundstage.",
                     e
                 );
-                let _ = app.emit(
-                    "engine://down",
-                    serde_json::json!({ "message": message, "final": true }),
-                );
+                let down = serde_json::json!({ "message": message, "final": true });
+                self.lock().down = Some(down.clone());
+                let _ = app.emit("engine://down", down);
                 return;
             }
         };
@@ -181,6 +182,7 @@ impl Engine {
             // A different (or restarted) engine: forget what the last one said about itself.
             inner.info = None;
             inner.health = None;
+            inner.down = None;
         }
         self.said_bye.store(false, Ordering::SeqCst);
 
@@ -439,6 +441,7 @@ impl Engine {
             "engineInfo": inner.info,
             "capabilities": crate::ipc::capabilities_of(inner.info.as_ref()),
             "health": inner.health,
+            "down": inner.down,
         })
     }
 

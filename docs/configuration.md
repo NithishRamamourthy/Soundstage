@@ -28,7 +28,7 @@ file in the same folder, then renamed over the old one), so a crash never leaves
 | --- | --- | --- | --- |
 | `SchemaVersion` | number | 2 | Format version of this file (see below). |
 | `ActiveProfile` | string or null | null | The profile last applied (Rust engine). |
-| `OutputId` | string or null | null | Windows device id of the headphones. |
+| `OutputId` | string or null | null | Windows device id of the output you chose. Connected headphones may be used instead ([below](#which-output-is-used)); that never changes this key. |
 | `SourceId` | string or null | null | Windows device id of the virtual device that is captured. |
 | `Tracking` | bool | true | Head tracking on. |
 | `AutoCenter` | bool | true | Slowly re-centre when the head stays turned. |
@@ -66,6 +66,20 @@ Neither engine ever
 drops a key it does not know: the Rust engine keeps them in `AppSettings::extra` (`#[serde(flatten)]`), the classic
 engine in `AppSettings.Extra` (`[JsonExtensionData]`), and both write them back unchanged. Existing keys are never
 renamed or removed.
+
+### Which output is used
+
+Both engines choose the output in this order:
+
+1. The saved output (`OutputId`), when it is present and Windows reports it as headphones or a headset.
+2. Otherwise connected headphones, then a headset, preferring one that has just appeared. Not when you picked an
+   output in Soundstage since the engine started and it is still present. Hands-free devices are skipped.
+3. Otherwise the saved output when it is present, and finally Windows' current output or a device picked by name.
+
+A virtual device or the capture device is never picked automatically. An automatic choice is not saved: only choosing
+an output in Soundstage changes `OutputId`. If it changes while spatial audio is on, the session restarts on the new
+output. Windows usually makes headphones its own output when they connect; with `AutoSwitchOutput` on, Soundstage
+then points Windows back at the capture device.
 
 ### Format versions and migration
 

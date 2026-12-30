@@ -16,6 +16,10 @@ sealed class HeadphonesService
     string? _deviceName;
     volatile bool _connecting;
     string _status = "Looking for headphones…";
+    // A connected Bluetooth audio device that is not Sony's, while no Sony headset is.
+    string? _audioOnly;
+    // The last disconnected event sent: the poll repeats it only when something changed.
+    (bool, string, string?)? _lastSent;
     int _ticks;
     bool _started;
 
@@ -67,11 +71,27 @@ sealed class HeadphonesService
         {
             try
             {
-                var found = SonyHeadphones.FindHeadphones();
-                if (found == null) { _status = "Connect your Sony headphones to this PC over Bluetooth."; return; }
+                _audioOnly = null;
+                var paired = SonyHeadphones.PairedDevices();
+                var found = SonyHeadphones.FindHeadphones(paired);
+                if (found == null)
+                {
+                    bool radio = SonyHeadphones.RadioAvailable();
+                    _audioOnly = radio ? SonyHeadphones.FindAudioOnly(paired) : null;
+                    _status = SonyHeadphones.NoSonyStatus(_audioOnly, radio);
+                    return;
+                }
                 var device = new SonyHeadphones();
                 string? error = device.Connect(found.Address);
-                if (error != null) { device.Dispose(); _status = found.Name + ": " + error; return; }
+                if (error != null)
+                {
+                    device.Dispose();
+                    string status = found.Name + ": " + error;
+                    // Tried again every 5 s: log a reason once.
+                    if (_status != status) Protocol.Log("headphones: " + status);
+                    _status = status;
+                    return;
+                }
                 device.Changed += EmitState;
                 device.Disconnected += () => Queue(() => OnDisconnected(device));
                 _deviceName = found.Name;
@@ -91,7 +111,7 @@ sealed class HeadphonesService
             finally
             {
                 _connecting = false;
-                EmitState();
+                if (_device != null || _lastSent != (false, _status, _audioOnly)) EmitState();
             }
         });
     }
@@ -154,7 +174,7 @@ sealed class HeadphonesService
         HeadphoneFeature? feature = HeadphoneModels.FeatureOfCommand(a.Cmd);
         switch (a.Cmd)
         {
-            case "hp.connect": TryConnect(); break;
+            case "hp.connect": TryConnect(); Queue(EmitState); break;   // the user asked: answer even when nothing changed
             case "hp.noise":
                 {
                     NoiseMode mode = a.Str("mode") switch { "ambient" => NoiseMode.Ambient, "off" => NoiseMode.Off, _ => NoiseMode.NoiseCancelling };
@@ -208,9 +228,12 @@ sealed class HeadphonesService
         var device = _device;
         if (device == null)
         {
-            Protocol.Emit("headphones", new { connected = false, connecting = _connecting, status = _status });
+            var now = (connecting: _connecting, status: _status, audioOnly: _audioOnly);
+            _lastSent = now;
+            Protocol.Emit("headphones", new { connected = false, now.connecting, now.status, now.audioOnly });
             return;
         }
+        _lastSent = null;
         SonyState s = device.State;
         Protocol.Emit("headphones", new
         {

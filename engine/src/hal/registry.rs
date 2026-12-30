@@ -66,6 +66,15 @@ pub fn candidates(paired: &[crate::bt::PairedDevice]) -> Vec<Candidate> {
     list
 }
 
+/// The name of a connected audio device no backend exists for: Windows plays to it, but
+/// Soundstage cannot read or change its settings.
+pub fn audio_only(paired: &[crate::bt::PairedDevice]) -> Option<String> {
+    paired
+        .iter()
+        .find(|d| d.connected && d.is_audio() && !d.looks_like_sony())
+        .map(|d| d.name.clone())
+}
+
 /// Which device to control.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Selection {
@@ -96,10 +105,18 @@ impl Selection {
     }
 }
 
-/// The candidate to connect to, or why there is none.
-pub fn choose<'a>(list: &'a [Candidate], selection: &Selection) -> Result<&'a Candidate, String> {
+/// The candidate to connect to, or why there is none. `audio_only` is a connected device
+/// from `audio_only`, if any.
+pub fn choose<'a>(
+    list: &'a [Candidate],
+    selection: &Selection,
+    audio_only: Option<&str>,
+) -> Result<&'a Candidate, String> {
     match selection {
-        Selection::Auto => list.iter().find(|c| c.connected).ok_or_else(|| "Connect your Sony headphones to this PC over Bluetooth.".to_string()),
+        Selection::Auto => list.iter().find(|c| c.connected).ok_or_else(|| match audio_only {
+            Some(name) => format!("{} is connected for sound. Its own controls and head tracking are not available: Soundstage only knows Sony's.", name),
+            None => "No headphones connected. Connect them in Windows Bluetooth settings.".to_string(),
+        }),
         Selection::Device(id) => match list.iter().find(|c| &c.id == id) {
             Some(c) if c.connected => Ok(c),
             Some(c) => Err(format!("{} is not connected. Connect it in Windows Bluetooth settings, or choose Automatic on the Devices page.", c.name)),
@@ -118,6 +135,7 @@ mod tests {
             address,
             name: name.into(),
             connected,
+            class: 0x240404, // a wearable headset
         }
     }
 
@@ -149,25 +167,57 @@ mod tests {
     }
 
     #[test]
+    fn renamed_and_le_names_are_still_sony() {
+        for name in ["Sam's WH-1000XM6", "LE_WH-1000XM6", "LE_WF-1000XM5"] {
+            let list = [paired(1, name, true)];
+            assert_eq!(candidates(&list).len(), 1, "{name}");
+            assert_eq!(audio_only(&list), None, "{name}");
+        }
+    }
+
+    #[test]
     fn selection_picks_the_right_device() {
         let list = candidates(&[
             paired(2, "WH-1000XM5", true),
             paired(3, "WH-1000XM6", true),
             paired(4, "WH-1000XM4", false),
         ]);
-        assert_eq!(choose(&list, &Selection::Auto).unwrap().address, 2);
+        assert_eq!(choose(&list, &Selection::Auto, None).unwrap().address, 2);
         assert_eq!(
-            choose(&list, &Selection::Device(device_id(3)))
+            choose(&list, &Selection::Device(device_id(3)), None)
                 .unwrap()
                 .address,
             3
         );
-        let e = choose(&list, &Selection::Device(device_id(4))).unwrap_err();
+        let e = choose(&list, &Selection::Device(device_id(4)), Some("Buds")).unwrap_err();
         assert!(e.contains("WH-1000XM4 is not connected"));
-        assert!(choose(&list, &Selection::Device("0000".into()))
+        assert!(choose(&list, &Selection::Device("0000".into()), None)
             .unwrap_err()
             .contains("no longer paired"));
-        assert!(choose(&[], &Selection::Auto).is_err());
+        assert_eq!(
+            choose(&[], &Selection::Auto, None).unwrap_err(),
+            "No headphones connected. Connect them in Windows Bluetooth settings."
+        );
+        assert_eq!(
+            choose(&list[2..], &Selection::Auto, Some("Galaxy Buds3 Pro")).unwrap_err(),
+            "Galaxy Buds3 Pro is connected for sound. Its own controls and head tracking are not available: Soundstage only knows Sony's."
+        );
+    }
+
+    #[test]
+    fn audio_only_is_a_connected_audio_device_that_is_not_sony() {
+        let keyboard = PairedDevice {
+            class: 0x002540,
+            ..paired(1, "Keyboard", true)
+        };
+        let mut list = vec![
+            keyboard,
+            paired(2, "WH-1000XM5", true),
+            paired(3, "JBL Go 4", false),
+        ];
+        assert_eq!(audio_only(&list), None);
+        list.push(paired(4, "Galaxy Buds3 Pro", true));
+        assert_eq!(audio_only(&list).as_deref(), Some("Galaxy Buds3 Pro"));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod auto_profiles;
+pub mod device_choice;
 pub mod headphones;
 pub mod hp_correction;
 pub mod output_route;

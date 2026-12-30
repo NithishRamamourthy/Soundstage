@@ -942,7 +942,7 @@
       liveBadge.textContent = running ? (s.tracked ? "Live · head tracked" : "Live") : "Not playing";
       liveBadge.classList.toggle("live", running);
       pose = running ? { yaw: +s.yaw || 0, pitch: +s.pitch || 0, roll: +s.roll || 0 } : { yaw: 0, pitch: 0, roll: 0 };
-      poseVals.forEach((span, i) => { span.textContent = running ? fmt([pose.yaw, pose.pitch, pose.roll][i], 0) + "°" : "–"; });
+      poseVals.forEach((span, i) => { span.textContent = s && s.tracked ? fmt([pose.yaw, pose.pitch, pose.roll][i], 0) + "°" : "–"; });
       if (running && Array.isArray(s.peaks)) {
         const map = layout && layout.mapping && layout.mapping.length === s.peaks.length ? layout.mapping.map((m) => m.name) : null;
         const st = api.state();

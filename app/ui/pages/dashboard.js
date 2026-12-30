@@ -173,7 +173,7 @@
       btnTest.disabled = !s.outputId;
       set(btnTest, s.testing ? "Stop test sound" : "Play test sound");
       btnTest.classList.toggle("on", !!s.testing);
-      btnRecentre.disabled = !s.isRunning;
+      btnRecentre.disabled = !s.isRunning || !!window.HpAccess.noTracker(hp, tracking, status);
       stageBadge.classList.toggle("live", !!s.isRunning);
       set(stageBadge, s.isRunning ? (s.testing ? "Test sound" : "Live") : "Idle");
       liveDot.classList.toggle("on", !!s.isRunning);
@@ -218,6 +218,8 @@
     function renderTracking() {
       const st = state && state.settings;
       if (st && st.tracking === false) { set(trState, "Off"); set(trSub, "Head tracking is turned off."); return; }
+      const untracked = window.HpAccess.noTracker(hp, tracking, status);
+      if (untracked) { set(trState, "Not available"); set(trSub, window.HpAccess.trackingNote(untracked)); return; }
       if (tracking && tracking.state) {
         set(trState, TRACKING_STATE[tracking.state] || tracking.state);
         const m = tracking.measured || {};
@@ -240,8 +242,9 @@
       const d = hp;
       if (!d) { set(hpName, "Waiting for the engine"); set(hpStatus, ""); hpLines.hidden = true; hpBattery.parentElement.hidden = true; return; }
       if (!d.connected) {
-        set(hpName, d.connecting ? "Connecting…" : "Not connected");
-        set(hpStatus, d.status || "");
+        const A = window.HpAccess, audioOnly = A.audioOnlyName(d);
+        set(hpName, audioOnly || (d.connecting ? "Connecting…" : "Not connected"));
+        set(hpStatus, audioOnly ? "Connected for sound. " + A.WORKS + " " + A.NEEDS_SONY : d.status || "");
         hpLines.hidden = true;
         hpBattery.parentElement.hidden = true;
         return;
@@ -308,7 +311,7 @@
     // ------------------------------------------------------------- wiring
     const offs = [
       api.on("state", (s) => { const wasRunning = state && state.isRunning; state = s; renderState(); if (s.isRunning && !wasRunning) askDiagnostics(); }),
-      api.on("headphones", (d) => { hp = d; renderHp(); }),
+      api.on("headphones", (d) => { hp = d; renderHp(); renderState(); }),
       api.on("diagnostics", (d) => { diag = d; renderRoute(); }),
       api.on("tracking", (d) => { tracking = d; renderTracking(); }),
       api.on("profiles", (d) => { profiles = d; renderProfiles(); }),

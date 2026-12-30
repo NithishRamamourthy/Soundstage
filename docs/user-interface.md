@@ -162,6 +162,26 @@ demand (**Check now**, which also works with Check for updates off) or installs
 the release page. The installer opens the new version afterwards, with the window shown
 even when Soundstage had started in the tray.
 
+## Headphones that are not Sony
+
+When the `headphones` event names connected headphones that are not a supported Sony model
+(`audioOnly`), the pages say what works instead of asking for a Sony headset
+(`HpAccess.audioOnlyName`, `noTracker` and the shared texts in `hp-access.js`):
+
+- **Headphones**: "… is connected for sound", what works, what needs a supported Sony model,
+  and a button to Spatial audio. No headset controls.
+- **Devices**: the name and the same text; the feature table, battery alerts and presets,
+  which describe a Sony headset, are not shown.
+- **Dashboard**, **Spatial audio** and **Head tracking**: head tracking shows as not available,
+  without the *Fix tracker* banner, and Recentre is off. If a tracker does stream, it shows
+  as usual.
+- **Diagnostics**: information, not a warning.
+
+On every engine, the head tracking gauges show angles only while tracker data arrives. The
+headphones selectors (Spatial audio page and setup guide) list headphones first and virtual
+devices last (`devices[].kind`), and a line under the first says when the output in use is a
+speaker. An engine that sends neither field gives the pages as they were.
+
 ## Headphones page and unverified controls
 
 The Headphones page shows each control according to the connected model's capability table
@@ -281,7 +301,7 @@ Shown once, when the engine reports no headphones or no capture device chosen
    (`state.noVirtualDevice`), with a button to look again.
 3. Choose the headphones and the device to capture, from the engine's device list; the
    choices are sent at once (`selectOutput`, `selectSource`), with the engine's hint and
-   whether the headphone controls are connected.
+   whether the headphone controls are connected, or that they need a supported Sony model.
 4. Ready: the user's own shortcuts, what "Switch the Windows output for me" does, and a
    button to turn spatial audio on.
 
@@ -328,7 +348,7 @@ exists:
 | No audio | headphones and capture device chosen, `state.noVirtualDevice`, the devices' Windows state (`diagnostics.devices`), spatial audio on but not running, reconnecting (`diagnostics.recovery`), silence on the input while running (`status.inputDb`) and whether Windows' default output is the capture device (`diagnostics.devices.windowsDefaultId`) |
 | Dropouts | `session.counters` (underruns, overruns, dropped frames, discontinuities), underruns in the last 10 s (from `status.underruns`), renderer CPU share |
 | Latency | `session.latency.totalMs` (or `engineMs` from older engines), how much the processing chain and the renderer add (`processingMs`, `renderMs`, with the setting that causes it), queue growth after dropouts (`session.buffering`); Bluetooth latency is unavailable |
-| Head tracking | the Tracking setting, `state.trackerMissing` (Fix tracker), the tracker state machine, jitter and rejected samples from `tracking.measured` |
+| Head tracking | the Tracking setting, `state.trackerMissing` (Fix tracker), headphones without a tracker (`headphones.audioOnly`), the tracker state machine, jitter and rejected samples from `tracking.measured` |
 | Headphones and Bluetooth | the `headphones` event: connected, battery, codec as reported |
 | Channels | `state.layout`, `state.canSetUpSurround` (Set up surround), the output device's channel count, clipped samples |
 
@@ -452,7 +472,8 @@ Opening `app/ui/index.html` in a browser (or serving `app/ui`) runs the page wit
 shell, with made-up values from `bridge.js`: devices, headphones, a moving head, status,
 tracking, diagnostics, health and in-memory profiles. `?model=xm5` (or `xm4`, `wf` for a
 model not in the table; default `xm6`) previews other headphones, with the capability table
-from `pages/preview-data.js` and the engine's refusal of unverified controls, so the
+from `pages/preview-data.js` and the engine's refusal of unverified controls, and
+`?model=buds` previews headphones that are not Sony (sound only), so the
 Headphones page's greyed-out state can be seen; `?unverified=1` starts with *Allow unverified
 controls* on (the Devices page switch changes it too), and `?defaults=1` starts with *Use
 Soundstage defaults* on (the preview's `fx` and `correction` answers follow it), and

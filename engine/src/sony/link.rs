@@ -276,7 +276,7 @@ mod sys {
                 let err = ws::WSAGetLastError().0;
                 ws::closesocket(s);
                 return Err(format!(
-                    "Could not open the control channel (socket error {}).",
+                    "Could not open the control channel (Windows error {}). Close Sony's app on your phone, or turn the headphones off and on.",
                     err
                 ));
             }

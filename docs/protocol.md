@@ -337,10 +337,10 @@ Sent whenever something the window shows changes.
 ```json
 {
   "version": "0.9.0", "engine": "rust",
-  "isOn": false, "isRunning": false, "testing": false, "directCompare": false, "isFixing": false, "trackerMissing": false,
+  "isOn": false, "isRunning": false, "testing": false, "directCompare": false, "isFixing": false, "trackerMissing": false, "trackerBlocked": false,
   "statusText": "Off", "statusKind": "idle",
   "error": null,
-  "devices": [{"id": "…", "name": "…", "channels": 8, "maxChannels": 8, "sampleRate": 48000}],
+  "devices": [{"id": "…", "name": "…", "kind": "headphones", "channels": 8, "maxChannels": 8, "sampleRate": 48000}],
   "outputId": "…", "sourceId": "…",
   "sourceLayoutText": "Set to 7.1 surround.", "canSetUpSurround": false, "noVirtualDevice": false, "sourceHint": "…",
   "layout": {"names": ["FL", "FR"], "azimuth": [-30, 30], "isLfe": [false, false]},
@@ -354,6 +354,11 @@ Sent whenever something the window shows changes.
   "outputNotice": null
 }
 ```
+
+`devices[].kind` is `"headphones"`, `"headset"`, `"speakers"`, `"virtual"` or `"other"`: `virtual` when the name
+looks like a virtual device, otherwise from the form factor Windows reports. Absent from older engines. `outputId` is
+the output in use, which can be connected headphones the engine picked by itself
+([configuration.md](configuration.md#which-output-is-used)).
 
 `engine` is `"rust"` or `"classic"`. `statusKind` is `idle`, `ok`, `warn` or `error`. `layout` and `update` may be
 `null`. `settings` always holds the user's stored values; `useDefaults` (see
@@ -384,7 +389,10 @@ report them). Both engines send `latency`; an app must still cope with an engine
 
 ### `headphones`
 
-`{"connected": false, "connecting": bool, "status": "…"}` when no headphones are connected; otherwise also `model`,
+`{"connected": false, "connecting": bool, "status": "…", "audioOnly": "Galaxy Buds3 Pro"}` when no Sony headset is
+connected. `connected` means the Sony control channel. `audioOnly` is the Bluetooth name of connected headphones that
+are not a supported Sony model (they play sound; there are no controls or head tracking to offer), or `null`; it is
+absent from older engines. An app must show the name as text, never as markup. When connected, also `model`,
 `firmware`, `battery`, `charging`, `codec`, `noise` (`supported`, `mode`, `ambientLevel`, `focusOnVoice`,
 `autoAmbientSupported`, `autoAmbient`), `eq` (`supported`, `preset`, `bands`, `centre`, `presets`), `speakToChat`,
 `dsee`, `pauseWhenRemoved`, `priority`, `autoPowerOff`, `autoPowerOffOptions`, `volume` and `switches`
