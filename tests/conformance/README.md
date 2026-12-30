@@ -116,7 +116,7 @@ that value: both engines run commands in order on one command thread.
 
 - `state.engine` is `"rust"` or `"classic"`.
 - The disconnected `headphones` status text depends on the platform: on Linux the Rust
-  engine says "Connect your Sony headphones to this PC over Bluetooth." and the classic one
+  engine says "No headphones connected. Connect them in Windows Bluetooth settings." and the classic one
   "Bluetooth is not available on this PC." Only the message's keys and types are compared.
 - Numbers are compared by value: the Rust engine writes `100.0` where the C# one writes `100`.
 - Keys only the Rust engine sends or saves are allowed and listed as a note.

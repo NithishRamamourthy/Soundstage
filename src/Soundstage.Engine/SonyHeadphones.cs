@@ -71,6 +71,8 @@ namespace Soundstage.Engine
         public ulong Address;
         public string Name;
         public bool Connected;
+        /// <summary>The Bluetooth class of device; the major class says what it is.</summary>
+        public uint Class;
         public override string ToString() { return Name; }
     }
 
@@ -150,6 +152,25 @@ namespace Soundstage.Engine
         static extern bool BluetoothFindNextDevice(IntPtr find, ref DeviceInfo info);
         [DllImport("bthprops.cpl", SetLastError = true)]
         static extern bool BluetoothFindDeviceClose(IntPtr find);
+        // The parameter struct is only its own size (a DWORD).
+        [DllImport("bthprops.cpl", SetLastError = true)]
+        static extern IntPtr BluetoothFindFirstRadio(ref int size, out IntPtr radio);
+        [DllImport("bthprops.cpl", SetLastError = true)]
+        static extern bool BluetoothFindRadioClose(IntPtr find);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr handle);
+
+        /// <summary>Whether Windows has a Bluetooth radio it can use; false while Bluetooth is off.</summary>
+        public static bool RadioAvailable()
+        {
+            int size = sizeof(int);
+            IntPtr radio;
+            IntPtr find = BluetoothFindFirstRadio(ref size, out radio);
+            if (find == IntPtr.Zero) return false;
+            CloseHandle(radio);
+            BluetoothFindRadioClose(find);
+            return true;
+        }
 
         /// <summary>Paired Bluetooth devices, connected ones first.</summary>
         public static List<BluetoothDevice> PairedDevices()
@@ -166,7 +187,7 @@ namespace Soundstage.Engine
             {
                 do
                 {
-                    list.Add(new BluetoothDevice { Address = info.Address, Name = info.szName, Connected = info.fConnected != 0 });
+                    list.Add(new BluetoothDevice { Address = info.Address, Name = info.szName, Connected = info.fConnected != 0, Class = info.ulClassofDevice });
                 }
                 while (BluetoothFindNextDevice(find, ref info));
             }
@@ -254,16 +275,33 @@ namespace Soundstage.Engine
         bool _connectionKnown, _connectionProbed;
 
         /// <summary>The first connected paired device that looks like Sony headphones, or null.</summary>
-        public static BluetoothDevice FindHeadphones()
+        public static BluetoothDevice FindHeadphones() { return FindHeadphones(PairedDevices()); }
+
+        public static BluetoothDevice FindHeadphones(List<BluetoothDevice> paired)
         {
-            foreach (BluetoothDevice d in PairedDevices())
-            {
-                if (!d.Connected || d.Name == null) continue;
-                string n = d.Name.ToUpperInvariant();
-                if (n.StartsWith("WH-") || n.StartsWith("WF-") || n.StartsWith("WI-") || n.Contains("LINKBUDS") || n.Contains("ULT WEAR"))
-                    return d;
-            }
-            return null;
+            return paired.Find(d => d.Connected && LooksSony(d.Name));
+        }
+
+        static bool LooksSony(string name)
+        {
+            return HeadphoneModels.Detect(name).Kind != HeadphoneModelKind.Unknown;
+        }
+
+        /// <summary>Name of the first connected Bluetooth audio device (major class 4) that is
+        /// not Sony's: it plays sound, but has no control channel Soundstage knows. Or null.</summary>
+        public static string FindAudioOnly(List<BluetoothDevice> paired)
+        {
+            BluetoothDevice d = paired.Find(p => p.Connected && ((p.Class >> 8) & 0x1F) == 4 && !string.IsNullOrEmpty(p.Name) && !LooksSony(p.Name));
+            return d == null ? null : d.Name;
+        }
+
+        /// <summary>The status line while no Sony headset is connected.</summary>
+        public static string NoSonyStatus(string audioOnly, bool radio)
+        {
+            if (!radio) return "Bluetooth is off or not available on this PC. Turn it on in Windows Settings, or use wired headphones.";
+            return audioOnly == null
+                ? "No headphones connected. Connect them in Windows Bluetooth settings."
+                : audioOnly + " is connected for sound. Its own controls and head tracking are not available: Soundstage only knows Sony's.";
         }
 
         public void RefreshBattery()

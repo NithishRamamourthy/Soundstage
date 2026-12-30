@@ -21,7 +21,7 @@ labelled experimental). The full per-feature table and the evidence behind it ar
 | WH-1000XM5 | yes | the ported tracker's axis convention is documented as correct for the XM5 and later; detected at runtime | same control service UUID (transport evidence only); every control feature shown as "Not verified on this model" and disabled | Head tracking: implemented, hardware testing pending. Controls: not verified |
 | WH-1000XM4 | yes | no head tracking sensor documented in this codebase | the control service is documented as the one "on XM4 and later"; every control feature not verified and disabled; models answering with an older protocol are refused with a message | Not verified |
 | WF-1000XM5, other WF-, WI-, LinkBuds, ULT WEAR | yes | unknown whether a sensor is exposed to Windows | found by name and connected if they answer; every control feature not verified and disabled | Not verified |
-| Non-Sony headphones | yes (spatial audio without head tracking) | no | no backend | Unknown / unverified |
+| Non-Sony headphones (Galaxy Buds and others) | yes: spatial audio, ear profiles, Soundstage EQ, room and mixer | not available | none; Soundstage shows the name and says so | Implemented, hardware testing pending |
 
 Per feature on the WH-1000XM6 (all *implemented, hardware testing pending*): battery,
 codec and firmware reporting; noise cancelling / ambient / off, ambient level, focus on voice,
@@ -34,11 +34,11 @@ use Sony's app), multipoint device lists, touch gesture assignments.
 Notes:
 
 - Audio needs only a Windows playback device; any headphones (Bluetooth, USB, wired) can
-  play the spatial mix, with head tracking off.
+  play the spatial mix. Without a head tracker the speakers turn with your head.
 - Soundstage lists paired devices whose name starts with WH-, WF- or WI-, or contains
   LINKBUDS or ULT WEAR. With several paired, the Devices page chooses which one to control
-  (default: the first connected). The automatic output choice prefers devices named WH-1000X
-  or WF-1000X.
+  (default: the first connected). The automatic output choice uses any headphones Windows
+  reports as such ([configuration.md](configuration.md#which-output-is-used)).
 - Controls the model does not report are hidden. Controls not verified on it are greyed out
   on the Headphones page with the reason and a link to *Allow unverified controls*, and both
   engines refuse to send them (error code `unverified_control`) until that is turned on;

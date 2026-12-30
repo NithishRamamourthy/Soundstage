@@ -47,9 +47,8 @@ impl AppService {
         match a.cmd().as_str() {
             "devices.list" => {
                 self.headphones.discover();
-                let v = self.headphones.devices_json();
-                crate::service::protocol::emit("devices", v.clone());
-                Ok(v)
+                self.headphones.emit_devices();
+                Ok(self.headphones.devices_json())
             }
             "devices.select" => {
                 let id = a.str("deviceId").unwrap_or_default();

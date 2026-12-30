@@ -121,6 +121,8 @@ unverified controls* is on. The XM5/XM4 device controls stay greyed out as befor
 - **Discovery**: paired Bluetooth devices whose name looks like Sony headphones (WH-, WF-,
   WI-, LinkBuds, ULT WEAR), connected ones first. Reading the paired list uses Windows'
   Bluetooth records (no radio inquiry).
+- **Other headphones**: a connected Bluetooth audio device that is not Sony is only named
+  (`audioOnly` in the `headphones` and `devices` events). No protocol is spoken to it.
 - **Selection**: *Automatic* (default, the behaviour before device selection existed:
   the first connected candidate) or one device by id. An explicitly chosen device that is
   not connected is not replaced by another; the status says so.
@@ -178,7 +180,7 @@ Events:
 - `devices`: `{selection, devices: [{id, name, vendor, model, modelInTable, connected, active,
   selected, address}], connected, connecting, status, current: {id, name, vendor, model,
   reportedModel, firmware, codec, codecReported, battery, charging, address} | null, model,
-  modelInTable, capabilities: [{id, label, status: "supported"|"unverified"|"unsupported",
+  modelInTable, audioOnly: name|null, capabilities: [{id, label, status: "supported"|"unverified"|"unsupported",
   enabled, reported: true|false|null, readOnly, reason}], allowUnverified, batteryAlerts:
   {enabled, thresholds, hysteresis}, presets: [{name, savedAt, model, values}], presetDevice,
   firmwareUpdate: {supported: false, reason}}`. Sent with every `headphones` event and after

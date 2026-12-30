@@ -442,10 +442,11 @@ window.Shell = (() => {
     }
   }
   B.on("state", () => { if (conn !== "ok") setConn("ok"); });
-  B.on("down", (e) => {
+  function onDown(e) {
     const final = e && e.final;
     setConn(final ? "stopped" : "restarting", final ? "The audio engine stopped" : "Restarting the audio engine…");
-  });
+  }
+  B.on("down", onDown);
   setConn("connecting", "Connecting to the audio engine…");
 
   // ---------------------------------------------------------------------- search
@@ -771,7 +772,7 @@ window.Shell = (() => {
     if (wizard.step === 0) {
       $("wizardTitle").textContent = "Welcome to Soundstage";
       body.append(
-        p("Soundstage places the sound of your apps on virtual speakers around you and keeps them still while you turn your head, using your Sony headphones\u2019 motion sensor."),
+        p("Soundstage places the sound of your apps on virtual speakers around you. It works with any headphones; with a supported Sony model it also keeps the speakers still while you turn your head."),
         h("ul", { class: "wizard-list" },
           h("li", { text: "Apps play into a virtual playback device instead of your headphones." }),
           h("li", { text: "Soundstage listens to that device and sends the spatial mix to your headphones." }),
@@ -807,17 +808,19 @@ window.Shell = (() => {
       out.onchange = () => B.request("selectOutput", { deviceId: out.value }).catch((e) => toast(e.message, "error"));
       src.onchange = () => B.request("selectSource", { deviceId: src.value }).catch((e) => toast(e.message, "error"));
       body.append(
-        p("Pair and connect your headphones in Windows Settings > Bluetooth & devices first. Then choose:"),
+        p("Connect your headphones first, by cable or in Windows Settings > Bluetooth & devices. Then choose:"),
         h("label", { class: "field" }, h("span", { class: "field-label", text: "Headphones" }), h("div", { class: "select-wrap" }, out)),
         h("label", { class: "field" }, h("span", { class: "field-label", text: "Capture from (the virtual device)" }), h("div", { class: "select-wrap" }, src)),
         hint, hpLine);
+      const A = window.HpAccess;
       const update = (st) => {
         const devices = (st && st.devices) || [];
-        if (document.activeElement !== out) deviceOptions(out, devices, st && st.outputId, null, devices.length ? "Choose your headphones" : "No playback devices found");
+        if (document.activeElement !== out) deviceOptions(out, A.headphonesFirst(devices), st && st.outputId, null, devices.length ? "Choose your headphones" : "No playback devices found");
         if (document.activeElement !== src) deviceOptions(src, devices, st && st.sourceId, st && st.outputId, "Choose a virtual device");
         hint.textContent = (st && st.sourceHint) || "";
-        const hp = latest.headphones;
-        hpLine.textContent = hp ? (hp.connected ? "Headphone controls: connected to " + (hp.model || "your headphones") + "." : hp.status || "") : "";
+        const hp = latest.headphones, audioOnly = A.audioOnlyName(hp);
+        hpLine.textContent = hp && hp.connected ? "Headphone controls: connected to " + (hp.model || "your headphones") + "."
+          : (audioOnly ? audioOnly + " is connected for sound. " : "") + A.NEEDS_SONY;
       };
       update(s);
       wizard.update = update;
@@ -859,6 +862,7 @@ window.Shell = (() => {
   // A window that opens after the engine started (or reloads) gets the shell's last copy.
   B.snapshot().then((snap) => {
     if (!snap) return;
+    if (snap.down) onDown(snap.down);
     for (const [key, type] of [["engineInfo", "engineInfo"], ["health", "health"], ["headphones", "headphones"]]) {
       if (snap[key] && !latest[type]) latest[type] = snap[key];
     }

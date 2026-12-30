@@ -90,7 +90,7 @@ which opens the Windows Sound panel (select the device, Configure, choose the la
 
 ## First start
 
-1. Pair and connect the headphones (Windows Settings > Bluetooth & devices).
+1. Connect the headphones: by cable, USB, or in Windows Settings > Bluetooth & devices.
 2. In Soundstage, choose the headphones and the device to capture (the setup guide on first
    start asks for both; later, the Devices card on the Spatial audio page).
 3. Leave **Switch the Windows output for me** on (Soundstage makes the virtual device the
@@ -118,6 +118,6 @@ The settings format is described in [configuration.md](configuration.md).
 - Windows 11 x64 (the code also uses APIs available on Windows 10, but only Windows 11 is
   targeted; nothing has been tested on real hardware by the project yet, see
   [known-limitations.md](known-limitations.md)).
-- Sony headphones connected over Bluetooth; head tracking needs a model that exposes the
-  head-tracker sensor ([compatibility.md](compatibility.md)).
+- Headphones that Windows plays to, of any make. Head tracking and the headset controls need
+  a supported Sony model connected over Bluetooth ([compatibility.md](compatibility.md)).
 - A virtual playback device.

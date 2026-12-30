@@ -1,4 +1,4 @@
-// Devices page: paired Sony headphones, which one Soundstage controls, what the connected
+// Devices page: paired Sony headphones (and the name of others in use, which only play sound), which one Soundstage controls, what the connected
 // model supports (from the engine's capability table: Supported / Not verified / Not
 // supported, with reasons), low-battery alerts and per-device presets of the headphones'
 // own settings. Everything shown comes from the engine's `devices` event and replies;
@@ -21,6 +21,9 @@
     return e;
   }
 
+  const A = window.HpAccess;
+  // Headphones Soundstage can only play to (not a supported Sony model): their name, or "".
+  const audioOnly = () => A.audioOnlyName(api.last("headphones"));
   let root = null;
   let api = null;
   let unsubs = [];
@@ -83,8 +86,8 @@
     const refresh = h("button", { class: "icon-btn", title: "Look for paired headphones again", "aria-label": "Refresh the device list", disabled: busy, onclick: () => run("devices.list") },
       svg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>'));
     const head = h("div", { class: "pg-devices-head" }, h("h2", { text: "Paired headphones" }), refresh);
-    const body = list.length ? rows : [rows[0], h("p", { class: "hint", text: data ? "No paired Sony headphones were found. Pair them in Windows Bluetooth settings." : "Waiting for the engine…" })];
-    return card(head, 0, h("div", { class: "pg-devices-list", role: "radiogroup", "aria-label": "Headphones to control" }, body), data && data.status ? h("p", { class: "hint pg-devices-status", text: data.status }) : null);
+    const body = list.length ? rows : [rows[0], h("p", { class: "hint", text: data ? "No paired Sony headphones were found. Only Sony headphones are listed here; any others work for sound." : "Waiting for the engine…" })];
+    return card(head, 0, h("div", { class: "pg-devices-list", role: "radiogroup", "aria-label": "Headphones to control" }, body), data && data.status && !(audioOnly() && sel === "auto") ? h("p", { class: "hint pg-devices-status", text: data.status }) : null);
   }
 
   function svg(inner) {
@@ -100,6 +103,13 @@
 
   function currentCard() {
     const c = data && data.current;
+    const other = !c && audioOnly();
+    if (other) {
+      return card("Connected headphones", 1,
+        h("div", { class: "row" },
+          h("div", { class: "row-text" }, h("div", { class: "row-title", text: other }), h("div", { class: "row-sub", text: "Connected for sound" }))),
+        h("p", { class: "hint", text: A.WORKS + " " + A.NEEDS_SONY }));
+    }
     if (!c) {
       return card("Connected headphones", 1, h("p", { class: "hint", text: data ? (data.connecting ? "Connecting…" : "No headphones connected.") : "Waiting for the engine…" }));
     }
@@ -199,7 +209,9 @@
 
   function render() {
     if (!root) return;
-    const grid = h("div", { class: "grid pg-devices-grid" }, deviceList(), currentCard(), capabilitiesCard(), alertsCard(), presetsCard());
+    const grid = h("div", { class: "grid pg-devices-grid" }, deviceList(), currentCard(),
+      // These describe a Sony headset's own controls.
+      audioOnly() ? null : [capabilitiesCard(), alertsCard(), presetsCard()]);
     // Keep the focused control focused across re-renders where possible.
     const active = document.activeElement && root.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
     root.replaceChildren(grid);
@@ -219,6 +231,7 @@
       root.classList.add("pg-devices");
       unsubs = [
         api.on("devices", (d) => { data = d; render(); }),
+        api.on("headphones", render),
       ];
       render();
       api.request("devices.list", {}, 10000).then((d) => { data = d; render(); }).catch((e) => {

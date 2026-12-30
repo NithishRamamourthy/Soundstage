@@ -185,7 +185,7 @@ pub struct Rate {
 
 impl Rate {
     pub fn value(&self) -> Option<f64> {
-        (self.total > 0).then(|| self.count as f64 / self.total as f64)
+        (self.total > 0).then_some(self.count as f64 / self.total as f64)
     }
 
     pub fn wilson(&self) -> Option<(f64, f64)> {

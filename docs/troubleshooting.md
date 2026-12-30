@@ -12,9 +12,10 @@ you can review and save.
 
 | What you see | Cause and fix |
 |---|---|
-| "Choose your headphones first." | No output device picked. Connect the headphones; Soundstage picks a device named WH-1000X... or WF-1000X... by itself, otherwise choose it under **Headphones** in the Devices card of the Spatial audio page. |
+| "Choose your headphones first." | No output device picked. Connect the headphones; Soundstage picks headphones by itself when Windows reports the device as headphones or a headset, otherwise choose it under **Headphones** in the Devices card of the Spatial audio page. |
 | "Choose a device to capture first." / "Pick a virtual audio device to capture..." | Choose the virtual device under **Capture from** in the same card (see [installation.md](installation.md)). |
 | "The source and the headphones must be different devices." | Capture from the virtual device, never from the headphones themselves. |
+| Sound keeps playing on the speakers after connecting headphones | Soundstage switches to connected headphones by itself, unless you picked an output in the Devices card since the engine started, or Windows does not report the device as headphones. Choose them under **Headphones** in that card. |
 | Spatial audio is on but silent | Your apps are not playing to the virtual device. With **Switch the Windows output for me** on, Soundstage makes the virtual device the Windows default while spatial audio is on; apps that pick their own output device (some games, DAWs, browsers' per-site settings) must be pointed at it too. With the switch off, set it in Windows sound settings yourself. |
 | Output keeps going to the virtual device after Soundstage closed | Soundstage restores the previous output when spatial audio is turned off or the app exits normally. After a crash or a forced shutdown, choose your headphones again in Windows sound settings. |
 | "...'s Windows format is not supported. Pick 16, 24 or 32-bit in Windows sound settings." | Rust engine: the device's shared-mode format is one it cannot convert (8-bit, 64-bit float, 20-bit or compressed). In Sound control panel > device > Properties > Advanced, choose a 16, 24 or 32-bit default format. Audio resumes by itself when the device reports a format change. |
@@ -45,7 +46,10 @@ you can review and save.
 
 | What you see | Cause and fix |
 |---|---|
-| "On · no head tracking" | Spatial audio is on but no sensor data arrives (Head tracker row: "No data"). Press **Fix tracker**: Windows sometimes leaves the headphone's sensor inactive after a restart; the repair re-enables it with one administrator prompt. |
+| "Head tracking is not available with “…”" | Those headphones have no sensor Soundstage can read; it needs a supported Sony model. Spatial audio and everything else still works, and nothing needs fixing. |
+| "On · looking for head tracker" | Spatial audio has just started and no sensor data has arrived yet. |
+| "On · head tracker needs a repair" | Windows found the headphones' motion sensor but could not start it (code 10). Windows picks a driver that does not work each time the headphones are paired. Press **Fix tracker** (one administrator prompt); do it again if you pair them again. |
+| "On · no head tracking" | Spatial audio is on but no sensor data arrives (Head tracker row: "No data", or "Not available" with headphones that are not a supported Sony model). With a supported Sony model, press **Fix tracker**: Windows sometimes leaves the headphone's sensor inactive after a restart; the repair re-enables it with one administrator prompt. |
 | "The tracker repair needs administrator permission, and Windows did not get it." | The UAC prompt was declined or timed out. Try again and accept it. |
 | "The tracker repair did not finish. Check that the headphones are connected." | The repair could not find exactly one inactive sensor (engine log: "Expected one sensor waiting for a driver, found N."). Connect the headphones, wait a few seconds, try again; reconnecting the headphones also helps. |
 | "The bundled head tracker could not be started. Try reinstalling Soundstage." | Classic engine only: its embedded sony-head-tracker.exe could not be unpacked or started (often antivirus). |
@@ -60,9 +64,11 @@ ported tracker's axis convention is documented as correct for the WH-1000XM5 and
 
 | What you see | Cause and fix |
 |---|---|
-| "Connect your Sony headphones to this PC over Bluetooth." | No connected paired device whose name starts with WH-, WF- or WI-, or contains LINKBUDS or ULT WEAR. Pair and connect in Windows Settings > Bluetooth & devices. Soundstage looks again every 5 seconds. |
+| "… is connected for sound" | Headphones that are not a supported Sony model. Spatial audio, ear profiles, EQ, room and mixer work; the page has no controls to show, because Soundstage only knows Sony's. |
+| "No headphones connected. Connect them in Windows Bluetooth settings." | No Bluetooth headphones are connected. Soundstage looks again every 5 seconds. Wired and USB headphones never appear here, and still play: choose them on the Spatial audio page. |
+| Sony headphones shown as connected for sound only | Soundstage recognises Sony models by name: WH-, WF- or WI- at the start, or LINKBUDS or ULT WEAR in it. A renamed headset is not recognised. |
 | "No Bluetooth radio is available." / "Bluetooth is not available ...". | Bluetooth is off or the adapter is missing. |
-| "<name>: The headphones did not answer on the control channel." / "Could not open the control channel (socket error N)." | The control channel (RFCOMM) did not open. Close Sony's own apps or other tools that may hold it, reconnect the headphones. |
+| "<name>: The headphones did not answer on the control channel." / "Could not open the control channel (Windows error N)…" | The control channel (RFCOMM) did not open. Close Sony's own apps or other tools that may hold it, reconnect the headphones. The reason is also in `engine.log`. |
 | "<name>: This model uses an older control protocol that is not supported yet." | The model answered with an older protocol; only the audio and tracking parts can work. |
 | "The headphones did not accept that change." | The headphones rejected a setting (not supported by the model, or a state that forbids it). |
 | "Headphones disconnected." (Headphones page) or "The headphones were disconnected." (Spatial page) | They went out of range or were turned off. Rust engine: the status shows "Reconnecting…", Windows stays pointed at the virtual device, and audio resumes as soon as Windows reports the headphones back, or at the next timed retry (0.5 s doubling to every 30 s). After 2 minutes without success the Windows output is restored, but spatial audio still resumes when the headphones return; **Retry now** under Diagnostics tries at once. Classic engine: spatial audio stops, the Windows output is restored, and it retries every 4 seconds, giving up after three failed starts. If it does not resume, turn Spatial audio on again. |

@@ -32,6 +32,13 @@ pub const SEARCH_BACKOFF_MS: (u64, u64) = (1500, 6000);
 /// a connection delivers samples.
 pub const RETRY_BACKOFF_MS: (u64, u64) = (1000, 20000);
 
+/// The headphones' sensor is there, but Windows could not start it: only the repair helps.
+static SENSOR_BLOCKED: AtomicBool = AtomicBool::new(false);
+
+pub fn sensor_blocked() -> bool {
+    SENSOR_BLOCKED.load(Ordering::Relaxed)
+}
+
 pub struct Tracker {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -72,6 +79,7 @@ impl Tracker {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        SENSOR_BLOCKED.store(false, Ordering::Relaxed);
         self.pose.set_link(LinkState::Off, None);
     }
 }
@@ -118,9 +126,15 @@ fn run(pose: Arc<HeadPose>, stop: Arc<AtomicBool>, log: Box<dyn Fn(String) + Sen
                 log("Tracker: no head tracker found yet; looking every few seconds".into());
                 said_missing = true;
             }
+            let blocked = !repair::blocked_sensors().is_empty();
+            if blocked && !SENSOR_BLOCKED.load(Ordering::Relaxed) {
+                log("Tracker: Windows could not start the headphones' motion sensor (code 10); Fix tracker repairs it".into());
+            }
+            SENSOR_BLOCKED.store(blocked, Ordering::Relaxed);
             nap(&stop, search.next_delay());
             continue;
         };
+        SENSOR_BLOCKED.store(false, Ordering::Relaxed);
         said_missing = false;
         search.reset();
         let name = if candidate.product.is_empty() {

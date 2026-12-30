@@ -22,6 +22,9 @@ pub struct Restore<'a> {
     /// What Windows played to before.
     pub previous: Option<&'a str>,
     pub headphones: Option<&'a str>,
+    /// Every other real device present, for when both of those are gone: anything is better
+    /// than leaving Windows on a capture device nobody reads.
+    pub others: Vec<&'a str>,
 }
 
 /// The devices to try, in order, to give Windows a real output back; empty when there is
@@ -35,6 +38,7 @@ pub fn restore_candidates(r: &Restore) -> Vec<String> {
     [r.previous, r.headphones]
         .into_iter()
         .flatten()
+        .chain(r.others.iter().copied())
         .filter(|d| Some(*d) != ours && Some(*d) != r.source)
         .map(str::to_string)
         .collect()
@@ -73,6 +77,10 @@ pub fn remember_kept(chosen: &str, routed: Option<&str>, source: Option<&str>) -
 /// flip (a device re-enumerating, a driver reset) does not raise a notice.
 pub const SETTLE_MS: u64 = 1500;
 
+/// How long after headphones connect a move of the Windows output to them counts as Windows'
+/// own doing.
+pub const CONNECT_MS: u64 = 5000;
+
 /// What the watch wants the app to do after looking at the Windows output.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Seen {
@@ -86,7 +94,8 @@ pub enum Seen {
 
 /// Watches the Windows output while spatial audio is on and Soundstage routed it to the
 /// capture device. It never switches anything: it only says when to show or hide the
-/// "Windows now plays to …" notice. Plain logic with the time passed in, so it is tested
+/// "Windows now plays to …" notice, and when Windows moved to headphones just because they
+/// were connected. Plain logic with the time passed in, so it is tested
 /// without a clock or Windows.
 #[derive(Debug, Default)]
 pub struct Watch {
@@ -97,9 +106,34 @@ pub struct Watch {
     /// The output the user chose to keep: no notice for it until spatial audio is turned
     /// off and on again or Windows goes back to the capture device.
     kept: Option<String>,
+    /// Headphones that were just connected, and when (ms).
+    connected: Option<(String, u64)>,
 }
 
 impl Watch {
+    /// Soundstage plays to headphones that were just connected.
+    pub fn headphones_connected(&mut self, now_ms: u64, id: &str) {
+        self.connected = Some((id.to_string(), now_ms));
+    }
+
+    /// True once per connection when Windows moved to the headphones that were just
+    /// connected, so the app points it back at the capture device. A second move is
+    /// somebody's choice and gets the notice; an output the user kept is left alone.
+    pub fn moved_by_connecting(&mut self, now_ms: u64, current: Option<&str>) -> bool {
+        let Some((id, since)) = &self.connected else {
+            return false;
+        };
+        if now_ms.saturating_sub(*since) > CONNECT_MS || self.kept.is_some() {
+            self.connected = None;
+            return false;
+        }
+        if current != Some(id.as_str()) {
+            return false;
+        }
+        self.connected = None;
+        true
+    }
+
     /// The output the notice is about, while it shows.
     pub fn shown(&self) -> Option<&str> {
         self.shown.as_deref()
@@ -176,6 +210,7 @@ impl Watch {
     /// True if a notice was showing.
     pub fn reset(&mut self) -> bool {
         self.pending = None;
+        self.connected = None;
         self.kept = None;
         self.shown.take().is_some()
     }
@@ -201,6 +236,7 @@ mod tests {
             auto_switch: true,
             previous: Some("speakers"),
             headphones: Some("phones"),
+            others: Vec::new(),
         }
     }
 
@@ -238,6 +274,24 @@ mod tests {
             }),
             ["phones"]
         );
+    }
+
+    #[test]
+    fn other_devices_come_last_and_only_when_there_is_something_to_undo() {
+        let others = || vec!["cableA", "monitor"];
+        assert_eq!(
+            restore_candidates(&Restore {
+                others: others(),
+                ..base()
+            }),
+            ["speakers", "phones", "monitor"]
+        );
+        assert!(restore_candidates(&Restore {
+            current: Some("speakers"),
+            others: others(),
+            ..base()
+        })
+        .is_empty());
     }
 
     #[test]
@@ -486,6 +540,26 @@ mod tests {
         w.observe(20_000, Some("phones"), Some("cableA"));
         w.observe(20_000 + SETTLE_MS, Some("phones"), Some("cableA"));
         assert!(w.reset());
+    }
+
+    #[test]
+    fn connecting_headphones_moves_windows_back_only_once() {
+        let mut w = Watch::default();
+        assert!(!w.moved_by_connecting(0, Some("phones")));
+        w.headphones_connected(1000, "phones");
+        assert!(!w.moved_by_connecting(1100, Some("cableA")));
+        assert!(w.moved_by_connecting(1500, Some("phones")));
+        assert!(!w.moved_by_connecting(2000, Some("phones")));
+        // Too late to be Windows' own reaction: the notice asks instead.
+        w.headphones_connected(10_000, "phones");
+        assert!(!w.moved_by_connecting(10_001 + CONNECT_MS, Some("phones")));
+        // The user kept another output in this session.
+        w.observe(20_000, Some("monitor"), Some("cableA"));
+        w.observe(20_000 + SETTLE_MS, Some("monitor"), Some("cableA"));
+        w.keep();
+        w.headphones_connected(30_000, "phones");
+        assert!(!w.moved_by_connecting(30_100, Some("phones")));
+        assert_eq!(w.kept(), Some("monitor"));
     }
 
     #[test]
