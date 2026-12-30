@@ -11,6 +11,11 @@ speakers stay fixed in the room as you turn your head; without it they turn with
 
 > Unofficial. Not affiliated with, endorsed by, or supported by Sony.
 
+> [!NOTE]
+> Soundstage has had little testing on real headphones so far. The automatic tests pass, but they
+> run without audio devices, Bluetooth or a motion sensor: see the
+> [known limitations](docs/known-limitations.md) and the [hardware test list](docs/hardware-testing.md).
+
 ![Soundstage 0.7.0 dashboard](docs/screenshots/dashboard.png)
 
 | | |
