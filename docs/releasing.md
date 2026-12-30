@@ -20,7 +20,7 @@ The installed app uses Tauri's updater plugin from Rust (`app/src-tauri/src/lib.
 `updates.rs`). When the engine reports a newer release, the title-bar pill reads
 **Update to vX.Y.Z**. Clicking it (or **Update and restart** in Settings > General) does this:
 
-1. Fetches `https://github.com/NithishRamamourthy/Soundstage/releases/latest/download/latest.json`.
+1. Fetches `https://github.com/hawk0x/Soundstage/releases/latest/download/latest.json`.
 2. Asks the user to confirm.
 3. Downloads the `Soundstage-Setup.exe` that `latest.json` names and shows progress in the
    pill.

@@ -2,9 +2,9 @@
 //! machine simply never shows the "update available" link.
 
 const HOST: &str = "api.github.com";
-const PATH: &str = "/repos/NithishRamamourthy/Soundstage/releases/latest";
+const PATH: &str = "/repos/hawk0x/Soundstage/releases/latest";
 /// Only release pages of this repository are ever offered as a link.
-pub const ALLOWED_PREFIX: &str = "https://github.com/NithishRamamourthy/Soundstage/releases/";
+pub const ALLOWED_PREFIX: &str = "https://github.com/hawk0x/Soundstage/releases/";
 
 pub fn current() -> &'static str {
     env!("SOUNDSTAGE_VERSION")

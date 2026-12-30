@@ -7,7 +7,7 @@ programs, how its parts talk to each other, and how to report a security problem
 
 Please do not put details of a vulnerability in a public issue. Use GitHub's private vulnerability reporting on
 the repository (**Security** tab, **Report a vulnerability**,
-<https://github.com/NithishRamamourthy/Soundstage/security/advisories/new>). If that form is not available, open an
+<https://github.com/hawk0x/Soundstage/security/advisories/new>). If that form is not available, open an
 issue that only asks for a private contact, without the details.
 
 Useful to include: the Soundstage version (Settings page, or `soundstage-engine.exe --version`), which engine was
@@ -19,15 +19,15 @@ Fixes go into the next release; only the latest release is supported.
 
 - **No telemetry, analytics or crash reporting.** Soundstage sends nothing about you or your use of it anywhere.
 - **Update check (opt-out).** At startup the running engine sends one HTTPS GET to
-  `https://api.github.com/repos/NithishRamamourthy/Soundstage/releases/latest`, with the user agent `Soundstage` and
+  `https://api.github.com/repos/hawk0x/Soundstage/releases/latest`, with the user agent `Soundstage` and
   no other identifying data, to see whether a newer release exists. GitHub sees your IP address, as with any web
   request. Turn it off with **Check for updates** in Settings (`CheckForUpdates` in settings.json). Failures are
   ignored: offline, the "update available" link simply never appears.
 - The only link the app opens from that answer is a release page of this repository
-  (`https://github.com/NithishRamamourthy/Soundstage/releases/…`); both engines and the shell check the prefix.
+  (`https://github.com/hawk0x/Soundstage/releases/…`); both engines and the shell check the prefix.
 - **One-click updates (installed copy, after you confirm; only for releases signed with the project's update key, which is not set up yet).** When you click **Update to vX.Y.Z**, the shell uses
   Tauri's updater plugin to fetch
-  `https://github.com/NithishRamamourthy/Soundstage/releases/latest/download/latest.json`. After you confirm, it
+  `https://github.com/hawk0x/Soundstage/releases/latest/download/latest.json`. After you confirm, it
   downloads the `Soundstage-Setup.exe` that file names from the GitHub release. The installer must carry a valid
   minisign signature made with the release key. The plugin checks it against the public key built into the app
   (`plugins.updater.pubkey` in `tauri.conf.json`) and refuses anything else, so a changed or substituted download

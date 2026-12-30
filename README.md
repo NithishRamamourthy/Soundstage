@@ -29,7 +29,7 @@ pages with sample values (no engine or headphones attached), at a 1280 x 800 win
 
 ## Install
 
-**[Download `Soundstage-Setup.exe`](https://github.com/NithishRamamourthy/Soundstage/releases/latest)** and run it.
+**[Download `Soundstage-Setup.exe`](https://github.com/hawk0x/Soundstage/releases/latest)** and run it.
 
 - Installs per user, so it needs no administrator rights and nothing is installed
   machine-wide. Adds a Start Menu shortcut. Uninstall from **Settings → Apps → Installed

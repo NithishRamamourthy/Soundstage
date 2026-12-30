@@ -1,7 +1,7 @@
 # Installation
 
 Soundstage runs on **Windows 11 x64**. Downloads are on the
-[releases page](https://github.com/NithishRamamourthy/Soundstage/releases/latest):
+[releases page](https://github.com/hawk0x/Soundstage/releases/latest):
 
 | File | What |
 |---|---|

@@ -26,7 +26,7 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 
 /// Only release pages of this repository are ever opened from the update link.
-const RELEASES: &str = "https://github.com/NithishRamamourthy/Soundstage/releases/";
+const RELEASES: &str = "https://github.com/hawk0x/Soundstage/releases/";
 
 /// Flags shared between the window, the tray and the engine bridge.
 #[derive(Default)]

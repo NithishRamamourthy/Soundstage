@@ -85,4 +85,4 @@ body:
     attributes:
       label: Before you send
       options:
-        - label: I looked at [troubleshooting](https://github.com/NithishRamamourthy/Soundstage/blob/main/docs/troubleshooting.md) and [known limitations](https://github.com/NithishRamamourthy/Soundstage/blob/main/docs/known-limitations.md).
+        - label: I looked at [troubleshooting](https://github.com/hawk0x/Soundstage/blob/main/docs/troubleshooting.md) and [known limitations](https://github.com/hawk0x/Soundstage/blob/main/docs/known-limitations.md).

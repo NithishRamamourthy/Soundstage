@@ -6,7 +6,7 @@ The release job runs this when the build signed the installer (that is, when the
 TAURI_SIGNING_PRIVATE_KEY secret and the public key in tauri.conf.json are both set; see
 docs/releasing.md). The file goes on the GitHub release next to Soundstage-Setup.exe, and the
 installed app fetches it from
-https://github.com/NithishRamamourthy/Soundstage/releases/latest/download/latest.json.
+https://github.com/hawk0x/Soundstage/releases/latest/download/latest.json.
 
 Format (Tauri v2 static updater JSON):
   {"version": "0.8.0", "notes": "...", "pub_date": "2026-12-22T10:00:00Z",
