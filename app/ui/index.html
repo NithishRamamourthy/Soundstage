@@ -388,6 +388,31 @@
               <span class="field-label">Turn off automatically</span>
               <div class="select-wrap"><select id="autoPowerOff"></select></div>
             </label>
+            <div id="moreRow">
+            <div id="listeningRow">
+              <label class="field">
+                <span class="field-label">Listening mode</span>
+                <div class="select-wrap"><select id="listeningMode" aria-describedby="listeningHint"></select></div>
+              </label>
+              <label class="field" id="listeningRoomRow">
+                <span class="field-label">Background music sounds like it is in</span>
+                <div class="select-wrap"><select id="listeningRoom">
+                  <option value="0">A small room, close by</option>
+                  <option value="1">A living room</option>
+                  <option value="2">A café, further away</option>
+                </select></div>
+              </label>
+              <p class="row-sub field" id="listeningHint"></p>
+            </div>
+            <label class="field" id="noiseButtonRow">
+              <span class="field-label">[NC/AMB] button switches between</span>
+              <div class="select-wrap"><select id="noiseButton"></select></div>
+            </label>
+            <label class="field" id="voiceAssistantRow">
+              <span class="field-label">Voice assistant</span>
+              <div class="select-wrap"><select id="voiceAssistant"></select></div>
+            </label>
+            </div>
           </div>
 
           <div class="card eq-card" id="eqCard" style="--i:3">

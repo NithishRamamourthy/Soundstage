@@ -53,6 +53,9 @@ pub fn reported(feature: Feature, s: &DeviceSnapshot, head_tracking: Option<bool
         Feature::Multipoint => s.switch_named("MULTIPOINT_SETTING").is_some(),
         Feature::TouchControls => s.switch_named("TOUCH_PANEL_SETTING").is_some(),
         Feature::HeadTracking => return head_tracking.filter(|on| *on),
+        Feature::ListeningMode => s.listening.is_some(),
+        Feature::NoiseButton => s.noise_button.is_some(),
+        Feature::VoiceAssistant => s.voice_assistant.is_some(),
         // A command with nothing to read back, and something that does not exist.
         Feature::PowerOff | Feature::FirmwareUpdate => return None,
     })
@@ -153,8 +156,9 @@ pub fn gate(model: &Model, feature: Feature, allow_unverified: bool) -> Result<(
     check(model, feature, allow_unverified).map_err(|r| r.message)
 }
 
-/// Every `hp.*` command that changes a headset setting, in a fixed order (the self-test
-/// prints the gate's answer for each, and the classic engine prints the same list).
+/// Every `hp.*` command both engines have that changes a headset setting, in a fixed order
+/// (the self-test prints the gate's answer for each, and the classic engine prints the same
+/// list). The classic engine does not have `RUST_CONTROL_COMMANDS`.
 pub const CONTROL_COMMANDS: [&str; 13] = [
     "hp.noise",
     "hp.toggleNoise",
@@ -171,6 +175,11 @@ pub const CONTROL_COMMANDS: [&str; 13] = [
     "hp.powerOff",
 ];
 
+/// The `hp.*` commands that change a headset setting and that only this engine has.
+#[cfg(test)]
+const RUST_CONTROL_COMMANDS: [&str; 3] =
+    ["hp.listeningMode", "hp.noiseButton", "hp.voiceAssistant"];
+
 /// The feature an `hp.*` command changes, for the gate. None for commands that change no
 /// headset setting (hp.connect).
 pub fn feature_of_command(cmd: &str) -> Option<Feature> {
@@ -186,6 +195,9 @@ pub fn feature_of_command(cmd: &str) -> Option<Feature> {
         "hp.volume" => Feature::Volume,
         "hp.switch" => Feature::NamedSwitches,
         "hp.powerOff" => Feature::PowerOff,
+        "hp.listeningMode" => Feature::ListeningMode,
+        "hp.noiseButton" => Feature::NoiseButton,
+        "hp.voiceAssistant" => Feature::VoiceAssistant,
         _ => return None,
     })
 }
@@ -367,6 +379,12 @@ mod tests {
             assert!(feature_of_command(cmd).is_some(), "{}", cmd);
         }
         assert!(feature_of_command("hp.connect").is_none());
+        // Never tried on any headset: refused on every model until the user opts in.
+        for cmd in RUST_CONTROL_COMMANDS {
+            let f = feature_of_command(cmd).unwrap();
+            assert!(check(&Model::Wh1000Xm6, f, false).is_err(), "{}", cmd);
+            assert!(check(&Model::Wh1000Xm6, f, true).is_ok(), "{}", cmd);
+        }
     }
 
     #[test]

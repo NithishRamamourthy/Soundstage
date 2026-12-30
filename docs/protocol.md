@@ -151,6 +151,9 @@ the `headphones` event.
 | `hp.speakToChat`, `hp.dsee`, `hp.pauseWhenRemoved` | `on` (bool, required). |
 | `hp.priority`, `hp.autoPowerOff`, `hp.volume` | `value` (number, required). |
 | `hp.switch` | `slot` (number, required, 0xD1 to 0xD4 as listed in `switches`), `on` (bool, required). |
+| `hp.listeningMode` | Rust engine only. `mode` (required): `"standard"`, `"backgroundMusic"` or `"cinema"`; `roomSize` (number, optional): 0 small, 1 medium, 2 large, for background music. Refused when the headphones do not allow the mode now. |
+| `hp.noiseButton` | Rust engine only. `value` (number, required), what the noise control button steps through: 1 noise cancelling, ambient, off; 2 noise cancelling, ambient; 3 noise cancelling, off; 4 ambient, off. |
+| `hp.voiceAssistant` | Rust engine only. `value` (number, required): a value from `voiceAssistant.options`. Only "None" is accepted while a listening mode other than standard is on. |
 | `hp.powerOff` | none. The app asks the user to confirm first. |
 
 ### Profiles (Rust engine)
@@ -396,7 +399,9 @@ absent from older engines. An app must show the name as text, never as markup. W
 `firmware`, `battery`, `charging`, `codec`, `noise` (`supported`, `mode`, `ambientLevel`, `focusOnVoice`,
 `autoAmbientSupported`, `autoAmbient`), `eq` (`supported`, `preset`, `bands`, `centre`, `presets`), `speakToChat`,
 `dsee`, `pauseWhenRemoved`, `priority`, `autoPowerOff`, `autoPowerOffOptions`, `volume` and `switches`
-(`slot`, `name`, `on`). Values are what the headphones report; fields they do not report are `null`.
+(`slot`, `name`, `on`). The Rust engine also sends `listening` (`mode`, `roomSize`, and `backgroundMusic` and `cinema`:
+whether the headphones allow the mode now, `null` when they do not have it), `noiseButton` and `voiceAssistant` (`value`,
+`available`, `options`), each `null` when not reported. Values are what the headphones report; fields they do not report are `null`.
 
 ### `engineInfo` (protocol 2)
 

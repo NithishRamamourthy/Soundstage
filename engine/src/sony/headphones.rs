@@ -5,6 +5,7 @@
 //! SonyHeadphonesClient project (see NOTICE.md), checked against a WH-1000XM6.
 
 use super::link::{self, hex, SonyLink, SonyMessage, TYPE_COMMAND1};
+use crate::hal::ListeningMode;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -50,6 +51,15 @@ pub struct SonyState {
     pub pause_when_removed: Option<bool>,
     pub volume: i32,
     pub switches: Vec<SonySwitch>,
+    pub bgm: Option<bool>, // background music listening mode
+    pub bgm_room: u8,
+    pub bgm_available: bool,
+    pub cinema: Option<bool>,
+    pub cinema_available: bool,
+    pub noise_button: Option<u8>,
+    pub assistant: Option<u8>,
+    pub assistant_options: Vec<u8>,
+    pub assistant_available: bool,
 }
 
 impl Default for SonyState {
@@ -79,9 +89,35 @@ impl Default for SonyState {
             pause_when_removed: None,
             volume: -1,
             switches: Vec::new(),
+            bgm: None,
+            bgm_room: 0,
+            bgm_available: false,
+            cinema: None,
+            cinema_available: false,
+            noise_button: None,
+            assistant: None,
+            assistant_options: Vec::new(),
+            assistant_available: true,
         }
     }
 }
+
+impl SonyState {
+    pub fn listening_mode(&self) -> ListeningMode {
+        if self.bgm == Some(true) {
+            ListeningMode::BackgroundMusic
+        } else if self.cinema == Some(true) {
+            ListeningMode::Cinema
+        } else {
+            ListeningMode::Standard
+        }
+    }
+}
+
+const CINEMA: u8 = 0x04;
+const ASSISTANT: u8 = 0x04;
+const ASSISTANT_NONE: u8 = 0xFF;
+const NOISE_BUTTON: u8 = 0x30;
 
 pub const EQ_PRESETS: [(i32, &str); 6] = [
     (0x00, "Off"),
@@ -110,6 +146,7 @@ struct Kinds {
     connection_known: bool,
     connection_probed: bool,
     volume: u8,
+    bgm: u8,
 }
 
 struct Shared {
@@ -278,6 +315,25 @@ impl SonyHeadphones {
             }
             self.query(0xD6, slot, 0xD7, 500, false);
         }
+
+        self.query(0x66, NOISE_BUTTON, 0x67, 500, false);
+
+        // Listening modes: each is its own on/off setting, plus whether it may be used now.
+        for kind in [0x09u8, 0x03] {
+            if self.query(0xE6, kind, 0xE7, 500, false).is_some() {
+                self.kinds().bgm = kind;
+                self.q(0xE2, kind, 0xE3);
+                break;
+            }
+        }
+        if self.query(0xE6, CINEMA, 0xE7, 500, false).is_some() {
+            self.q(0xE2, CINEMA, 0xE3);
+        }
+
+        if self.query(0xF6, ASSISTANT, 0xF7, 500, false).is_some() {
+            self.q(0xF0, ASSISTANT, 0xF1); // the choices
+            self.q(0xF2, ASSISTANT, 0xF3); // may it be changed now
+        }
     }
 
     pub fn refresh_battery(&self) {
@@ -378,6 +434,45 @@ impl SonyHeadphones {
         self.send(&[0xA8, kind, volume.clamp(0, 30) as u8])
     }
 
+    /// Switches the listening mode; `room_size` None keeps the background music room.
+    /// Switching on a mode the headset has disabled (background music with a voice
+    /// assistant set) restarts it, so it is asked right before and without a "yes"
+    /// nothing is sent.
+    pub fn set_listening_mode(&self, mode: ListeningMode, room_size: Option<i32>) -> bool {
+        let bgm = self.kinds().bgm;
+        let kind = match mode {
+            ListeningMode::Standard => 0,
+            ListeningMode::BackgroundMusic => bgm,
+            ListeningMode::Cinema => CINEMA,
+        };
+        if kind != 0 && self.query(0xE2, kind, 0xE3, 1200, false).is_none() {
+            return false;
+        }
+        match listening_messages(&self.state(), bgm, mode, room_size) {
+            Some(messages) => messages.iter().all(|m| self.send(m)),
+            None => false,
+        }
+    }
+
+    pub fn set_noise_button(&self, code: i32) -> bool {
+        self.state().noise_button.is_some()
+            && (1..=4).contains(&code)
+            && self.send(&[0x68, NOISE_BUTTON, code as u8])
+    }
+
+    pub fn set_voice_assistant(&self, code: i32) -> bool {
+        // Re-read the listening modes: an assistant must not be set over background music.
+        let bgm = self.kinds().bgm;
+        let state = self.state();
+        for (known, kind) in [(state.bgm.is_some(), bgm), (state.cinema.is_some(), CINEMA)] {
+            if known && self.query(0xE6, kind, 0xE7, 1200, false).is_none() {
+                return false;
+            }
+        }
+        u8::try_from(code)
+            .is_ok_and(|c| assistant_allowed(&self.state(), c) && self.send(&[0xF8, ASSISTANT, c]))
+    }
+
     pub fn power_off(&self) -> bool {
         self.send(&[0x24, 0x03, 0x01])
     }
@@ -465,6 +560,58 @@ fn on_message(shared: &Shared, m: SonyMessage) {
     }
 }
 
+/// The messages that change the listening mode, off before on; None when the headset does
+/// not have the mode or does not allow it now.
+fn listening_messages(
+    st: &SonyState,
+    bgm_kind: u8,
+    mode: ListeningMode,
+    room_size: Option<i32>,
+) -> Option<Vec<Vec<u8>>> {
+    let room = match room_size {
+        Some(r) => u8::try_from(r).ok().filter(|r| *r <= 2)?,
+        None => st.bgm_room,
+    };
+    let bgm = |on: bool| vec![0xE8, bgm_kind, u8::from(!on), room];
+    let cinema = |on: bool| vec![0xE8, CINEMA, u8::from(!on)];
+    let mut out = Vec::new();
+    if st.bgm == Some(true) && mode != ListeningMode::BackgroundMusic {
+        out.push(bgm(false));
+    }
+    if st.cinema == Some(true) && mode != ListeningMode::Cinema {
+        out.push(cinema(false));
+    }
+    match mode {
+        ListeningMode::Standard => {
+            if st.bgm.is_none() && st.cinema.is_none() {
+                return None;
+            }
+        }
+        ListeningMode::BackgroundMusic => {
+            if st.bgm.is_none() || !st.bgm_available {
+                return None;
+            }
+            out.push(bgm(true));
+        }
+        ListeningMode::Cinema => {
+            if st.cinema.is_none() || !st.cinema_available {
+                return None;
+            }
+            out.push(cinema(true));
+        }
+    }
+    Some(out)
+}
+
+/// Whether the assistant may be set: one the headset offers, while it lets it be changed,
+/// and only "none" while a listening mode other than Standard is on.
+fn assistant_allowed(st: &SonyState, code: u8) -> bool {
+    st.assistant.is_some()
+        && st.assistant_available
+        && st.assistant_options.contains(&code)
+        && (code == ASSISTANT_NONE || st.listening_mode() == ListeningMode::Standard)
+}
+
 fn find_switch(st: &mut SonyState, slot: u8) -> Option<&mut SonySwitch> {
     st.switches.iter_mut().find(|s| s.slot == slot)
 }
@@ -499,6 +646,13 @@ fn apply(st: &mut SonyState, k: &mut Kinds, p: &[u8]) -> bool {
                 return false;
             }
             st.codec = p[2] as i32;
+            true
+        }
+        0x67 | 0x69 if sub == NOISE_BUTTON => {
+            if p.len() < 3 {
+                return false;
+            }
+            st.noise_button = Some(p[2]);
             true
         }
         0x67 | 0x69 => {
@@ -547,11 +701,41 @@ fn apply(st: &mut SonyState, k: &mut Kinds, p: &[u8]) -> bool {
             match sub {
                 0x0C => st.speak_to_chat = Some(p[2] == 0),
                 0x01 => st.pause_when_removed = Some(p[2] == 0),
+                ASSISTANT => st.assistant = Some(p[2]),
                 _ => return false,
             }
             true
         }
         0xFB | 0xFD => sub == 0x0C && p.len() >= 4,
+        0xF1 => {
+            // voice assistants: key type, count, codes; "none" is always possible
+            if sub != ASSISTANT || p.len() < 4 || p.len() < 4 + p[3] as usize {
+                return false;
+            }
+            st.assistant_options = p[4..4 + p[3] as usize].to_vec();
+            if !st.assistant_options.contains(&ASSISTANT_NONE) {
+                st.assistant_options.push(ASSISTANT_NONE);
+            }
+            true
+        }
+        0xF3 | 0xF5 => {
+            if sub != ASSISTANT || p.len() < 3 {
+                return false;
+            }
+            st.assistant_available = p[2] == 0;
+            true
+        }
+        0xE3 | 0xE5 => {
+            if p.len() < 3 {
+                return false;
+            }
+            match sub {
+                0x09 | 0x03 => st.bgm_available = p[2] == 0,
+                CINEMA => st.cinema_available = p[2] == 0,
+                _ => return false,
+            }
+            true
+        }
         0x21 => {
             if !(sub == 0x04 || sub == 0x05) || p.len() < 3 || p.len() < 3 + p[2] as usize {
                 return false;
@@ -574,6 +758,11 @@ fn apply(st: &mut SonyState, k: &mut Kinds, p: &[u8]) -> bool {
             match sub {
                 0x01 => st.dsee = Some(p[2] == 1),
                 0x00 | 0x02 | 0x05 => st.connection_priority = p[2] as i32,
+                0x09 | 0x03 if p.len() >= 4 => {
+                    st.bgm = Some(p[2] == 0);
+                    st.bgm_room = p[3].min(2);
+                }
+                CINEMA => st.cinema = Some(p[2] == 0),
                 _ => return false,
             }
             true
@@ -618,5 +807,92 @@ fn apply(st: &mut SonyState, k: &mut Kinds, p: &[u8]) -> bool {
             }
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hal::ListeningMode::*;
+
+    fn after(messages: &[&[u8]]) -> SonyState {
+        let (mut st, mut k) = (SonyState::default(), Kinds::default());
+        for m in messages {
+            assert!(apply(&mut st, &mut k, m), "{:x?}", m);
+        }
+        st
+    }
+
+    #[test]
+    fn background_music_is_read_from_recorded_messages() {
+        // Recorded from a WF-LC900 (SonyHeadphonesClient's test data).
+        let st = after(&[&[0xE7, 0x09, 0x00, 0x02]]);
+        assert_eq!((st.listening_mode(), st.bgm_room), (BackgroundMusic, 2));
+        let st = after(&[&[0xE7, 0x09, 0x00, 0x02], &[0xE9, 0x09, 0x01, 0x02]]);
+        assert_eq!((st.listening_mode(), st.bgm_room), (Standard, 2));
+        assert_eq!(st.cinema, None);
+        // A short message is ignored.
+        assert!(!apply(
+            &mut SonyState::default(),
+            &mut Kinds::default(),
+            &[0xE7, 0x09, 0x00]
+        ));
+    }
+
+    #[test]
+    fn listening_mode_is_only_sent_when_the_headset_allows_it() {
+        let mut st = after(&[&[0xE7, 0x09, 0x01, 0x01], &[0xE7, 0x04, 0x01]]);
+        // Never said to be available: refused.
+        assert_eq!(listening_messages(&st, 9, BackgroundMusic, None), None);
+        assert_eq!(listening_messages(&st, 9, Cinema, None), None);
+        for m in [&[0xE3u8, 0x09, 0x00, 0x00][..], &[0xE5, 0x04, 0x00]] {
+            assert!(apply(&mut st, &mut Kinds::default(), m));
+        }
+        assert_eq!(
+            listening_messages(&st, 9, BackgroundMusic, Some(2)),
+            Some(vec![vec![0xE8, 9, 0, 2]])
+        );
+        assert_eq!(listening_messages(&st, 9, BackgroundMusic, Some(3)), None);
+        // Off first, then on; back to standard switches off only what is on.
+        st.bgm = Some(true);
+        assert_eq!(
+            listening_messages(&st, 9, Cinema, None),
+            Some(vec![vec![0xE8, 9, 1, 1], vec![0xE8, 4, 0]])
+        );
+        assert_eq!(
+            listening_messages(&st, 9, Standard, None),
+            Some(vec![vec![0xE8, 9, 1, 1]])
+        );
+        // Disabled again, with a voice assistant as the reason.
+        apply(
+            &mut st,
+            &mut Kinds::default(),
+            &[0xE5, 0x09, 0x01, 0x01, 0x06],
+        );
+        assert_eq!(listening_messages(&st, 9, BackgroundMusic, None), None);
+        // A headset without listening modes.
+        assert_eq!(
+            listening_messages(&SonyState::default(), 0, Standard, None),
+            None
+        );
+    }
+
+    #[test]
+    fn assistant_is_limited_to_what_the_headset_offers() {
+        let mut st = after(&[&[0xF7, 0x04, 0xFF], &[0xF1, 0x04, 0x00, 0x02, 0x30, 0x34]]);
+        assert_eq!(st.assistant_options, [0x30, 0x34, 0xFF]);
+        assert!(assistant_allowed(&st, 0x34));
+        assert!(!assistant_allowed(&st, 0x31), "not offered");
+        st.bgm = Some(true);
+        assert!(!assistant_allowed(&st, 0x34), "background music is on");
+        assert!(assistant_allowed(&st, ASSISTANT_NONE));
+        apply(&mut st, &mut Kinds::default(), &[0xF5, 0x04, 0x01]);
+        assert!(!assistant_allowed(&st, ASSISTANT_NONE), "locked");
+    }
+
+    #[test]
+    fn noise_button_does_not_disturb_noise_control() {
+        let st = after(&[&[0x67, 0x17, 1, 1, 1, 0, 20], &[0x67, 0x30, 0x03]]);
+        assert_eq!((st.noise_button, st.noise), (Some(3), NoiseMode::Ambient));
     }
 }

@@ -91,7 +91,18 @@ ok(marked.state === "unverified" && /allowed unverified/.test(HA.tipText(marked)
 ok(HA.forFeature(dev("WH-1000XM6", "unsupported", false), "noiseControl").state === "hidden", "unsupported: hidden");
 ok(HA.forFeature(dev("WH-1000XM5", "unverified", false), "missingFeature").state === "normal", "a feature the table does not list: unchanged");
 ok(HA.combine([{ state: "normal" }, { state: "blocked" }]).state === "blocked" && HA.combine([{ state: "hidden" }, { state: "unverified" }]).state === "unverified" && HA.combine([{ state: "hidden" }, { state: "hidden" }]).state === "hidden", "combined groups");
-ok(Object.keys(HA.COMMAND_FEATURE).length === 13 && HA.COMMAND_FEATURE["hp.eqBands"] === "equalizer", "every control command maps to a capability");
+ok(Object.keys(HA.COMMAND_FEATURE).length === 16 && HA.COMMAND_FEATURE["hp.eqBands"] === "equalizer", "every control command maps to a capability");
+// Listening mode and voice assistant: what the headset or the engine would refuse is greyed out.
+const greyed = (list) => list.filter((o) => o.disabled).map((o) => o.value).join();
+const va = (value, available) => ({ value, available, options: [{ value: 48, name: "Phone" }, { value: 52, name: "Sony" }, { value: 255, name: "None" }] });
+let mc = HA.moreControls({ listening: null });
+ok(mc.listening === null && mc.assistants === null, "headset (or classic engine) without listening modes: not shown");
+mc = HA.moreControls({ listening: { mode: "standard", roomSize: 0, backgroundMusic: false, cinema: null }, voiceAssistant: va(52, true) });
+ok(greyed(mc.listening.modes) === "backgroundMusic" && mc.listening.modes.length === 2 && /Background music/.test(mc.listening.hint) && greyed(mc.assistants) === "", "a mode the headset disabled is greyed out with why; a mode it lacks is not listed");
+mc = HA.moreControls({ listening: { mode: "backgroundMusic", roomSize: 0, backgroundMusic: true, cinema: true }, voiceAssistant: va(255, true) });
+ok(greyed(mc.listening.modes) === "" && greyed(mc.assistants) === "48,52", "background music on: only no voice assistant can be picked");
+mc = HA.moreControls({ voiceAssistant: va(63, false) });
+ok(greyed(mc.assistants) === "48,52,255,63", "assistant locked by another device: nothing to pick, the current one named");
 // Headphones that are not Sony (the engines' audioOnly): sound only, nothing shown as broken.
 const buds = { connected: false, connecting: false, status: "x", audioOnly: " Galaxy Buds3 Pro " };
 ok(HA.audioOnlyName(buds) === "Galaxy Buds3 Pro" && [null, {}, { connected: false, audioOnly: null }, { connected: false, audioOnly: 5 }, { connected: true, audioOnly: "Buds" }].every((h) => HA.audioOnlyName(h) === ""), "audio-only name: only without a Sony headset; older engines and odd values give none");

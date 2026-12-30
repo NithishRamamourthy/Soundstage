@@ -120,6 +120,9 @@ list. Planned work is in [roadmap.md](roadmap.md).
   With the classic engine the Headphones page cannot grey them out, because that engine does
   not publish the capability table (`devices.*`); it still refuses them, and the setting it
   honours (`Devices.AllowUnverified`) can only be changed while the Rust engine runs.
+- **Listening mode, the [NC/AMB] button setting and the voice assistant have never been tried
+  on a headset.** They stay off on every model, the WH-1000XM6 included, until you allow
+  unverified controls. The classic engine does not have them.
 - Not implemented: multipoint device switching, touch-control customisation, firmware
   updates ([hardware-abstraction.md](hardware-abstraction.md)).
 - **No headphone correction data ships with Soundstage** for the WH-1000XM4, XM5 or XM6:

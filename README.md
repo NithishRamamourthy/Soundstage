@@ -101,6 +101,7 @@ Sony model connected over Bluetooth; see [docs/compatibility.md](docs/compatibil
 - Battery, charging, model, firmware, codec; battery alerts at levels you choose
 - Noise cancelling / ambient / off, ambient level, auto ambient level, focus on voice
 - Headphone equaliser (ten bands, presets), speak-to-chat, DSEE Extreme, pause when taken off, touch panel and other switches, connection priority, auto power off, headphone volume, power off (asks first)
+- Listening mode (background music, cinema), what the [NC/AMB] button switches between, and the voice assistant: not tested on real headphones yet, so off unless you turn on *Allow unverified controls*
 - A feature table for each model: WH-1000XM6 supported; WH-1000XM5 and WH-1000XM4 controls marked "not verified" and off unless you turn on *Allow unverified controls*
 - Presets per headphone; choosing between several paired headphones
 

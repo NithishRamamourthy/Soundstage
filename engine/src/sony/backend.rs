@@ -12,8 +12,8 @@
 
 use super::headphones::{NoiseMode as SonyNoise, SonyHeadphones, SonyState, EQ_PRESETS};
 use crate::hal::{
-    DeviceCallbacks, DeviceSnapshot, DeviceSwitch, EqPreset, EqState, HeadphoneDevice, NoiseMode,
-    NoiseState,
+    AssistantState, DeviceCallbacks, DeviceSnapshot, DeviceSwitch, EqPreset, EqState,
+    HeadphoneDevice, ListeningMode, ListeningState, NoiseMode, NoiseState,
 };
 use std::sync::Arc;
 
@@ -45,6 +45,19 @@ pub fn friendly(raw: &str) -> String {
         None => raw.to_string(),
         Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
     }
+}
+
+/// The voice assistants by Sony's codes. A code not listed here is not offered.
+fn assistant_name(code: i32) -> Option<&'static str> {
+    Some(match code {
+        0x30 => "Phone's own assistant",
+        0x31 => "Google Assistant",
+        0x32 => "Amazon Alexa",
+        0x33 => "Tencent Xiaowei",
+        0x34 => "Sony Voice Control",
+        0xFF => "None",
+        _ => return None,
+    })
 }
 
 fn to_sony(mode: NoiseMode) -> SonyNoise {
@@ -111,6 +124,22 @@ pub fn snapshot_of(s: &SonyState) -> DeviceSnapshot {
                 on: w.on,
             })
             .collect(),
+        listening: (s.bgm.is_some() || s.cinema.is_some()).then(|| ListeningState {
+            mode: s.listening_mode(),
+            room_size: s.bgm_room as i32,
+            background_music: s.bgm.map(|_| s.bgm_available),
+            cinema: s.cinema.map(|_| s.cinema_available),
+        }),
+        noise_button: s.noise_button.map(i32::from),
+        voice_assistant: s.assistant.map(|value| AssistantState {
+            value: value as i32,
+            options: s
+                .assistant_options
+                .iter()
+                .filter_map(|&c| Some((c as i32, assistant_name(c as i32)?.to_string())))
+                .collect(),
+            available: s.assistant_available,
+        }),
     }
 }
 
@@ -168,6 +197,15 @@ impl HeadphoneDevice for SonyHeadphones {
     }
     fn set_volume(&self, volume: i32) -> bool {
         SonyHeadphones::set_volume(self, volume)
+    }
+    fn set_listening_mode(&self, mode: ListeningMode, room_size: Option<i32>) -> bool {
+        SonyHeadphones::set_listening_mode(self, mode, room_size)
+    }
+    fn set_noise_button(&self, code: i32) -> bool {
+        SonyHeadphones::set_noise_button(self, code)
+    }
+    fn set_voice_assistant(&self, code: i32) -> bool {
+        SonyHeadphones::set_voice_assistant(self, code)
     }
     fn power_off(&self) -> bool {
         SonyHeadphones::power_off(self)

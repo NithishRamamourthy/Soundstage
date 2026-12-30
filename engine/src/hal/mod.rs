@@ -49,6 +49,54 @@ impl NoiseMode {
     }
 }
 
+/// The headset's own listening mode (its processing, not Soundstage's).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListeningMode {
+    #[default]
+    Standard,
+    BackgroundMusic,
+    Cinema,
+}
+
+impl ListeningMode {
+    pub fn code(self) -> &'static str {
+        match self {
+            ListeningMode::Standard => "standard",
+            ListeningMode::BackgroundMusic => "backgroundMusic",
+            ListeningMode::Cinema => "cinema",
+        }
+    }
+    pub fn from_code(code: Option<&str>) -> Option<ListeningMode> {
+        Some(match code? {
+            "standard" => ListeningMode::Standard,
+            "backgroundMusic" => ListeningMode::BackgroundMusic,
+            "cinema" => ListeningMode::Cinema,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListeningState {
+    pub mode: ListeningMode,
+    /// How far away background music sounds: 0 small, 1 medium, 2 large room.
+    pub room_size: i32,
+    /// Whether the headset says the mode can be switched on now; None: it has no such mode.
+    pub background_music: Option<bool>,
+    pub cinema: Option<bool>,
+}
+
+/// The voice assistant the headset's button or voice control starts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AssistantState {
+    /// Backend-specific code of the current choice.
+    pub value: i32,
+    /// The choices the headset offers, with their names.
+    pub options: Vec<(i32, String)>,
+    /// False while the headset does not let it be changed.
+    pub available: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NoiseState {
     /// The headset answered a noise control query in a layout the backend understands.
@@ -113,6 +161,11 @@ pub struct DeviceSnapshot {
     pub connection_priority: Option<i32>,
     pub volume: Option<i32>,
     pub switches: Vec<DeviceSwitch>,
+    pub listening: Option<ListeningState>,
+    /// What the noise control button steps through: 1 NC, ambient, off; 2 NC, ambient;
+    /// 3 NC, off; 4 ambient, off.
+    pub noise_button: Option<i32>,
+    pub voice_assistant: Option<AssistantState>,
 }
 
 impl DeviceSnapshot {
@@ -150,6 +203,9 @@ pub trait HeadphoneDevice: Send + Sync {
     fn set_auto_power_off(&self, code: i32) -> bool;
     fn set_connection_priority(&self, priority: i32) -> bool;
     fn set_volume(&self, volume: i32) -> bool;
+    fn set_listening_mode(&self, mode: ListeningMode, room_size: Option<i32>) -> bool;
+    fn set_noise_button(&self, code: i32) -> bool;
+    fn set_voice_assistant(&self, code: i32) -> bool;
     fn power_off(&self) -> bool;
     fn close(&self);
 }

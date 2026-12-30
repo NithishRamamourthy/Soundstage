@@ -118,11 +118,14 @@ pub enum Feature {
     Multipoint,
     TouchControls,
     HeadTracking,
+    ListeningMode,
+    NoiseButton,
+    VoiceAssistant,
     PowerOff,
     FirmwareUpdate,
 }
 
-pub const ALL_FEATURES: [Feature; 21] = [
+pub const ALL_FEATURES: [Feature; 24] = [
     Feature::Battery,
     Feature::Codec,
     Feature::Firmware,
@@ -142,6 +145,9 @@ pub const ALL_FEATURES: [Feature; 21] = [
     Feature::Multipoint,
     Feature::TouchControls,
     Feature::HeadTracking,
+    Feature::ListeningMode,
+    Feature::NoiseButton,
+    Feature::VoiceAssistant,
     Feature::PowerOff,
     Feature::FirmwareUpdate,
 ];
@@ -168,6 +174,9 @@ impl Feature {
             Feature::Multipoint => "multipoint",
             Feature::TouchControls => "touchControls",
             Feature::HeadTracking => "headTracking",
+            Feature::ListeningMode => "listeningMode",
+            Feature::NoiseButton => "noiseButton",
+            Feature::VoiceAssistant => "voiceAssistant",
             Feature::PowerOff => "powerOff",
             Feature::FirmwareUpdate => "firmwareUpdate",
         }
@@ -194,6 +203,9 @@ impl Feature {
             Feature::Multipoint => "Multipoint (2 devices)",
             Feature::TouchControls => "Touch controls",
             Feature::HeadTracking => "Head tracking sensor",
+            Feature::ListeningMode => "Listening mode",
+            Feature::NoiseButton => "Noise control button",
+            Feature::VoiceAssistant => "Voice assistant",
             Feature::PowerOff => "Power off",
             Feature::FirmwareUpdate => "Firmware update",
         }
@@ -240,6 +252,9 @@ pub fn table(model: &Model, feature: Feature) -> (CapStatus, &'static str) {
     match model {
         Model::Wh1000Xm6 => match feature {
             Feature::HeadTracking => (CapStatus::Supported, "The head tracker was written for this model's Android Head Tracker sensor."),
+            // Written from the published tables but never tried on a headset by this project;
+            // a wrong listening mode command can restart the headphones.
+            Feature::ListeningMode | Feature::NoiseButton | Feature::VoiceAssistant => (CapStatus::Unverified, NOT_VERIFIED_REASON),
             Feature::Multipoint | Feature::TouchControls => (CapStatus::Supported, "Read from the switch the headset names itself, when it reports one."),
             _ => (CapStatus::Supported, "Written and checked against this model's published protocol tables."),
         },
@@ -303,6 +318,11 @@ mod tests {
             let (xm6, _) = table(&Model::Wh1000Xm6, f);
             if f == Feature::FirmwareUpdate {
                 assert_eq!(xm6, CapStatus::Unsupported);
+            } else if matches!(
+                f,
+                Feature::ListeningMode | Feature::NoiseButton | Feature::VoiceAssistant
+            ) {
+                assert_eq!(xm6, CapStatus::Unverified, "{:?}", f);
             } else {
                 assert_eq!(xm6, CapStatus::Supported, "{:?}", f);
             }
