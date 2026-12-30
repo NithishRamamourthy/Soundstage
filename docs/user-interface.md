@@ -33,9 +33,22 @@ left out of the sidebar, never shown empty.
 
 The sidebar scrolls when it does not fit, and collapses to icons on windows narrower than
 1040 px (the minimum window is 860 x 560; at 125% or 150% display scaling the window is
-narrower in page pixels, so it collapses sooner). The button at its foot collapses or
+narrower in page pixels, so it collapses sooner). The menu button at the top left collapses or
 expands it by hand; that choice is remembered on this PC, and choosing the size the window
 would pick anyway goes back to automatic. Collapsed items show their name as a tooltip.
+
+**Settings > Sections** turns the App mixer, Room acoustics, HRTF library and Calibration
+tabs off or on. A tab that is off leaves the sidebar, the Spatial audio page's links and the
+search; its settings are kept and still apply to the sound. The choice is remembered on this
+PC (not in `settings.json`, so not in profiles). A link to a section that is off says where to
+turn it on.
+
+### Notes about what is playing
+
+- The Soundstage EQ page says why the EQ cannot be heard: spatial audio off, Direct compare
+  on, processing or EQ off, or an EQ that is flat.
+- The Signal card on the Spatial audio page says **Stereo source** when the capture device is
+  set to surround but only the front left and right channels have had sound for 5 seconds.
 
 ### Delay figure
 

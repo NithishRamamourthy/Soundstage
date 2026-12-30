@@ -15,6 +15,9 @@
 
   <!-- Title bar: the window has no system frame, so this is where it is dragged. -->
   <header class="titlebar" data-tauri-drag-region>
+    <button class="icon-btn menu-btn" id="navCollapse" aria-label="Show only icons" data-tip="Show only icons" aria-controls="sidebar" aria-expanded="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M4.5 12h15M4.5 17h15"/></svg>
+    </button>
     <div class="brand" data-tauri-drag-region>
       <img src="logo.svg" alt="" class="brand-logo" data-tauri-drag-region>
       <span class="brand-name" data-tauri-drag-region>Soundstage</span>
@@ -127,9 +130,6 @@
         </div>
         <div class="foot-row">
           <div class="version" id="versionText"></div>
-          <button class="icon-btn collapse-btn" id="navCollapse" aria-label="Collapse the sidebar" data-tip="Collapse the sidebar" aria-expanded="true">
-            <svg viewBox="0 0 24 24"><path d="M14.5 6.5 9 12l5.5 5.5"/></svg>
-          </button>
         </div>
       </div>
     </nav>
@@ -236,6 +236,7 @@
               <div class="meter"><div class="meter-fill" id="meterOut"></div><div class="meter-peak" id="peakOut"></div></div>
             </div>
             <div class="channels" id="channels"></div>
+            <div class="callout" id="stereoNote" role="note" hidden><b>Stereo source.</b> Only the front left and right speakers are getting sound. For surround, play a 5.1 or 7.1 file in a player set to surround output.</div>
             <div class="stats">
               <div><span class="k">Head tracker</span><span class="v" id="trackerText">—</span></div>
               <div><span class="k">Delay added</span><span class="v" id="bufferText">—</span></div>
@@ -494,7 +495,30 @@
             </div>
           </div>
 
-          <div class="card about" style="--i:3">
+          <div class="card" style="--i:3" id="sectionsCard">
+            <div class="card-head"><h2>Sections</h2></div>
+            <p class="hint">Choose which tabs to show. Turning one off only hides it: its settings are kept and still apply to the sound.</p>
+            <div class="feature-grid">
+              <div class="row">
+                <div class="row-text"><div class="row-title">App mixer</div><div class="row-sub">Volume, groups and position for each app.</div></div>
+                <label class="switch"><input type="checkbox" data-section="mixer" aria-label="Show App mixer" checked><span></span></label>
+              </div>
+              <div class="row">
+                <div class="row-text"><div class="row-title">Room acoustics</div><div class="row-sub">Room presets, reverb and impulse responses.</div></div>
+                <label class="switch"><input type="checkbox" data-section="room" aria-label="Show Room acoustics" checked><span></span></label>
+              </div>
+              <div class="row">
+                <div class="row-text"><div class="row-title">HRTF library</div><div class="row-sub">Browse, compare and import ear profiles.</div></div>
+                <label class="switch"><input type="checkbox" data-section="hrtf" aria-label="Show HRTF library" checked><span></span></label>
+              </div>
+              <div class="row">
+                <div class="row-text"><div class="row-title">Calibration</div><div class="row-sub">Headphone correction and the ear profile listening test.</div></div>
+                <label class="switch"><input type="checkbox" data-section="calibration" aria-label="Show Calibration" checked><span></span></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="card about" style="--i:4">
             <img src="logo.svg" alt="" class="about-logo">
             <div>
               <div class="about-name">Soundstage <span id="aboutVersion"></span></div>

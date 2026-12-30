@@ -116,6 +116,19 @@
     };
   }
 
+  /** Why the EQ on this page cannot be heard now, or "" (state event data, fx config). */
+  function silentReason(st, c) {
+    if (!st || !c || (st.useDefaults && st.useDefaults.enabled)) return "";   // the defaults have their own note
+    if (!st.isOn && !st.testing) return "Spatial audio is off, so this EQ is not playing. Turn on spatial audio to hear it.";
+    if (st.directCompare) return "Direct compare is on, so this EQ is skipped. Turn it off on the Spatial audio page to hear the EQ.";
+    if (!c.enabled) return "Processing is off, so this EQ is skipped. Turn on Processing to hear it.";
+    const e = c.eq;
+    if (!e.enabled) return "The EQ is off. Turn on EQ, pick a preset or move a band to hear it.";
+    const flat = e.mode === "Graphic" ? e.graphicGains.every((g) => g === 0)
+      : e.bands.every((b) => !b.enabled || (GAIN_KINDS.has(b.kind) && b.gainDb === 0));
+    return flat && e.preampDb === 0 ? "The EQ is on but flat, so it changes nothing yet. Pick a preset or move a band." : "";
+  }
+
   // ------------------------------------------------------------------ page
   function mount(el, api) {
     const subs = [];
@@ -135,6 +148,7 @@
 
     const preview = !!(window.Bridge && window.Bridge.preview);
     const banner = h("div", { class: "banner warn", hidden: true });
+    const silentNote = h("div", { class: "callout", role: "status", hidden: true });
     const masterToggle = h("input", { type: "checkbox", "aria-label": "Processing chain on" });
     masterToggle.addEventListener("change", () => send({ enabled: masterToggle.checked }, true));
     const eqToggle = h("input", { type: "checkbox", "aria-label": "Soundstage EQ on" });
@@ -209,6 +223,7 @@
     const defaultsNote = window.UseDefaults ? window.UseDefaults.banner(api, "eq") : null;
     const root = h("div", { class: "pg-eq" },
       banner,
+      silentNote,
       defaultsNote && defaultsNote.el,
       h("section", { class: "card eqp-main", "data-search": "eq-curve" },
         h("div", { class: "card-head" },
@@ -361,8 +376,14 @@
 
     // ------------------------------------------------------------- render
     function showBanner(text) { banner.hidden = !text; banner.textContent = text || ""; }
+    function renderSilentNote() {
+      const text = unsupported ? "" : silentReason(api.state(), cfg());
+      silentNote.hidden = !text;
+      silentNote.textContent = text;
+    }
     function render() {
       if (!alive) return;
+      renderSilentNote();
       const st = api.state();
       const classic = st && st.engine === "classic";
       if (unsupported || classic) showBanner("The Soundstage EQ and processing chain need the Rust engine (Settings > Engine). The classic engine has no processing chain.");
@@ -787,7 +808,7 @@
     subs.push(() => document.removeEventListener("visibilitychange", onVisibility));
     subs.push(api.on("spectrum", onSpectrum));
     subs.push(api.on("fx", (d) => { if (!sendSoon.pending() && inflight === 0) applyFx(d); }));
-    subs.push(api.on("state", (st) => { if (st && !fx && !unsupported && inflight === 0) refresh().then(() => { if (fx && !document.hidden) setSpectrum(true); }); else if (st && st.engine === "classic") render(); }));
+    subs.push(api.on("state", (st) => { renderSilentNote(); if (st && !fx && !unsupported && inflight === 0) refresh().then(() => { if (fx && !document.hidden) setSpectrum(true); }); else if (st && st.engine === "classic") render(); }));
     subs.push(api.on("profiles", () => { if (inflight === 0) refresh(); }));
 
     render();
@@ -824,5 +845,6 @@
     ],
     mount(el, api) { if (teardown) teardown(); teardown = mount(el, api); },
     unmount() { if (teardown) teardown(); teardown = null; },
+    _test: { silentReason },
   };
 })();

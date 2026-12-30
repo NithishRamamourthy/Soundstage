@@ -17,7 +17,7 @@ const ui = process.argv[2] || path.join(__dirname, "..", "app", "ui");
 const win = { SoundstagePages: {}, matchMedia: () => ({ matches: false }) };
 const ctxv = vm.createContext({ window: win, document: {}, navigator: {}, console, Proxy, Map, Set, JSON, Math, Date, Object, Array, String, Number });
 vm.runInContext(fs.readFileSync(path.join(ui, "hp-access.js"), "utf8"), ctxv);
-for (const f of ["diagnostics", "profiles", "hrtf"]) vm.runInContext(fs.readFileSync(path.join(ui, "pages", f + ".js"), "utf8"), ctxv);
+for (const f of ["diagnostics", "profiles", "hrtf", "eq"]) vm.runInContext(fs.readFileSync(path.join(ui, "pages", f + ".js"), "utf8"), ctxv);
 const D = win.SoundstagePages.diagnostics._test, P = win.SoundstagePages.profiles._test, H = win.SoundstagePages.hrtf._test;
 let fails = 0;
 const ok = (c, m) => { console.log((c ? "  ok   " : "  FAIL ") + m); if (!c) fails++; };
@@ -57,6 +57,17 @@ ok(P.nameProblem("CON") && P.nameProblem("a.") && P.nameProblem("x/y") && !P.nam
 ok(P.pathProblem("relative.json") && P.pathProblem("C:\\a\\..\\b.json") && P.pathProblem("\\\\srv\\s\\a.json") && P.pathProblem("C:\\a\\b.txt") && !P.pathProblem("C:\\Users\\x\\Documents\\Soundstage\\Music.json"), "path rules");
 ok(P.joinPath("C:\\Users\\x\\Documents\\Soundstage", P.fileName("My: mix")) === "C:\\Users\\x\\Documents\\Soundstage\\My_ mix.json", "export path");
 ok(P.exeName("Game") === "game.exe" && P.exeName(" Discord.EXE ") === "discord.exe" && P.exeName("C:\\x\\a.exe") === null && P.exeName("") === null && P.exeName(".exe") === null && P.exeName("x".repeat(129)) === null, "auto rule app names match the engine");
+{
+  const why = win.SoundstagePages.eq._test.silentReason;
+  const eq = (o) => ({ enabled: true, eq: Object.assign({ enabled: true, mode: "Parametric", bands: [], graphicGains: [0, 0], preampDb: 0 }, o) });
+  const on = { isOn: true }, band = (o) => [Object.assign({ enabled: true, kind: "Peaking", gainDb: 0 }, o)];
+  ok(why(null, eq()) === "" && why(on, null) === "", "EQ note: nothing before the data is there");
+  ok(/Spatial audio is off/.test(why({ isOn: false }, eq())) && /Direct compare/.test(why({ isOn: true, directCompare: true }, eq())), "EQ note: spatial off, direct compare");
+  ok(/Processing is off/.test(why(on, Object.assign(eq(), { enabled: false }))) && /EQ is off/.test(why(on, eq({ enabled: false }))), "EQ note: switches off");
+  ok(/flat/.test(why(on, eq())) && /flat/.test(why(on, eq({ bands: band({ enabled: false, gainDb: 6 }) }))) && /flat/.test(why(on, eq({ mode: "Graphic", bands: band({ gainDb: 6 }) }))), "EQ note: on but flat");
+  ok([eq({ bands: band({ gainDb: 3 }) }), eq({ bands: band({ kind: "HighPass" }) }), eq({ preampDb: -3 }), eq({ mode: "Graphic", graphicGains: [0, 2] })].every((c) => why(on, c) === ""), "EQ note: gone once the EQ does something");
+  ok(why({ isOn: false, useDefaults: { enabled: true } }, eq()) === "", "EQ note: left to the defaults note");
+}
 let w = P.withRule([{ app: "game.exe", profile: "Gaming", missing: false }], "Discord", "Communication");
 ok(w.rules && w.rules.length === 2 && w.rules[1].app === "discord.exe" && !("missing" in w.rules[0]), "auto rule added at the end, without display fields");
 ok(P.withRule(w.rules, "GAME.exe", "Music").error && P.withRule([], "a/b", "Music").error && P.withRule([], "a", "").error, "auto rule refusals (repeat, folder, no profile)");

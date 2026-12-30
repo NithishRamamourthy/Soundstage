@@ -474,9 +474,21 @@
     return "Captured packet " + ms(L.captureMs) + " + queue " + ms(L.queueMs) + " + Windows buffer " + ms(L.outputBufferMs) +
       " + processing " + ms(L.processingMs) + " + renderer " + ms(L.renderMs) + " = " + ms(L.totalMs) + "." + tail;
   }
+  // A surround layout fed with sound at the front left and right only, for 5 seconds.
+  let stereoSince = 0;
+  function stereoOnly(s) {
+    const names = state && state.layout ? state.layout.names : [];
+    const p = s.peaks || [];
+    const heard = (i) => p[i] > 1e-4;   // -80 dBFS
+    if (!s.running || state.testing || names.length <= 2 || p.length !== names.length ||
+      names.some((n, i) => n !== "FL" && n !== "FR" && heard(i))) { stereoSince = 0; return false; }
+    if (!stereoSince && p.some((_, i) => heard(i))) stereoSince = performance.now();
+    return stereoSince > 0 && performance.now() - stereoSince > 5000;
+  }
   function renderStatus(s) {
     lastStatus = s;
     Stage.setStatus(s);
+    $("stereoNote").hidden = !stereoOnly(s);
     if (++statusTick % 6) return;   // text at about 5 Hz is plenty
     text("yawText", Math.round(s.yaw) + "°");
     text("pitchText", Math.round(s.pitch) + "°");

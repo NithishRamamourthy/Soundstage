@@ -263,7 +263,8 @@ window.Shell = (() => {
   /** Opens a section by name. Returns false if there is no such (visible) section. */
   function navigate(name) {
     const entry = pages[name];
-    if (!entry || !entry.nav || entry.nav.hidden) return false;
+    if (!entry || !entry.nav) return false;
+    if (entry.nav.hidden) { toast(entry.title + " is turned off. Turn it on in Settings, under Sections."); return false; }
     if (current === name) return true;
     const prev = current && pages[current];
     if (prev && !prev.builtin) unmountModule(prev);
@@ -322,9 +323,29 @@ window.Shell = (() => {
     for (const name of Object.keys(window.SoundstagePages)) {
       if (!MODULES.includes(name)) console.warn("Soundstage: page \"" + name + "\" is not a known section and is not shown.");
     }
+    showSections();
+  }
+
+  // Sections the user can turn off in Settings. Only the tab goes: the engine is not told.
+  const hiddenSections = new Set((store.get("hiddenSections") || "").split(",").filter(Boolean));
+  function showSections() {
+    for (const box of $$("[data-section]")) {
+      const entry = pages[box.dataset.section];
+      box.checked = !hiddenSections.has(box.dataset.section);
+      box.closest(".row").hidden = !entry;
+      if (entry) entry.nav.hidden = !box.checked;
+    }
     for (const g of $$(".nav-group")) g.hidden = !$$(".nav-item", g).some((b) => !b.hidden);
     buildQuickLinks();
     searchIndex = null;
+    moveIndicator();
+  }
+  for (const box of $$("[data-section]")) {
+    box.addEventListener("change", () => {
+      if (box.checked) hiddenSections.delete(box.dataset.section); else hiddenSections.add(box.dataset.section);
+      store.set("hiddenSections", hiddenSections.size ? [...hiddenSections].join(",") : null);
+      showSections();
+    });
   }
 
   function addModule(name, mod) {
@@ -346,7 +367,7 @@ window.Shell = (() => {
     const box = $("spatialLinks");
     box.innerHTML = "";
     for (const name of ["speakers", "tracking", "eq", "room", "hrtf", "calibration"]) {
-      if (!pages[name] || pages[name].builtin) continue;
+      if (!pages[name] || pages[name].builtin || pages[name].nav.hidden) continue;
       const b = navButton(name);
       const link = h("button", { class: "quick-link", type: "button", onclick: () => navigate(name) });
       link.append(b.querySelector("svg").cloneNode(true), h("span", { text: b.dataset.tip || navLabel(name) }));
@@ -396,8 +417,8 @@ window.Shell = (() => {
     document.body.classList.toggle("nav-collapsed", collapsed);
     const btn = $("navCollapse");
     btn.setAttribute("aria-expanded", String(!collapsed));
-    btn.setAttribute("aria-label", collapsed ? "Expand the sidebar" : "Collapse the sidebar");
-    btn.dataset.tip = collapsed ? "Expand the sidebar" : "Collapse the sidebar";
+    btn.setAttribute("aria-label", collapsed ? "Show the full sidebar" : "Show only icons");
+    btn.dataset.tip = collapsed ? "Show the full sidebar" : "Show only icons";
     requestAnimationFrame(moveIndicator);
   }
   narrow.addEventListener("change", applyCollapse);
@@ -474,7 +495,7 @@ window.Shell = (() => {
       }
     }
     for (const [name, p] of Object.entries(pages)) {
-      if (p.builtin || !Array.isArray(p.module.search)) continue;
+      if (p.builtin || p.nav.hidden || !Array.isArray(p.module.search)) continue;
       for (const s of p.module.search) {
         if (!s || !s.label) continue;
         const kw = Array.isArray(s.keywords) ? s.keywords.join(" ") : String(s.keywords || "");
