@@ -16,7 +16,7 @@ speakers stay fixed in the room as you turn your head; without it they turn with
 > run without audio devices, Bluetooth or a motion sensor: see the
 > [known limitations](docs/known-limitations.md) and the [hardware test list](docs/hardware-testing.md).
 
-![Soundstage 0.7.0 dashboard](docs/screenshots/dashboard.png)
+![Soundstage 0.12.0 dashboard](docs/screenshots/dashboard.png)
 
 | | |
 |---|---|
@@ -24,7 +24,7 @@ speakers stay fixed in the room as you turn your head; without it they turn with
 | ![Head tracking](docs/screenshots/tracking.png) **Head tracking** | ![Room acoustics](docs/screenshots/room.png) **Room acoustics** |
 | ![HRTF library](docs/screenshots/hrtf.png) **Ear profile (HRTF) library** | ![Diagnostics](docs/screenshots/diagnostics.png) **Diagnostics** |
 
-*Screenshots of the 0.7.0 interface, taken in the app's built-in preview mode, which fills the
+*Screenshots of the 0.12.0 interface, taken in the app's built-in preview mode, which fills the
 pages with sample values (no engine or headphones attached), at a 1280 x 800 window.*
 
 ## Install
@@ -68,7 +68,7 @@ Sony model connected over Bluetooth; see [docs/compatibility.md](docs/compatibil
 
 **Soundstage EQ, processing and room** ([dsp-and-room.md](docs/dsp-and-room.md))
 
-- Soundstage EQ: up to 16 parametric bands or a 10-band graphic EQ, presets and your own, import and export, a live spectrum analyser (separate from the headphones' own EQ)
+- Soundstage EQ: up to 16 parametric bands or a 10-band graphic EQ, presets and your own, import and export, a live spectrum analyser (separate from the headphones' own EQ), and a note saying why when the EQ cannot be heard
 - Compressor, look-ahead limiter, loudness levelling (approximate), bass management, crossfeed, stereo width, balance, mono; a safety limiter always guards against clipping
 - Room acoustics: Classic (the built-in room amount), Studio, Living room, Cinema, Concert hall, Small room, Large room, Neutral or Custom, with A/B compare
 - Your own room recordings (impulse responses, WAV, up to 10 s)
@@ -90,6 +90,7 @@ Sony model connected over Bluetooth; see [docs/compatibility.md](docs/compatibil
 
 - Recovers by itself when the headphones, the virtual device or Windows audio go away and come back
 - Any 16, 24 or 32-bit device at any sample rate, with explicit channel mapping
+- Says so when a surround capture device is only getting stereo
 - Delay modes Lowest / Balanced / Safest; the queue grows after dropouts and shrinks back when stable; custom sizes
 - Soundstage's own delay on Lowest: an estimated 30 ms before Bluetooth adds its own
 - Diagnostics page: real processing times, CPU share, queue levels, dropouts, clipping, device and error history, a troubleshooting helper and a report you can review and save
@@ -105,7 +106,7 @@ Sony model connected over Bluetooth; see [docs/compatibility.md](docs/compatibil
 - A feature table for each model: WH-1000XM6 supported; WH-1000XM5 and WH-1000XM4 controls marked "not verified" and off unless you turn on *Allow unverified controls*
 - Presets per headphone; choosing between several paired headphones
 
-![Headphone controls](docs/screenshots/headphones.png)
+![Headphone controls, with unverified controls allowed](docs/screenshots/headphones.png)
 
 **Calibration** ([calibration.md](docs/calibration.md))
 
@@ -131,7 +132,9 @@ It helps you choose among the installed profiles; it does not create a personal 
   Calibration) and *System* (Diagnostics, Profiles, Settings). Every page shows live data
   from the engine; animations switch off when Windows is set to reduce motion.
 - Search across settings (`Ctrl+K`), `Ctrl+1`-`9` for sections, a first-run setup guide, a
-  sidebar that folds to icons on narrow windows.
+  sidebar that switches between full and icons only (by itself on narrow windows).
+- Hide the App mixer, Room acoustics, HRTF library or Calibration tab in **Settings → Sections**
+  if you don't use it; its settings are kept.
 - Custom title bar, tray icon with quick actions, close to tray, start with Windows, global
   hotkeys you can change (by default `Ctrl+Alt+S` spatial audio, `Ctrl+Alt+R` recentre,
   `Ctrl+Alt+N` noise cancelling or ambient), a single running copy, and an update check

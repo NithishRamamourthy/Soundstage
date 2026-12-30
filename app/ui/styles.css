@@ -330,7 +330,8 @@ select option { background: #11141a; }
 /* The open list, drawn by the page instead of Windows (WebView2 135+; older ones keep the native list). */
 @supports (appearance: base-select) {
   select, ::picker(select) { appearance: base-select; }
-  select { display: block; align-content: center; text-align: left; }   /* block, so long labels end in "…" */
+  /* block, so long labels end in "…"; clipped at the text, so they stay off the arrow where they do not */
+  select { display: block; align-content: center; text-align: left; overflow: clip; overflow-clip-margin: content-box; }
   select::picker-icon { display: none; }
   ::picker(select) {
     margin: 6px 0; padding: 5px; max-height: min(340px, 60vh); overflow-y: auto;
