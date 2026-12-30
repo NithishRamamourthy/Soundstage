@@ -67,6 +67,7 @@ body.spatial-on .a2 { opacity: .26; }
   position: relative; z-index: 3; height: 44px;
   display: flex; align-items: center; gap: 12px; padding-left: 18px;
 }
+.menu-btn { flex: none; border: 0; background: none; }   /* centred over the sidebar's icons */
 .brand { display: flex; align-items: center; gap: 10px; flex: 1; height: 100%; }
 .brand-logo { width: 22px; height: 22px; }
 .brand-name { font: 600 13px var(--font-display); letter-spacing: .02em; color: var(--text-2); }
@@ -103,7 +104,7 @@ body.spatial-on .a2 { opacity: .26; }
 }
 .nav-scroll {
   position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
-  padding: 2px 2px 6px; margin: 0 -2px; scrollbar-width: thin;
+  padding: 2px 2px 6px; margin: 0 -2px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .14) transparent;
 }
 .nav-scroll::-webkit-scrollbar { width: 6px; }
 .nav-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .08); border-radius: 6px; }
@@ -148,8 +149,6 @@ body.spatial-on .a2 { opacity: .26; }
 .status-chip[data-kind="error"] .dot { background: var(--bad); box-shadow: 0 0 10px var(--bad); }
 .foot-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .version { font-size: 11.5px; color: var(--text-3); padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.collapse-btn { width: 28px; height: 28px; flex: none; }
-.collapse-btn svg { transition: transform .35s var(--spring); }
 
 /* Collapsed to icons: narrow windows, or by choice. */
 .sidebar.collapsed { width: 70px; padding-left: 9px; padding-right: 9px; }
@@ -159,8 +158,7 @@ body.spatial-on .a2 { opacity: .26; }
 .sidebar.collapsed .nav-group + .nav-group { margin-top: var(--s2); }
 .sidebar.collapsed .status-chip { justify-content: center; padding: 10px 0; }
 .sidebar.collapsed #statusText { display: none; }
-.sidebar.collapsed .foot-row { justify-content: center; }
-.sidebar.collapsed .collapse-btn svg { transform: rotate(180deg); }
+.sidebar.collapsed .foot-row { display: none; }
 
 .content { flex: 1; position: relative; overflow: hidden; }
 .page {
@@ -187,7 +185,8 @@ h2 { font: 600 15px var(--font-display); margin: 0; }
 .feature-grid > .row:nth-child(-n+2) { border-top: 0; padding-top: 4px; }
 #switches { display: contents; }
 .settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.settings-grid .about { grid-column: 1 / -1; }
+.settings-grid .about, #sectionsCard { grid-column: 1 / -1; }
+#sectionsCard .hint { margin-bottom: 12px; }
 .settings-grid > .card:first-child { grid-row: span 2; }
 .settings-grid { align-items: start; }
 .settings-grid > .card:first-child { align-self: stretch; }
@@ -328,6 +327,26 @@ select {
 select:hover { border-color: rgba(255, 255, 255, .22); }
 select:focus-visible { border-color: var(--accent-2); }
 select option { background: #11141a; }
+/* The open list, drawn by the page instead of Windows (WebView2 135+; older ones keep the native list). */
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  /* block, so long labels end in "…"; clipped at the text, so they stay off the arrow where they do not */
+  select { display: block; align-content: center; text-align: left; overflow: clip; overflow-clip-margin: content-box; }
+  select::picker-icon { display: none; }
+  ::picker(select) {
+    margin: 6px 0; padding: 5px; max-height: min(340px, 60vh); overflow-y: auto;
+    border-radius: 12px; border: 1px solid var(--line-hi); background: #11141a; color: var(--text);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, .55); font-size: 13px; scrollbar-width: thin; scrollbar-color: var(--line-hi) transparent;
+  }
+  select option { padding: 8px 10px; border-radius: 8px; background: none; cursor: pointer; outline: none; }
+  select option:hover, select option:focus-visible { background: var(--panel-hi); }
+  select option:focus-visible { box-shadow: inset 0 0 0 1px var(--accent-2); }
+  select option:checked { background: rgba(96, 165, 250, .16); }
+  select option:disabled { color: var(--text-3); cursor: default; }
+  select option::checkmark { order: 1; margin-left: auto; color: var(--accent-1); }
+  select optgroup { font-size: 11.5px; font-weight: 600; color: var(--text-3); }
+  select optgroup option { font-size: 13px; font-weight: 400; color: var(--text); }
+}
 .select-wrap.compact select { height: 32px; width: auto; min-width: 140px; font-size: 13px; }
 .hint { color: var(--text-2); font-size: 12.5px; margin: 0; }
 .layout-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }

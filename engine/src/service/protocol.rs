@@ -589,7 +589,9 @@ fn spec(cmd: &str) -> Option<Spec> {
             ("autoAmbient", Bool, false),
         ],
         "hp.setNoiseMode" => &[("mode", Str, true)],
-        "hp.eqPreset" | "hp.priority" | "hp.autoPowerOff" | "hp.volume" => &[("value", Num, true)],
+        "hp.eqPreset" | "hp.priority" | "hp.autoPowerOff" | "hp.volume" | "hp.noiseButton"
+        | "hp.voiceAssistant" => &[("value", Num, true)],
+        "hp.listeningMode" => &[("mode", Str, true), ("roomSize", Num, false)],
         "hp.eqBands" => &[("steps", Ints, true)],
         "hp.speakToChat" | "hp.dsee" | "hp.pauseWhenRemoved" => &[("on", Bool, true)],
         "hp.switch" => &[("slot", Num, true), ("on", Bool, true)],
@@ -797,6 +799,13 @@ pub fn check_args(cmd: &str, args: &Map<String, Value>) -> Result<(), CmdError> 
                 }
             }
         }
+        "hp.listeningMode" => {
+            if !s("mode").is_some_and(|m| matches!(m, "standard" | "backgroundMusic" | "cinema")) {
+                return Err(CmdError::invalid(
+                    "\"mode\" must be \"standard\", \"backgroundMusic\" or \"cinema\".",
+                ));
+            }
+        }
         "calib.answer" => {
             if let Some(d) = s("distanceBin") {
                 if !matches!(d, "near" | "far") {
@@ -940,6 +949,8 @@ mod tests {
         .is_ok());
         assert!(check_args("hp.noise", &args(json!({"mode": "loud"}))).is_err());
         assert!(check_args("hp.switch", &args(json!({"slot": 209}))).is_err());
+        assert!(check_args("hp.listeningMode", &args(json!({"mode": "cinema"}))).is_ok());
+        assert!(check_args("hp.listeningMode", &args(json!({"mode": "game"}))).is_err());
         // hrtf commands name the profile "profileId" so a numeric request id does not clash
         assert!(check_args(
             "hrtf.export",

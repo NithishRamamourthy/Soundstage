@@ -55,8 +55,14 @@ does not upgrade an unverified feature.
 | Auto power off, connection priority, volume | Supported | Not verified | Not verified | Not verified |
 | Named switches (incl. multipoint, touch panel) | Supported | Not verified | Not verified | Not verified |
 | Head tracking sensor (HID, not the control channel) | Supported | Supported (upstream tracker docs; detected at runtime) | Not verified (no sensor documented here) | Not verified |
+| Listening mode, noise control button, voice assistant | Not verified | Not verified | Not verified | Not verified |
 | Power off | Supported | Not verified | Not verified | Not verified |
 | Firmware update | Not supported | Not supported | Not supported | Not supported |
+
+Listening mode, the noise control button and the voice assistant follow the same published
+tables, but stay unverified even on the WH-1000XM6: switching background music on while a
+voice assistant is set restarts that model, so the engine asks the headset right before and
+sends nothing unless it says the mode is allowed. Only the Rust engine has them.
 
 "Supported" is still *hardware testing pending*: it means implemented with layout evidence,
 not tested on a device in this cycle.
@@ -100,7 +106,7 @@ ready, no headset in the event, model "unknown") the page behaves as before and 
 refusal explains itself. Controls map to features as the gate does: noise card
 (`noiseControl`), equaliser (`eqPresets` and `equalizer`), speak-to-chat, DSEE, pause when
 taken off, device switches (`namedSwitches`), volume, connection priority, automatic power
-off and power off.
+off, listening mode, noise control button, voice assistant and power off.
 
 Model detection (`models::identify`): the model string the headset reports wins; otherwise
 the Bluetooth name. Spaces, hyphens, underscores and case are ignored, so "LE_WH-1000XM5" and

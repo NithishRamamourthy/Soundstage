@@ -13,7 +13,7 @@ use crate::hal::capabilities::{self, Capability};
 use crate::hal::models::{self, Feature, Model};
 use crate::hal::presets::{self, DevicesConfig, PresetValues, Step};
 use crate::hal::registry::{self, Candidate, Selection};
-use crate::hal::{DeviceCallbacks, DeviceSnapshot, HeadphoneDevice, NoiseMode};
+use crate::hal::{DeviceCallbacks, DeviceSnapshot, HeadphoneDevice, ListeningMode, NoiseMode};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
@@ -116,6 +116,18 @@ fn headphones_json(status: &str, s: &DeviceSnapshot, fallback_name: &str) -> Val
             (Some(n), Some(on)) => Some(json!({ "slot": w.slot as i32, "name": n, "on": on })),
             _ => None,
         }).collect::<Vec<_>>(),
+        "listening": s.listening.as_ref().map(|l| json!({
+            "mode": l.mode.code(),
+            "roomSize": l.room_size,
+            "backgroundMusic": l.background_music,
+            "cinema": l.cinema,
+        })),
+        "noiseButton": s.noise_button,
+        "voiceAssistant": s.voice_assistant.as_ref().map(|v| json!({
+            "value": v.value,
+            "available": v.available,
+            "options": v.options.iter().map(|(v, n)| json!({ "value": v, "name": n })).collect::<Vec<_>>(),
+        })),
     })
 }
 
@@ -400,6 +412,20 @@ impl HeadphonesService {
                 if (0xD1..=0xD4).contains(&slot) {
                     self.act(feature, move |d| d.set_switch(slot as u8, on));
                 }
+            }
+            "hp.listeningMode" => {
+                let room = a.num("roomSize").map(|v| v.round() as i32);
+                if let Some(mode) = ListeningMode::from_code(a.str("mode").as_deref()) {
+                    self.act(feature, move |d| d.set_listening_mode(mode, room));
+                }
+            }
+            "hp.noiseButton" => {
+                let v = a.int_or("value", 0);
+                self.act(feature, move |d| d.set_noise_button(v));
+            }
+            "hp.voiceAssistant" => {
+                let v = a.int_or("value", 0);
+                self.act(feature, move |d| d.set_voice_assistant(v));
             }
             // The app asks the user to confirm before it sends this.
             "hp.powerOff" => self.act(feature, |d| d.power_off()),
@@ -706,6 +732,7 @@ mod tests {
                     on: None,
                 },
             ],
+            ..Default::default()
         };
         let got = headphones_json("Connected", &snapshot_of(&st), "Sony headphones");
         let expected = json!({
@@ -733,6 +760,9 @@ mod tests {
             "autoPowerOffOptions": [0x11, 0x10],
             "volume": -1,
             "switches": [{ "slot": 0xD1, "name": "Connect to 2 devices at once", "on": true }],
+            "listening": null,
+            "noiseButton": null,
+            "voiceAssistant": null,
         });
         assert_eq!(got, expected);
         let unknown_codec = headphones_json(

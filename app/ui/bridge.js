@@ -129,7 +129,7 @@ window.Bridge = (() => {
     isLfe: [false, false, false, true, false, false, false, false],
   };
   const state = {
-    version: "0.11.0", engine: "rust", engineState: "Idle", recovering: false,
+    version: "0.12.0", engine: "rust", engineState: "Idle", recovering: false,
     isOn: false, isRunning: false, testing: false, directCompare: false, isFixing: false,
     trackerMissing: false, statusText: "Off", statusKind: "idle", error: null, devices,
     outputId: "hp", sourceId: "steam", sourceLayoutText: "Set to 7.1 surround.", canSetUpSurround: false,
@@ -220,7 +220,9 @@ window.Bridge = (() => {
     eq: { supported: true, preset: 160, bands: [8, 7, 6, 5, 6, 6, 7, 8, 9, 7], centre: 6,
       presets: [{ value: 0, name: "Off" }, { value: 48, name: "Heavy" }, { value: 49, name: "Clear" }, { value: 50, name: "Hard" }, { value: 51, name: "Soft" }, { value: 160, name: "Custom" }] },
     speakToChat: false, dsee: true, pauseWhenRemoved: true, priority: 0, autoPowerOff: 16, autoPowerOffOptions: [16, 17], volume: 14,
-    switches: [{ slot: 209, name: "Touch sensor control panel", on: true }, { slot: 210, name: "Connect to 2 devices at once", on: false }],
+    switches: [{ slot: 209, name: "Touch sensor control panel", on: true }, { slot: 210, name: "Connect to 2 devices at once", on: false }, { slot: 211, name: "Hear your own voice on calls", on: true }],
+    listening: { mode: "standard", roomSize: 1, backgroundMusic: true, cinema: true }, noiseButton: 2,
+    voiceAssistant: { value: 255, available: true, options: [{ value: 48, name: "Phone's own assistant" }, { value: 49, name: "Google Assistant" }, { value: 52, name: "Sony Voice Control" }, { value: 255, name: "None" }] },
   };
   const capabilities = ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "profiles.auto", "headphones",
     "audio.diagnostics", "audio.recovery", "audio.buffering", "audio.formats", "tracking.diagnostics", "tracking.config",
@@ -409,11 +411,13 @@ window.Bridge = (() => {
       case "hp.eqPreset": hp.eq.preset = m.value; emitHp(); break;
       case "hp.eqBands": hp.eq.bands = m.steps; hp.eq.preset = 160; emitHp(); break;
       case "hp.volume": hp.volume = m.value; emitHp(); break;
+      case "hp.listeningMode": Object.assign(hp.listening, { mode: m.mode, roomSize: m.roomSize }); emitHp(); break;
+      case "hp.voiceAssistant": hp.voiceAssistant.value = m.value; hp.listening.backgroundMusic = m.value < 49 || m.value > 52; emitHp(); break;
       case "hp.powerOff": hp.connected = false; hp.status = "Headphones disconnected."; emitHp(); break;
       case "hp.connect": hp.connected = true; hp.status = "Connected"; emitHp(); break;
       default:
         if (m.cmd.startsWith("hp.")) {
-          const key = { "hp.speakToChat": "speakToChat", "hp.dsee": "dsee", "hp.pauseWhenRemoved": "pauseWhenRemoved", "hp.priority": "priority", "hp.autoPowerOff": "autoPowerOff" }[m.cmd];
+          const key = { "hp.speakToChat": "speakToChat", "hp.dsee": "dsee", "hp.pauseWhenRemoved": "pauseWhenRemoved", "hp.priority": "priority", "hp.autoPowerOff": "autoPowerOff", "hp.noiseButton": "noiseButton" }[m.cmd];
           if (key) hp[key] = "on" in m ? m.on : m.value;
           emitHp();
         }

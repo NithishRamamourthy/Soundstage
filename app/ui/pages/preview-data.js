@@ -374,7 +374,8 @@
     ["dsee", "DSEE upscaling"], ["speakToChat", "Speak-to-chat"], ["pauseWhenRemoved", "Pause when taken off"],
     ["autoPowerOff", "Automatic power off"], ["connectionPriority", "Connection quality priority"], ["volume", "Headphone volume"],
     ["namedSwitches", "Device switches"], ["multipoint", "Multipoint (2 devices)"], ["touchControls", "Touch controls"],
-    ["headTracking", "Head tracking sensor", true], ["powerOff", "Power off"], ["firmwareUpdate", "Firmware update"],
+    ["headTracking", "Head tracking sensor", true], ["listeningMode", "Listening mode"], ["noiseButton", "Noise control button"],
+    ["voiceAssistant", "Voice assistant"], ["powerOff", "Power off"], ["firmwareUpdate", "Firmware update"],
   ];
   const COMMAND_FEATURE = (window.HpAccess && window.HpAccess.COMMAND_FEATURE) || {};
   const model = B.previewModel || "WH-1000XM6";
@@ -382,6 +383,7 @@
   const devicesState = { allowUnverified: !!B.previewAllowUnverified, connected: true, selection: "auto" };
   function tableEntry(id) {
     if (id === "firmwareUpdate") return ["unsupported", "Not implemented: no documented, safe firmware update protocol is known. Update with Sony's own app."];
+    if (inTable && ["listeningMode", "noiseButton", "voiceAssistant"].includes(id)) return ["unverified", "Not verified on this model"];
     if (model === "WH-1000XM6") return ["supported", "Written and checked against this model's published protocol tables."];
     if (model === "WH-1000XM5" && id === "headTracking") return ["supported", "The ported sony-head-tracker documents its axis convention as correct for the WH-1000XM5 and later; detected at runtime."];
     if (inTable) return ["unverified", "Not verified on this model"];

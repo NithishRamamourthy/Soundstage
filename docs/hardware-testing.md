@@ -57,6 +57,7 @@ for any failure.
 | C5 | Power off from the app. | Confirmation asked; headphones power off. |
 | C6 | Turn the headphones off and on again during playback (and walk out of range and back). | Rust engine: status shows "Reconnecting…", Windows output stays on the virtual device, and audio and controls resume by themselves soon after the headphones reconnect; if they stay away for more than 2 minutes, the Windows output is restored and audio still resumes when they return. Classic engine: Spatial audio stops, the Windows output is restored, and it resumes within about 5-10 s of reconnecting (it gives up after 3 failed attempts, so note if it does). Note the time to resume (the Rust engine shows it under Diagnostics). |
 | C7 | Repeat C6 with the headphones connected to a phone as well (multipoint). | Note behaviour; multipoint switching is not implemented. |
+| C8 | Allow unverified controls. Change the listening mode and its room, the [NC/AMB] button setting and the voice assistant. Then set Sony Voice Control and try Background music. | Each takes effect and matches Sony's app; Background music is greyed out while the assistant is set, and the headphones never restart. |
 
 ### D. Windows audio device changes
 

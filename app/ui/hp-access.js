@@ -23,6 +23,7 @@ window.HpAccess = (() => {
     "hp.eqPreset": "eqPresets", "hp.eqBands": "equalizer", "hp.speakToChat": "speakToChat", "hp.dsee": "dsee",
     "hp.pauseWhenRemoved": "pauseWhenRemoved", "hp.priority": "connectionPriority", "hp.autoPowerOff": "autoPowerOff",
     "hp.volume": "volume", "hp.switch": "namedSwitches", "hp.powerOff": "powerOff",
+    "hp.listeningMode": "listeningMode", "hp.noiseButton": "noiseButton", "hp.voiceAssistant": "voiceAssistant",
   };
 
   const NORMAL = Object.freeze({ state: "normal", reason: "", model: "" });
@@ -60,6 +61,30 @@ window.HpAccess = (() => {
   function tipText(a) {
     if (a.state === "unverified") return "Not verified on the " + (a.model || "connected model") + ". Sent because you allowed unverified controls on the Devices page; it may do nothing or behave differently.";
     return a.reason || hintText(a);
+  }
+
+  /** The listening mode and voice assistant choices for the `headphones` event, or null for
+   *  each the headset did not report. A listening mode the headset does not allow now, and an
+   *  assistant while a listening mode is on, are disabled: the engine refuses them too. */
+  function moreControls(hp) {
+    const l = hp.listening, v = hp.voiceAssistant;
+    let listening = null, assistants = null;
+    if (l) {
+      const modes = [{ value: "standard", label: "Standard" }];
+      for (const [value, label] of [["backgroundMusic", "Background music"], ["cinema", "Cinema"]]) {
+        if (typeof l[value] === "boolean") modes.push({ value, label, disabled: !l[value] && l.mode !== value });
+      }
+      const off = modes.filter((m) => m.disabled).map((m) => m.label);
+      listening = { modes, hint: off.length
+        ? "The headphones do not allow " + off.join(" or ") + " right now. This happens on calls, with a voice assistant set, or while another listening mode is on."
+        : "Done by the headphones, on top of what Soundstage does. Their equaliser is off in modes other than Standard." };
+    }
+    if (v) {
+      const busy = !!l && l.mode !== "standard";
+      assistants = v.options.map((o) => ({ value: o.value, label: o.name, disabled: o.value !== v.value && (!v.available || (busy && o.value !== 0xFF)) }));
+      if (!assistants.some((o) => o.value === v.value)) assistants.push({ value: v.value, label: "Set on another device", disabled: true });
+    }
+    return { listening, assistants };
   }
 
   // Headphones that are not a supported Sony model still play everything; only the headset's
@@ -105,5 +130,5 @@ window.HpAccess = (() => {
     return out && out.kind === "speakers" ? "This output is a speaker, and spatial audio is made for headphones. Soundstage switches to headphones when they connect, unless you have picked an output here." : "";
   }
 
-  return { forFeature, combine, hintText, tipText, COMMAND_FEATURE, WORKS, NEEDS_SONY, audioOnlyName, noTracker, trackingNote, trackerText, headphonesFirst, outputHint };
+  return { forFeature, combine, moreControls, hintText, tipText, COMMAND_FEATURE, WORKS, NEEDS_SONY, audioOnlyName, noTracker, trackingNote, trackerText, headphonesFirst, outputHint };
 })();

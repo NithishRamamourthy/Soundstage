@@ -50,7 +50,7 @@
       }
       for (const it of items) {
         const o = document.createElement("option");
-        o.value = it.value; o.textContent = it.label;
+        o.value = it.value; o.textContent = it.label; o.disabled = !!it.disabled;
         select.appendChild(o);
       }
     }
@@ -474,9 +474,21 @@
     return "Captured packet " + ms(L.captureMs) + " + queue " + ms(L.queueMs) + " + Windows buffer " + ms(L.outputBufferMs) +
       " + processing " + ms(L.processingMs) + " + renderer " + ms(L.renderMs) + " = " + ms(L.totalMs) + "." + tail;
   }
+  // A surround layout fed with sound at the front left and right only, for 5 seconds.
+  let stereoSince = 0;
+  function stereoOnly(s) {
+    const names = state && state.layout ? state.layout.names : [];
+    const p = s.peaks || [];
+    const heard = (i) => p[i] > 1e-4;   // -80 dBFS
+    if (!s.running || state.testing || names.length <= 2 || p.length !== names.length ||
+      names.some((n, i) => n !== "FL" && n !== "FR" && heard(i))) { stereoSince = 0; return false; }
+    if (!stereoSince && p.some((_, i) => heard(i))) stereoSince = performance.now();
+    return stereoSince > 0 && performance.now() - stereoSince > 5000;
+  }
   function renderStatus(s) {
     lastStatus = s;
     Stage.setStatus(s);
+    $("stereoNote").hidden = !stereoOnly(s);
     if (++statusTick % 6) return;   // text at about 5 Hz is plenty
     text("yawText", Math.round(s.yaw) + "°");
     text("pitchText", Math.round(s.pitch) + "°");
@@ -559,6 +571,10 @@
   for (const el of $$("[data-hp]")) el.onchange = () => hpSend("hp." + el.dataset.hp, { on: el.checked });
   $("priority").onchange = (e) => hpSend("hp.priority", { value: +e.target.value });
   $("autoPowerOff").onchange = (e) => hpSend("hp.autoPowerOff", { value: +e.target.value });
+  const sendListening = () => hpSend("hp.listeningMode", { mode: $("listeningMode").value, roomSize: +$("listeningRoom").value });
+  $("listeningMode").onchange = $("listeningRoom").onchange = sendListening;
+  $("noiseButton").onchange = (e) => hpSend("hp.noiseButton", { value: +e.target.value });
+  $("voiceAssistant").onchange = (e) => hpSend("hp.voiceAssistant", { value: +e.target.value });
   const sendVolumeSoon = debounce((v) => hpSend("hp.volume", { value: v }), 150);
   $("volume").oninput = (e) => { markBusy(e.target); paintSlider(e.target); text("volumeText", e.target.value); sendVolumeSoon(+e.target.value); };
 
@@ -575,6 +591,7 @@
   const TEN = ["31", "63", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
   const SIX = ["Bass", "400", "1k", "2.5k", "6.3k", "16k"];
   const APO = { 0: "After 5 minutes", 4: "After 15 minutes", 1: "After 30 minutes", 2: "After 1 hour", 3: "After 3 hours", 16: "When taken off", 17: "Never" };
+  const NOISE_BUTTON = { 1: "Noise cancelling, ambient, off", 2: "Noise cancelling, ambient", 3: "Noise cancelling, off", 4: "Ambient, off" };
 
   // Equaliser bands are custom vertical sliders (role="slider"; arrow keys, Home and End
   // work; double-click resets a band to flat).
@@ -761,7 +778,24 @@
       const codes = [0, 4, 1, 2, 3, 16, 17].filter((c) => !h.autoPowerOffOptions.length || h.autoPowerOffOptions.includes(c) || c === h.autoPowerOff);
       fillSelect($("autoPowerOff"), codes.map((c) => ({ value: c, label: APO[c] })), h.autoPowerOff);
     }
-    $("systemCard").hidden = h.volume < 0 && h.priority < 0 && h.autoPowerOff < 0;
+    const more = A.moreControls(h);
+    $("listeningRow").hidden = !more.listening;
+    if (more.listening) {
+      fillSelect($("listeningMode"), more.listening.modes, h.listening.mode);
+      $("listeningRoomRow").hidden = h.listening.mode !== "backgroundMusic";
+      $("listeningRoom").value = String(h.listening.roomSize);
+      text("listeningHint", more.listening.hint);
+    }
+    $("noiseButtonRow").hidden = !h.noiseButton;
+    if (h.noiseButton) {
+      const known = Object.keys(NOISE_BUTTON).map((c) => ({ value: +c, label: NOISE_BUTTON[c] }));
+      if (!NOISE_BUTTON[h.noiseButton]) known.push({ value: h.noiseButton, label: "Set in Sony's app", disabled: true });
+      fillSelect($("noiseButton"), known, h.noiseButton);
+    }
+    $("voiceAssistantRow").hidden = !more.assistants;
+    if (more.assistants) fillSelect($("voiceAssistant"), more.assistants, h.voiceAssistant.value);
+    $("moreRow").hidden = !more.listening && !h.noiseButton && !more.assistants;
+    $("systemCard").hidden = h.volume < 0 && h.priority < 0 && h.autoPowerOff < 0 && $("moreRow").hidden;
     applyAccess();
   }
 
@@ -784,6 +818,8 @@
     { key: "volume", features: ["volume"], el: () => $("volumeRow"), hint: "append", controls: () => [$("volume")], mark: (el) => firstIn(el, ".row-title") },
     { key: "priority", features: ["connectionPriority"], el: () => $("priorityRow"), hint: "after", controls: () => [$("priority")], mark: (el) => firstIn(el, ".field-label") },
     { key: "autoPowerOff", features: ["autoPowerOff"], el: () => $("autoPowerOffRow"), hint: "after", controls: () => [$("autoPowerOff")], mark: (el) => firstIn(el, ".field-label") },
+    { key: "more", features: ["listeningMode", "noiseButton", "voiceAssistant"], el: () => $("moreRow"), hint: "append",
+      controls: (el) => $$("select", el), mark: (el) => $$(".field-label", el).filter((l) => !l.closest("#listeningRoomRow")) },
     { key: "powerOff", features: ["powerOff"], el: () => $("btnPowerOff"), hint: () => document.querySelector("#hpBody .device-info"), ownsHidden: true,
       controls: () => [$("btnPowerOff")], mark: () => document.querySelector("#hpBody .device-info .chips"), markText: "Power off not verified" },
   ];
@@ -846,7 +882,7 @@
       else el.after(hint);
       controls.forEach((c) => lockControl(c, hint.id, A.tipText(a)));
     } else if (a.state === "unverified") {
-      const targets = g.key === "switches" ? $$(".row-title", el) : [g.mark(el)];
+      const targets = g.key === "switches" ? $$(".row-title", el) : [].concat(g.mark(el));
       for (const t of targets.filter(Boolean)) {
         t.append(Shell.h("span", { class: "tag warn hp-unverified-mark", "data-group": g.key, tabindex: "0", role: "note", "data-tip": A.tipText(a), "aria-label": A.tipText(a), text: g.markText || "not verified" }));
       }
