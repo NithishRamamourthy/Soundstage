@@ -131,8 +131,11 @@
     const btnRecentre = h("button", { class: "btn small", type: "button", "data-search": "trk-recentre" }, "Recentre");
     const liveSrc = h("p", { class: "note" });
     btnRecentre.onclick = () => api.request("recenter").then(() => api.toast("Front set to where you face.")).catch((e) => api.toast("Recentre: " + errText(e), "error"));
+    const unavailable = h("div", { class: "callout", role: "note", hidden: true });
+    const untracked = () => window.HpAccess.noTracker(api.last("headphones"), tracking, status);
     const liveCard = h("div", { class: "card trk-live", style: "--i:0", "data-search": "trk-live" },
       h("div", { class: "card-head" }, h("h2", { text: "Live" }), stateTag, deviceLine, btnRecentre),
+      unavailable,
       h("div", { class: "trk-live-body" },
         h("div", { class: "trk-canvas-wrap" }, canvas),
         h("div", { class: "trk-gauges" }, gYaw.el, gPitch.el, gRoll.el)),
@@ -190,7 +193,7 @@
       h("div", { class: "trk-toggles", "data-search": "trk-axes" }, tPitch.row, tRoll.row, tInvY.row, tInvP.row, tInvR.row));
     const setCard = h("div", { class: "card", style: "--i:3", "data-search": "trk-settings" },
       h("div", { class: "card-head" }, h("h2", { text: "Settings" }), btnReset),
-      h("div", { class: "row" }, h("div", { class: "row-text" }, h("div", { class: "row-title", text: "Head tracking" }), h("div", { class: "row-sub", text: "Driven by the headphones' own motion sensor." })), h("label", { class: "switch" }, swTracking, h("span"))),
+      h("div", { class: "row" }, h("div", { class: "row-text" }, h("div", { class: "row-title", text: "Head tracking" }), h("div", { class: "row-sub", text: "Driven by the headphones' own motion sensor. Needs a supported Sony model." })), h("label", { class: "switch" }, swTracking, h("span"))),
       h("div", { class: "row" }, h("div", { class: "row-text" }, h("div", { class: "row-title", text: "Auto recentre" }), h("div", { class: "row-sub", text: "Front slowly follows where you face." })), h("label", { class: "switch" }, swAuto, h("span"))),
       h("div", { class: "row column", "data-search": "trk-prediction" }, h("div", { class: "row-line" }, h("div", { class: "row-title", text: "Motion prediction" }), predictionText), prediction),
       cfgNote, cfgBox);
@@ -271,11 +274,14 @@
       const t = tracking;
       const st = state && state.settings;
       const offBySetting = st && st.tracking === false;
-      const S = t && STATES[t.state];
+      const without = untracked();
+      unavailable.hidden = !without;
+      set(unavailable, without ? window.HpAccess.trackingNote(without) : "");
+      const S = without ? ["Not available", ""] : t && STATES[t.state];
       stateTag.className = "tag " + (offBySetting ? "" : S ? S[1] : "");
       set(stateTag, offBySetting ? "Turned off" : S ? S[0] : t && t.state ? t.state : api.has("tracking.diagnostics") ? "Waiting" : "Not reported");
       set(deviceLine, t && t.device ? t.device : "");
-      btnRecentre.disabled = !(state && state.isRunning);
+      btnRecentre.disabled = !(state && state.isRunning) || !!without;
 
       // Orientations.
       oriBody.innerHTML = "";
@@ -349,7 +355,7 @@
       if (!w || !hgt) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, hgt);
-      const active = !!(status && status.running);
+      const active = !!(status && status.running && status.tracked);
       // Floor ring and the front marker.
       ctx.save();
       ctx.strokeStyle = "rgba(255,255,255,0.08)";
@@ -394,7 +400,7 @@
       ctx.beginPath();
       ctx.moveTo(N[0][0], N[0][1]); ctx.lineTo(N[1][0], N[1][1]); ctx.lineTo(N[2][0], N[2][1]); ctx.closePath();
       ctx.moveTo(N[0][0], N[0][1]); ctx.lineTo(N[1][0], N[1][1]); ctx.lineTo(N[3][0], N[3][1]); ctx.closePath();
-      ctx.fillStyle = active && status.tracked ? A1 : active ? A2 : "rgba(255,255,255,0.3)";
+      ctx.fillStyle = active ? A1 : "rgba(255,255,255,0.3)";
       ctx.globalAlpha = 0.85;
       ctx.fill();
       ctx.globalAlpha = 1;
@@ -414,11 +420,11 @@
       draw();
       if (now - lastText > 120) {
         lastText = now;
-        const active = !!(status && status.running);
+        const running = !!(status && status.running), active = running && !!status.tracked;
         gYaw.set(active ? target.yaw : null, active);
         gPitch.set(active ? target.pitch : null, active);
         gRoll.set(active ? target.roll : null, active);
-        set(liveSrc, active ? "Angles the renderer received, " + (status.trackerRate >= 1 ? Math.round(status.trackerRate) + " tracker updates/s (measured)." : "no tracker data arriving.") : "Shown while spatial audio or the test sound runs.");
+        set(liveSrc, active ? "Angles the renderer received, " + Math.round(status.trackerRate) + " tracker updates/s (measured)." : running ? "No tracker data is arriving." : "Shown while spatial audio or the test sound runs.");
       }
       raf = requestAnimationFrame(frame);
     }
@@ -426,6 +432,7 @@
     // --------------------------------------------------------------- wiring
     api.on("state", (st) => { const was = state && state.isRunning; state = st; renderSettings(); renderTracking(); if (st.isRunning !== was) snapshot(); });
     api.on("tracking", (t) => { tracking = t; renderTracking(); });
+    api.on("headphones", renderTracking);
     api.on("status", onStatus);
     api.on("engineInfo", () => { renderSettings(); snapshot(); });
     function snapshot() {

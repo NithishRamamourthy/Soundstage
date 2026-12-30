@@ -20,6 +20,8 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+const BLUETOOTH_OFF: &str = "Bluetooth is off or not available on this PC. Turn it on in Windows Settings, or use wired headphones.";
+
 type Work = Box<dyn FnOnce(&Inner) + Send>;
 
 /// The connected headset and the paired device it was found as.
@@ -46,6 +48,10 @@ struct Inner {
     config: Mutex<DevicesConfig>,
     /// The paired devices found last.
     candidates: Mutex<Vec<Candidate>>,
+    /// The connected audio device found last that no backend exists for.
+    audio_only: Mutex<Option<String>>,
+    /// The `headphones` and `devices` events sent last, so the poll repeats nothing.
+    sent: Mutex<(Value, Value)>,
     /// Low-battery alert state and the device it belongs to.
     alerts: Mutex<(Option<String>, BatteryAlerts)>,
     /// Whether the head tracker streams from a sensor (None while audio is off).
@@ -132,6 +138,8 @@ impl HeadphonesService {
                 queue: Mutex::new(None),
                 config: Mutex::new(config),
                 candidates: Mutex::new(Vec::new()),
+                audio_only: Mutex::new(None),
+                sent: Mutex::new((Value::Null, Value::Null)),
                 alerts: Mutex::new((None, alerts)),
                 head_tracking: Mutex::new(None),
             }),
@@ -195,7 +203,10 @@ impl HeadphonesService {
     /// Lists the paired devices a backend exists for (Windows Bluetooth records; quick, no
     /// radio traffic) and remembers them.
     pub fn discover(&self) -> Vec<Candidate> {
-        let list = registry::candidates(&crate::bt::paired_devices());
+        let paired = crate::bt::paired_devices();
+        let list = registry::candidates(&paired);
+        *lock(&self.inner.audio_only) =
+            registry::audio_only(&paired).filter(|_| crate::bt::radio_available());
         *lock(&self.inner.candidates) = list.clone();
         list
     }
@@ -217,7 +228,9 @@ impl HeadphonesService {
             let set_status = |s: String| *lock(&inner.status) = s;
             let list = me.discover();
             let selection = Selection::from_setting(lock(&inner.config).selected.as_deref());
-            match registry::choose(&list, &selection) {
+            let audio_only = lock(&inner.audio_only).clone();
+            match registry::choose(&list, &selection, audio_only.as_deref()) {
+                Err(_) if !crate::bt::radio_available() => set_status(BLUETOOTH_OFF.into()),
                 Err(why) => set_status(why),
                 Ok(found) => {
                     let (m1, m2) = (me.clone(), me.clone());
@@ -231,6 +244,15 @@ impl HeadphonesService {
                     };
                     match crate::hal::connect(found, callbacks) {
                         Ok(device) => {
+                            let s = device.snapshot();
+                            log(&format!(
+                                "headphones: controls connected ({}, firmware {}); answered: battery {}, noise control {}, equaliser {}",
+                                s.model.as_deref().unwrap_or("model not reported"),
+                                s.firmware.as_deref().unwrap_or("not reported"),
+                                s.battery.is_some(),
+                                s.noise.supported,
+                                s.eq.supported
+                            ));
                             let mut alerts = lock(&inner.alerts);
                             if alerts.0.as_deref() != Some(found.id.as_str()) {
                                 alerts.0 = Some(found.id.clone());
@@ -243,12 +265,22 @@ impl HeadphonesService {
                             });
                             set_status("Connected".into());
                         }
-                        Err(e) => set_status(format!("{}: {}", found.name, first_line(&e))),
+                        Err(e) => {
+                            let status = format!("{}: {}", found.name, first_line(&e));
+                            // Tried again every 5 s: log a reason once.
+                            if *lock(&inner.status) != status {
+                                log(&format!("headphones: {}", status));
+                            }
+                            set_status(status);
+                        }
                     }
                 }
             }
             inner.connecting.store(false, Ordering::SeqCst);
-            me.emit_state();
+            let now = (me.headphones_event(), me.devices_json());
+            if *lock(&inner.sent) != now {
+                me.emit_state();
+            }
         });
     }
 
@@ -293,7 +325,12 @@ impl HeadphonesService {
         let cmd = a.cmd();
         let feature = capabilities::feature_of_command(&cmd);
         match cmd.as_str() {
-            "hp.connect" => self.try_connect(),
+            "hp.connect" => {
+                self.try_connect();
+                // The user asked: answer even when nothing changed.
+                let me = self.clone();
+                self.queue(move |_| me.emit_state());
+            }
             "hp.noise" => {
                 let mode = NoiseMode::from_code(a.str("mode").as_deref());
                 let level = a.int_or("ambientLevel", 10);
@@ -370,23 +407,29 @@ impl HeadphonesService {
         }
     }
 
-    pub fn emit_state(&self) {
+    /// The `headphones` event's data.
+    fn headphones_event(&self) -> Value {
         let active = lock(&self.inner.device).clone();
         let status = lock(&self.inner.status).clone();
-        let Some(active) = active else {
-            emit(
-                "headphones",
-                json!({ "connected": false, "connecting": self.inner.connecting.load(Ordering::SeqCst), "status": status }),
-            );
-            self.emit_devices();
-            return;
-        };
-        let s = active.device.snapshot();
-        emit(
-            "headphones",
-            headphones_json(&status, &s, active.device.fallback_name()),
-        );
-        self.check_battery(&active, &s);
+        match active {
+            Some(a) => headphones_json(&status, &a.device.snapshot(), a.device.fallback_name()),
+            None => json!({
+                "connected": false,
+                "connecting": self.inner.connecting.load(Ordering::SeqCst),
+                "status": status,
+                "audioOnly": *lock(&self.inner.audio_only),
+            }),
+        }
+    }
+
+    pub fn emit_state(&self) {
+        let event = self.headphones_event();
+        emit("headphones", event.clone());
+        lock(&self.inner.sent).0 = event;
+        let active = lock(&self.inner.device).clone();
+        if let Some(active) = active {
+            self.check_battery(&active, &active.device.snapshot());
+        }
         self.emit_devices();
     }
 
@@ -586,6 +629,7 @@ impl HeadphonesService {
             "selection": selection.code(),
             "devices": list,
             "connected": active.is_some(),
+            "audioOnly": lock(&self.inner.audio_only).clone().filter(|_| active.is_none()),
             "connecting": self.inner.connecting.load(Ordering::SeqCst),
             "status": status,
             "current": current,
@@ -601,7 +645,9 @@ impl HeadphonesService {
     }
 
     pub fn emit_devices(&self) {
-        emit("devices", self.devices_json());
+        let event = self.devices_json();
+        emit("devices", event.clone());
+        lock(&self.inner.sent).1 = event;
     }
 
     pub fn shutdown(&self) {

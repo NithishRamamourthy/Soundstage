@@ -1,6 +1,7 @@
 // Headphones page: how each control should look on the connected model, from the capability
 // table the Rust engine publishes in its `devices` event (docs/hardware-abstraction.md).
 // Pure functions only (no DOM), so tools/test-ui-pages.js can test them; app.js applies them.
+// Also what every page says about headphones that are not a supported Sony model.
 //
 //   normal      supported on this model, or nothing is known (classic engine, engine not
 //               ready, model not identified): the page behaves as before.
@@ -61,5 +62,48 @@ window.HpAccess = (() => {
     return a.reason || hintText(a);
   }
 
-  return { forFeature, combine, hintText, tipText, COMMAND_FEATURE };
+  // Headphones that are not a supported Sony model still play everything; only the headset's
+  // own controls and head tracking are missing. The engines name them in the `headphones`
+  // event's `audioOnly` (absent from older engines).
+  const WORKS = "Spatial audio, ear profiles, Soundstage EQ, room acoustics and the app mixer work with any headphones.";
+  const NEEDS_SONY = "Head tracking and headset controls need a supported Sony model.";
+
+  /** The name of the connected headphones Soundstage can only play to, or "". */
+  function audioOnlyName(hp) {
+    return hp && !hp.connected && typeof hp.audioOnly === "string" ? hp.audioOnly.trim() : "";
+  }
+
+  /** The same name while no head tracker sends anything (`tracking` and `status` are the
+   *  latest events or null), else "": a sensor that does stream is never talked away. */
+  function noTracker(hp, tracking, status) {
+    if (status && status.trackerRate >= 1) return "";
+    if (tracking && ["Connecting", "Streaming", "Stalled"].includes(tracking.state)) return "";
+    return audioOnlyName(hp);
+  }
+
+  function trackingNote(name) {
+    return "Head tracking is not available with \u201c" + name + "\u201d: it needs a supported Sony model. The speakers turn with your head; everything else works.";
+  }
+
+  /** The Fix tracker banner's text. */
+  function trackerText(blocked) {
+    return blocked
+      ? "Windows could not start your headphones\u2019 motion sensor. This happens each time they are paired. Fix tracker repairs it, with one administrator prompt."
+      : "No head-tracking data is arriving. Head tracking needs a supported Sony model; with one, Windows sometimes leaves the motion sensor switched off after a restart.";
+  }
+
+  /** Playback devices for a headphones selector: headphones and headsets first, virtual
+   *  devices last, otherwise as the engine lists them (an older engine sends no kind). */
+  function headphonesFirst(devices) {
+    const rank = (d) => ({ headphones: 0, headset: 1, virtual: 3 }[d.kind] ?? 2);
+    return devices.slice().sort((a, b) => rank(a) - rank(b));
+  }
+
+  /** The line under the headphones selector when the output in use is a speaker. */
+  function outputHint(devices, outputId) {
+    const out = devices.find((d) => d.id === outputId);
+    return out && out.kind === "speakers" ? "This output is a speaker, and spatial audio is made for headphones. Soundstage switches to headphones when they connect, unless you have picked an output here." : "";
+  }
+
+  return { forFeature, combine, hintText, tipText, COMMAND_FEATURE, WORKS, NEEDS_SONY, audioOnlyName, noTracker, trackingNote, trackerText, headphonesFirst, outputHint };
 })();

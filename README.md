@@ -1,13 +1,13 @@
 # Soundstage
 
-Head-tracked spatial audio for Windows 11, built for Sony headphones that expose the
-Android Head Tracker sensor (developed on the WH-1000XM6), with a full control panel for the
-headphones, a Soundstage EQ and room acoustics, a per-app mixer, a listening test that helps
-pick your ear profile, and live diagnostics.
+Spatial audio for Windows 11 with any headphones, with a Soundstage EQ and room acoustics, a
+per-app mixer, a listening test that helps pick your ear profile, and live diagnostics. Sony
+headphones that expose the Android Head Tracker sensor (developed on the WH-1000XM6) add head
+tracking and a full control panel for the headphones.
 
 Windows has no head-tracked spatial audio of its own. Soundstage captures what
-your apps play, places it on virtual speakers around you, and keeps those
-speakers fixed in the room as you turn your head.
+your apps play and places it on virtual speakers around you. With head tracking, those
+speakers stay fixed in the room as you turn your head; without it they turn with you.
 
 > Unofficial. Not affiliated with, endorsed by, or supported by Sony.
 
@@ -45,9 +45,9 @@ and the `ear-profiles` folder next to it.
 [Virtual Audio Driver](https://github.com/VirtualDrivers/Virtual-Audio-Driver) or *Steam Streaming Speakers* (installed with Steam). Full steps:
 [docs/installation.md](docs/installation.md).
 
-Requirements: Windows 11 x64, a Bluetooth-connected Sony headphone (head tracking needs one
-that exposes the head-tracker sensor; see [docs/compatibility.md](docs/compatibility.md)),
-and a virtual playback device.
+Requirements: Windows 11 x64, headphones that Windows plays to (any make, Bluetooth, USB or
+wired) and a virtual playback device. Head tracking and the headset controls need a supported
+Sony model connected over Bluetooth; see [docs/compatibility.md](docs/compatibility.md).
 
 ## Features
 
@@ -136,7 +136,7 @@ It helps you choose among the installed profiles; it does not create a personal 
 
 ## Using it
 
-1. Pair and connect the headphones.
+1. Connect the headphones.
 2. In Soundstage, choose your headphones and the virtual device to capture (the setup guide
    on first start walks you through it).
 3. Leave **Switch the Windows output for me** on, or make the virtual device the Windows
@@ -146,7 +146,7 @@ It helps you choose among the installed profiles; it does not create a personal 
    the listening test on the **Calibration** page.
 
 For real surround positions in games and films, set the virtual device to 5.1 or 7.1 with
-**Set up surround**. If the head position does not move, press **Fix tracker** (one
+**Set up surround**. If the head position does not move with a supported Sony model, press **Fix tracker** (one
 administrator prompt). More in [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## How it works

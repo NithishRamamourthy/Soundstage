@@ -167,9 +167,11 @@
 
     // Head tracking.
     if (s) {
+      const untracked = window.HpAccess.noTracker(hp, t, st);
       if (s.settings && s.settings.tracking === false) add("tracking", "info", "Head tracking is off", "Turn it on under Head tracking.", [act.go("tracking", "Open head tracking")]);
+      else if (untracked) add("tracking", "info", "Head tracking is not available with these headphones", window.HpAccess.trackingNote(untracked));
       else if (s.trackerMissing) add("tracking", "warn", "No head-tracking data is arriving", "Windows sometimes leaves the motion sensor switched off after a restart.", [act.fixTracker]);
-      if (t && t.state && !(s.settings && s.settings.tracking === false)) {
+      if (t && t.state && !untracked && !(s.settings && s.settings.tracking === false)) {
         const m = t.measured || {};
         if (t.state === "Unavailable") add("tracking", "info", "No head tracker on this system", "The engine has no head tracker support here.");
         else if (t.state === "Searching" || t.state === "Disconnected") add("tracking", "warn", t.state === "Searching" ? "Looking for the head-tracking sensor" : "The head-tracking sensor was lost", "Head tracking needs headphones that expose the head-tracker sensor (docs/compatibility.md).");
@@ -187,7 +189,9 @@
 
     // Headphones and Bluetooth.
     if (hp) {
-      if (!hp.connected) add("bluetooth", "warn", hp.connecting ? "Connecting to the headphones' controls" : "Headphone controls not connected", (hp.status || "") + " Audio still plays through Windows; only the controls need this link.", [act.connect]);
+      const audioOnly = window.HpAccess.audioOnlyName(hp);
+      if (audioOnly) add("bluetooth", "info", audioOnly + " is connected for sound", window.HpAccess.WORKS + " " + window.HpAccess.NEEDS_SONY);
+      else if (!hp.connected) add("bluetooth", "warn", hp.connecting ? "Connecting to the headphones' controls" : "Headphone controls not connected", (hp.status || "") + " Audio still plays through Windows; only the controls need this link.", [act.connect]);
       else {
         if (num(hp.battery) && hp.battery >= 0 && hp.battery <= 15) add("bluetooth", "warn", "Battery at " + hp.battery + "%", hp.charging ? "Charging." : "Charge them soon.");
         if (!out.bluetooth.length) add("bluetooth", "ok", "Connected to " + (hp.model || "the headphones"), [hp.codec ? "Codec " + hp.codec : null, num(hp.battery) && hp.battery >= 0 ? "battery " + hp.battery + "%" : null].filter(Boolean).join(", ") + (hp.codec ? " (as reported by the headphones)." : ""));
@@ -252,12 +256,13 @@
       statusText: s.statusText, statusKind: s.statusKind, error: s.error, trackerMissing: s.trackerMissing,
       noVirtualDevice: s.noVirtualDevice, canSetUpSurround: s.canSetUpSurround, sourceLayoutText: s.sourceLayoutText,
       outputId: s.outputId, sourceId: s.sourceId, layout: s.layout,
-      devices: Array.isArray(s.devices) ? s.devices.map((d) => ({ id: d.id, name: d.name, channels: d.channels, maxChannels: d.maxChannels, sampleRate: d.sampleRate })) : null,
+      devices: Array.isArray(s.devices) ? s.devices.map((d) => ({ id: d.id, name: d.name, kind: d.kind, channels: d.channels, maxChannels: d.maxChannels, sampleRate: d.sampleRate })) : null,
       earProfiles: Array.isArray(s.earProfiles) ? s.earProfiles.map((p) => p.id) : null,
       settings: s.settings, spatial: s.spatial,
     } : null;
-    const hp = ctx.hp ? (({ connected, connecting, model, firmware, codec, battery, charging, noise, eq, speakToChat, dsee, pauseWhenRemoved, volume }) =>
-      ({ connected, connecting, model, firmware, codec, battery, charging, noise, eq: eq ? { supported: eq.supported, preset: eq.preset, bands: eq.bands } : undefined, speakToChat, dsee, pauseWhenRemoved, volume }))(ctx.hp) : null;
+    const hp = ctx.hp ? (({ connected, connecting, audioOnly, model, firmware, codec, battery, charging, noise, eq, speakToChat, dsee, pauseWhenRemoved, volume }) =>
+      // Under "name", so it is left out like the other device names.
+      ({ connected, connecting, audioOnly: audioOnly ? { name: audioOnly } : null, model, firmware, codec, battery, charging, noise, eq: eq ? { supported: eq.supported, preset: eq.preset, bands: eq.bands } : undefined, speakToChat, dsee, pauseWhenRemoved, volume }))(ctx.hp) : null;
     const info = ctx.info ? Object.assign({}, ctx.info) : null;
     if (info) delete info.client;
     const findings = troubleshoot(ctx, ACT_STUB);

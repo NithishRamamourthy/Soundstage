@@ -20,6 +20,10 @@ sealed class AppService
 
     List<AudioDeviceInfo> _devices = new();
     AudioDeviceInfo? _output, _source;
+    // The output the user picked in this run: connecting headphones do not replace it.
+    string? _pickedOutput;
+    // The device ids the last poll saw, to notice devices that come and go.
+    string? _seenIds;
     bool _isOn, _testing, _directCompare, _isFixing, _refreshing, _trackerMissing;
     string? _error;
     string _statusText = "Off", _statusKind = "idle";
@@ -80,7 +84,7 @@ sealed class AppService
         _statusTimer.Change(0, 33);
         _textTimer.Change(200, 200);
         _resumeTimer.Change(4000, 4000);
-        // This engine has no device notifications: the Windows output is polled while it matters.
+        // This engine has no device notifications: devices and the Windows output are polled.
         _outputTimer.Change(500, 500);
         if (_settings.SpatialOn && _output != null && _source != null) SetSpatial(true);
         EmitState();
@@ -420,18 +424,25 @@ sealed class AppService
     {
         int channelsBefore = _source?.Channels ?? 0;
         string? sourceBefore = _source?.Id;
-        string? outId = _output?.Id ?? _settings.OutputId;
+        string? outputBefore = _output?.Id;
         string? srcId = _source?.Id ?? _settings.SourceId;
+        var idsBefore = _devices.Select(d => d.Id).ToHashSet();
         _devices = found;
 
-        _output = found.FirstOrDefault(d => d.Id == outId)
-            ?? found.FirstOrDefault(d => d.Name.Contains("WH-1000X", StringComparison.OrdinalIgnoreCase))
-            ?? found.FirstOrDefault(d => d.Name.Contains("WF-1000X", StringComparison.OrdinalIgnoreCase));
+        _output = OutputChoice.Choose(found, _settings.OutputId, _pickedOutput, outputBefore, srcId, idsBefore);
         _source = found.FirstOrDefault(d => d.Id == srcId && d.Id != _output?.Id)
             ?? found.FirstOrDefault(d => d.Name.Contains("Steam Streaming Speakers", StringComparison.OrdinalIgnoreCase))
             ?? found.FirstOrDefault(d => d.Name.Contains("Virtual Audio Driver", StringComparison.OrdinalIgnoreCase));
 
-        if (!_engine.IsRunning) UpdateIdleStatus();
+        if (_output != null && _output.Id != outputBefore && (_isOn || _testing))
+        {
+            Protocol.Log("Output : now playing on " + _output.Name);
+            if (_isOn && _settings.AutoSwitchOutput && OutputChoice.IsWorn(_output) && !idsBefore.Contains(_output.Id)
+                && _outputWatch.Adopt(_outputClock.ElapsedMilliseconds, _output.Id, EngineHost.GetDefaultOutputId()))
+                EmitOutputChanged("cleared", null, "switchedBack");
+            RestartIfRunning();   // also points Windows back at the capture device
+        }
+        else if (!_engine.IsRunning) UpdateIdleStatus();
         // The capture device was reconfigured (say stereo -> 7.1): pick up the new layout.
         else if (!_testing && _source?.Id == sourceBefore && (_source?.Channels ?? 0) != channelsBefore)
             RestartIfRunning();
@@ -441,10 +452,12 @@ sealed class AppService
     void SelectOutput(string? id)
     {
         var device = _devices.FirstOrDefault(d => d.Id == id);
-        if (device == null || device.Id == _output?.Id) return;
+        if (device == null) return;
+        // Picking the output already in use still makes it the user's choice.
+        _pickedOutput = device.Id;
+        if (_settings.OutputId != device.Id) { _settings.OutputId = device.Id; _settings.Save(); }
+        if (device.Id == _output?.Id) return;
         _output = device;
-        _settings.OutputId = device.Id;
-        _settings.Save();
         RestartIfRunning();
         if (!_engine.IsRunning) UpdateIdleStatus();
         EmitState();
@@ -617,9 +630,9 @@ sealed class AppService
 
     /// <summary>Points Windows at the capture device. <paramref name="switchBack"/>: the user
     /// pressed "Switch back", so the output Windows moved to is not remembered (they turned it
-    /// down) and the one from before spatial audio stays the one to restore. On a start, an
-    /// output the user kept in this session, or one a showing notice asks about, is left
-    /// alone, so a restart never decides for them. Same rules as the Rust engine
+    /// down) and the one from before spatial audio stays the one to restore. On a start, after
+    /// the user kept an output in this session, or while a notice asks about the one in use, it is
+    /// left alone, so a restart never decides for them. Same rules as the Rust engine
     /// (output_route.rs remember_for).</summary>
     void RouteOutputToSource(bool switchBack = false)
     {
@@ -627,23 +640,24 @@ sealed class AppService
         if (!_settings.AutoSwitchOutput || source == null) return;
         string? current = EngineHost.GetDefaultOutputId();
         if (current == source) { _routedOutput = source; return; }
-        if (!switchBack && current != null && (current == _outputWatch.Kept || current == _outputWatch.Shown)) return;
+        if (!switchBack && current != null && (_outputWatch.Kept != null || current == _outputWatch.Shown)) return;
         // Our own earlier switch (the capture device changed while on) is not the user's choice.
         if (!switchBack && current != null && current != _routedOutput) { _settings.PreviousOutputId = current; _settings.Save(); }
         if (EngineHost.SetDefaultOutput(source)) _routedOutput = source;
     }
 
     /// <summary>If Windows is still pointed at the capture device, send it back to what it
-    /// played to before Soundstage switched it, or to the headphones if that is gone. A
-    /// switch made earlier is undone even if the setting has been turned off since.</summary>
+    /// played to before Soundstage switched it, or to the headphones if that is gone, or to
+    /// any real device rather than leave it on a capture device nobody reads. A switch made earlier is undone even if the setting has been turned off since.</summary>
     void RestoreOutput()
     {
         string? source = _source?.Id ?? _settings.SourceId;
         string? ours = _routedOutput ?? (_settings.AutoSwitchOutput ? source : null);
         _routedOutput = null;
         if (ours == null || EngineHost.GetDefaultOutputId() != ours) return;
-        foreach (string? id in new[] { _settings.PreviousOutputId, _output?.Id ?? _settings.OutputId })
-            if (id != null && id != ours && id != source && EngineHost.SetDefaultOutput(id)) return;
+        var present = EngineHost.OutputIds();
+        foreach (string? id in new[] { _settings.PreviousOutputId, _output?.Id, _settings.OutputId }.Concat(_devices.Where(d => !LooksVirtual(d) && !d.Name.Contains("Steam Streaming")).Select(d => d.Id)))
+            if (id != null && id != ours && id != source && present?.Contains(id) != false && EngineHost.SetDefaultOutput(id)) return;
     }
 
     // ------------------------------------------------------ Windows output notice
@@ -655,10 +669,16 @@ sealed class AppService
     /// <summary>The capture device Soundstage routed Windows to, while a notice may apply.</summary>
     string? OutputRoutedNow() => _isOn && !_testing && _settings.AutoSwitchOutput ? _routedOutput : null;
 
-    /// <summary>Twice a second: looks at the Windows output while Soundstage routes it.
-    /// Never switches anything; it shows or takes down the notice.</summary>
+    /// <summary>Twice a second: lists the devices again when one came or went, and looks at
+    /// the Windows output while Soundstage routes it. It shows or takes down the notice, and
+    /// switches only when Windows moved to headphones that just connected.</summary>
     void OutputWatchTick()
     {
+        if (!_refreshing && EngineHost.OutputIds() is { } present && string.Join('|', present) is var ids && ids != _seenIds)
+        {
+            _seenIds = ids;
+            RefreshDevices(force: false);
+        }
         string? routed = OutputRoutedNow();
         string? current = routed == null ? null : EngineHost.GetDefaultOutputId();
         switch (_outputWatch.Observe(_outputClock.ElapsedMilliseconds, current, routed))
@@ -674,6 +694,10 @@ sealed class AppService
             case OutputSeen.Hide:
                 EmitOutputChanged("cleared", null, routed == null ? "stopped" : "back");
                 EmitState();
+                break;
+            case OutputSeen.SwitchBack:
+                Protocol.Log("Output : Windows moved to the headphones that connected; pointing it back at the capture device");
+                RouteOutputToSource();
                 break;
         }
     }
@@ -770,12 +794,8 @@ sealed class AppService
     void UpdateRunningStatus()
     {
         if (!_engine.IsRunning) { if (_trackerMissing) { _trackerMissing = false; EmitState(); } return; }
-        bool missing = _settings.Tracking && _engine.TrackerRate < 1 && _sinceStart.Elapsed.TotalSeconds > 3;
-        string text, kind = "ok";
-        if (_testing) text = "Playing test sound";
-        else if (missing) { text = "On · no head tracking"; kind = "warn"; }
-        else if (!_settings.Tracking) text = "On · head tracking off";
-        else text = "On · head tracking active";
+        string text = EngineHost.RunningStatus(_testing, _settings.Tracking, _engine.TrackerRate, _sinceStart.Elapsed.TotalSeconds, out bool missing);
+        string kind = missing && !_testing ? "warn" : "ok";
         if (text != _statusText || kind != _statusKind || missing != _trackerMissing)
         {
             _trackerMissing = missing;
@@ -831,7 +851,7 @@ sealed class AppService
             statusText = _statusText,
             statusKind = _statusKind,
             error = _error,
-            devices = _devices.Select(d => new { id = d.Id, name = d.Name, channels = d.Channels, maxChannels = d.MaxChannels, sampleRate = d.SampleRate }),
+            devices = _devices.Select(d => new { id = d.Id, name = d.Name, channels = d.Channels, maxChannels = d.MaxChannels, sampleRate = d.SampleRate, kind = d.Kind }),
             outputId = _output?.Id,
             sourceId = src?.Id,
             sourceLayoutText = SourceLayoutText(src),
@@ -880,10 +900,7 @@ sealed class AppService
             : $"Set to {now}.";
     }
 
-    static readonly string[] VirtualNames = { "Steam Streaming Speakers", "Virtual Audio Driver", "Voicemeeter", "Virtual" };
-
-    static bool LooksVirtual(AudioDeviceInfo? s) =>
-        s != null && VirtualNames.Any(n => s.Name.Contains(n, StringComparison.OrdinalIgnoreCase));
+    static bool LooksVirtual(AudioDeviceInfo? s) => OutputChoice.LooksVirtual(s?.Name);
 
     string SourceHint(AudioDeviceInfo? s) => s == null
         ? "Pick a virtual audio device to capture. Apps play to it and Soundstage sends the spatial mix to your headphones."

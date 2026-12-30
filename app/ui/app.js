@@ -349,12 +349,24 @@
   // The hero line names the user's own shortcuts (Settings > Keyboard shortcuts).
   function renderHeroSub(s) {
     const toggleKeys = Shell.shortcutLabel("toggleSpatial"), recentreKeys = Shell.shortcutLabel("recenter");
+    const tracks = s.settings.tracking && !s.trackerMissing && !A.noTracker(hp, null, lastStatus);
     text("heroSub", s.testing
-      ? "Turn your head: the sound should stay where it is."
-      : s.isOn ? "Your apps play around you." + (recentreKeys ? " " + recentreKeys + " recentres." : "")
+      ? (tracks ? "Turn your head: the sound should stay where it is." : "Listen for where each sound comes from.")
+      : s.isOn ? "Your apps play around you." + (recentreKeys && tracks ? " " + recentreKeys + " recentres." : "")
         : "Turn it on" + (toggleKeys ? ", or press " + toggleKeys + " anywhere." : "."));
   }
   document.addEventListener("soundstage:shortcuts", () => { if (state) renderHeroSub(state); });
+
+  // Headphones without a tracker Soundstage knows: no Fix tracker, no Recentre, no warning.
+  function renderNoTracker(s) {
+    const name = A.noTracker(hp, null, lastStatus);
+    $("trackerBanner").hidden = !s.trackerMissing || !!name;
+    text("trackerBannerText", A.trackerText(s.trackerBlocked));
+    $("btnRecenter").disabled = !s.isRunning || !!name;
+    $("statusChip").dataset.kind = name && s.trackerMissing && s.statusKind === "warn" ? "ok" : s.statusKind;
+    text("trackingSub", name ? A.trackingNote(name) : "Driven by the headphones' own motion sensor. Needs a supported Sony model.");
+    renderHeroSub(s);
+  }
 
   function renderState(s) {
     state = s;
@@ -365,28 +377,25 @@
     power.setAttribute("aria-pressed", String(on));
     power.classList.toggle("starting", on && !running);
     text("heroTitle", s.testing ? "Playing the test sound" : on ? (running ? "Spatial audio is on" : "Starting spatial audio…") : "Spatial audio is off");
-    renderHeroSub(s);
-    $("btnRecenter").disabled = !running;
+    renderNoTracker(s);
     $("btnTest").disabled = !s.outputId;
     $("btnTest").classList.toggle("on", s.testing);
     text("testLabel", s.testing ? "Stop test sound" : "Play test sound");
     setChecked($("directCompare"), s.directCompare);
 
-    const chip = $("statusChip");
-    chip.dataset.kind = s.statusKind;
     text("statusText", s.statusText);
     text("versionText", "Version " + s.version);
     text("aboutVersion", s.version);
 
     $("errorBanner").hidden = !s.error;
     if (s.error) text("errorText", s.error);
-    $("trackerBanner").hidden = !s.trackerMissing;
     if (outputBanner) outputBanner.update(s);
     $("btnFixTracker").disabled = s.isFixing;
     text("btnFixTracker", s.isFixing ? "Fixing…" : "Fix tracker");
 
     const devs = s.devices.map((d) => ({ value: d.id, label: d.name }));
-    fillSelect($("outputSelect"), devs, s.outputId, "Choose your headphones");
+    fillSelect($("outputSelect"), A.headphonesFirst(s.devices).map((d) => ({ value: d.id, label: d.name })), s.outputId, "Choose your headphones");
+    text("outputHint", A.outputHint(s.devices, s.outputId));
     fillSelect($("sourceSelect"), devs.filter((d) => d.value !== s.outputId), s.sourceId, "Choose a virtual device");
     text("sourceHint", s.sourceHint);
     text("layoutText", s.sourceLayoutText);
@@ -478,7 +487,7 @@
       text("trackerText", "—"); text("bufferText", "—"); text("dropoutText", "—"); text("delayText", "—");
       return;
     }
-    text("trackerText", s.trackerRate >= 1 ? Math.round(s.trackerRate) + " updates/s" : "No data");
+    text("trackerText", s.trackerRate >= 1 ? Math.round(s.trackerRate) + " updates/s" : A.noTracker(hp, null, s) ? "Not available" : "No data");
     const delay = s.latencyMs > 0 ? s.latencyMs : s.bufferMs;
     text("bufferText", "about " + Math.round(delay) + " ms");
     text("delayText", "about " + Math.round(delay) + " ms");
@@ -514,6 +523,7 @@
 
   const hpSend = (cmd, extra = {}) => B.send({ cmd, ...extra });
   $("btnConnect").onclick = () => hpSend("hp.connect");
+  $("btnHpSpatial").onclick = () => Shell.navigate("spatial");
 
   function sendNoise(mode) {
     hpSend("hp.noise", {
@@ -673,9 +683,16 @@
     hp = h;
     $("hpEmpty").hidden = h.connected;
     $("hpBody").hidden = !h.connected;
-    text("hpStatus", h.connecting ? "Connecting…" : h.status);
+    const audioOnly = A.audioOnlyName(h);
+    text("hpStatus", audioOnly ? audioOnly + " is connected for sound" : h.connecting ? "Connecting…" : h.status);
+    text("hpEmptyHint", A.WORKS + " " + A.NEEDS_SONY);
+    document.querySelector("#hpEmpty .radar").classList.toggle("found", !!audioOnly);
     $("btnConnect").disabled = h.connecting;
-    $("hpChip").hidden = !h.connected;
+    $("btnConnect").hidden = !!audioOnly;
+    $("btnHpSpatial").hidden = !audioOnly;
+    $("hpChip").hidden = !h.connected && !audioOnly;
+    if (audioOnly) text("hpChipText", audioOnly);
+    if (state) renderNoTracker(state);
     if (!h.connected) return;
 
     text("hpChipText", h.model + (h.battery >= 0 ? " · " + h.battery + "%" : ""));
@@ -887,6 +904,7 @@
   $$(".slider").forEach(paintSlider);
   B.snapshot().then((snap) => {
     if (snap && snap.forcedClassic) forcedClassic = true;
+    if (snap && snap.down) toast(snap.down.message, "error");
     if (snap && snap.state) renderState(snap.state);
     if (snap && snap.headphones) renderHeadphones(snap.headphones);
   }).catch(() => {});

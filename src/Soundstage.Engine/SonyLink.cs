@@ -82,7 +82,7 @@ namespace Soundstage.Engine
             {
                 int err = WSAGetLastError();
                 closesocket(s);
-                return "Could not open the control channel (socket error " + err + ").";
+                return "Could not open the control channel (Windows error " + err + "). Close Sony's app on your phone, or turn the headphones off and on.";
             }
             int timeout = 3000;
             setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, ref timeout, 4);

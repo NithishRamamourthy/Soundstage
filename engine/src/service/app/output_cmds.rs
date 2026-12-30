@@ -62,11 +62,24 @@ impl AppService {
         }
         self.output_check = false;
         let current = wasapi::default_render_id();
-        let seen = self.output_watch.observe(
-            self.output_clock_ms(),
-            current.as_deref(),
-            routed.as_deref(),
-        );
+        let now = self.output_clock_ms();
+        if self
+            .output_watch
+            .moved_by_connecting(now, current.as_deref())
+        {
+            log("output : Windows moved to the headphones that were just connected; pointing it back at the capture device");
+            // A slow device listing may have let the notice about them show already.
+            if self.output_watch.switched_back() {
+                self.emit_output_changed("cleared", None, "switchedBack");
+            }
+            self.route_output(Why::Start);
+            self.output_check = true; // if Windows refused, the notice says so
+            self.emit_state();
+            return;
+        }
+        let seen = self
+            .output_watch
+            .observe(now, current.as_deref(), routed.as_deref());
         match seen {
             Seen::Nothing => {}
             Seen::Show(id) => {
@@ -95,12 +108,12 @@ impl AppService {
         }
     }
 
-    /// True when Windows plays to the output the user kept in this session, or to the one a
+    /// True when the user kept an output in this session, or Windows plays to the one a
     /// showing notice asks about, so a restart (a setting changed, a device came back) must
     /// not move it back to the capture device: that is the user's decision.
     pub(super) fn output_left_to_user(&self, current: Option<&str>) -> bool {
         current.is_some()
-            && (self.output_watch.kept() == current || self.output_watch.shown() == current)
+            && (self.output_watch.kept().is_some() || self.output_watch.shown() == current)
     }
 
     pub(super) fn output_command(&mut self, a: &Args) -> Result<Value, CmdError> {
