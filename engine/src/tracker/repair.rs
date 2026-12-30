@@ -152,6 +152,7 @@ pub fn rebind_bluetooth_hid(log: &mut Vec<String>) -> i32 {
                     address: device.Address.Anonymous.ullLong,
                     name: from_wide(&device.szName),
                     connected: device.fConnected.as_bool(),
+                    class: device.ulClassofDevice,
                 };
                 if !pd.connected || !pd.looks_like_sony() {
                     continue;
@@ -220,12 +221,11 @@ pub fn rebind_bluetooth_hid(log: &mut Vec<String>) -> i32 {
     }
 }
 
-/// Binds a sensor node that failed to start to Windows' own HID driver. Returns 0 on
-/// success, 1 if Windows wants a restart, 2 unless exactly one such node exists, 4 or 5
-/// on failure.
-pub fn use_generic_hid_driver(log: &mut Vec<String>) -> i32 {
-    let mut matches = 0;
-    let mut hardware_id = String::new();
+/// Hardware ids of head-tracker sensors that failed to start. Windows gives the sensor its
+/// general sensor driver each time the headphones are paired, and that driver cannot start
+/// it (code 10). Needs no administrator rights.
+pub fn blocked_sensors() -> Vec<String> {
+    let mut found = Vec::new();
     for_each_present_device(|set, dev| unsafe {
         let mut status = CM_DEVNODE_STATUS_FLAGS(0);
         let mut problem = CM_PROB(0);
@@ -278,17 +278,24 @@ pub fn use_generic_hid_driver(log: &mut Vec<String>) -> i32 {
         {
             return true;
         }
-        matches += 1;
-        hardware_id = ids[0].clone();
+        found.push(ids[0].clone());
         true
     });
-    if matches != 1 {
+    found
+}
+
+/// Binds a sensor node that failed to start to Windows' own HID driver. Returns 0 on
+/// success, 1 if Windows wants a restart, 2 unless exactly one such node exists, 4 or 5
+/// on failure.
+pub fn use_generic_hid_driver(log: &mut Vec<String>) -> i32 {
+    let blocked = blocked_sensors();
+    let [hardware_id] = blocked.as_slice() else {
         log.push(format!(
             "Expected one sensor waiting for a driver, found {}.",
-            matches
+            blocked.len()
         ));
         return 2;
-    }
+    };
     let mut dir = [0u16; 260];
     let n = unsafe { GetWindowsDirectoryW(Some(&mut dir)) } as usize;
     let inf = format!(
@@ -296,7 +303,7 @@ pub fn use_generic_hid_driver(log: &mut Vec<String>) -> i32 {
         String::from_utf16_lossy(&dir[..n.min(dir.len())])
     );
     log.push(format!("Binding {} to {}", hardware_id, inf));
-    let (hw, inf_w) = (wide(&hardware_id), wide(&inf));
+    let (hw, inf_w) = (wide(hardware_id), wide(&inf));
     let mut reboot = windows::core::BOOL::default();
     let result = unsafe {
         UpdateDriverForPlugAndPlayDevicesW(
@@ -332,7 +339,12 @@ pub fn elevated_repair() -> i32 {
     if !super::hid::find_head_trackers().is_empty() {
         return 0;
     }
-    let rebind = rebind_bluetooth_hid(&mut log);
+    // A sensor that is there but failed to start only needs the driver.
+    let rebind = if blocked_sensors().is_empty() {
+        rebind_bluetooth_hid(&mut log)
+    } else {
+        0
+    };
     if rebind != 0 {
         for l in &log {
             eprintln!("{}", l);

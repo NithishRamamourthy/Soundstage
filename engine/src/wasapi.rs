@@ -3,6 +3,42 @@
 
 use crate::pcm::SampleFormat;
 
+/// What a playback device is, as far as Windows (or a virtual device's name) tells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DeviceKind {
+    Headphones,
+    Headset,
+    Speakers,
+    Virtual,
+    #[default]
+    Other,
+}
+
+impl DeviceKind {
+    /// From the device's name and its PKEY_AudioEndpoint_FormFactor (None if not reported).
+    pub fn of(name: &str, form_factor: Option<u32>) -> DeviceKind {
+        if looks_virtual_name(name) {
+            return DeviceKind::Virtual;
+        }
+        match form_factor {
+            Some(1) => DeviceKind::Speakers,
+            Some(3) => DeviceKind::Headphones,
+            Some(5) => DeviceKind::Headset,
+            _ => DeviceKind::Other,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            DeviceKind::Headphones => "headphones",
+            DeviceKind::Headset => "headset",
+            DeviceKind::Speakers => "speakers",
+            DeviceKind::Virtual => "virtual",
+            DeviceKind::Other => "other",
+        }
+    }
+}
+
 /// A playback device as the app lists it.
 #[derive(Clone, Debug, Default)]
 pub struct DeviceInfo {
@@ -14,6 +50,7 @@ pub struct DeviceInfo {
     pub channel_mask: u32,
     /// The most channels the driver accepts (8, 6 or 2; 0 if unknown).
     pub max_channels: usize,
+    pub kind: DeviceKind,
 }
 
 /// Names that mark a virtual playback device (nothing plays it out loud by itself). A guess
@@ -213,7 +250,7 @@ pub use imp::*;
 
 #[cfg(windows)]
 mod imp {
-    use super::{AudioError, DeviceInfo, WaveFormat};
+    use super::{AudioError, DeviceInfo, DeviceKind, WaveFormat};
     use crate::win::wide;
     use std::collections::HashMap;
     use std::ffi::c_void;
@@ -258,6 +295,10 @@ mod imp {
     const PKEY_PHYSICAL_SPEAKERS: PROPERTYKEY = PROPERTYKEY {
         fmtid: GUID::from_u128(0x1da5d803_d492_4edd_8c23_e0c0ffee7f0e),
         pid: 3,
+    };
+    const PKEY_FORM_FACTOR: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0x1da5d803_d492_4edd_8c23_e0c0ffee7f0e),
+        pid: 0,
     };
     const PCM_SUBFORMAT: GUID = GUID::from_u128(0x00000001_0000_0010_8000_00aa00389b71);
 
@@ -498,21 +539,17 @@ mod imp {
     /// Channel mask of the speakers the driver says the device has (0 if unknown).
     #[allow(dead_code)]
     pub fn physical_speakers(ep: &Endpoint) -> u32 {
+        u32_property(&ep.device, &PKEY_PHYSICAL_SPEAKERS).unwrap_or(0)
+    }
+
+    fn u32_property(dev: &IMMDevice, key: &PROPERTYKEY) -> Option<u32> {
         unsafe {
-            let Ok(store) = ep.device.OpenPropertyStore(STGM_READ) else {
-                return 0;
-            };
-            let Ok(mut pv) = store.GetValue(&PKEY_PHYSICAL_SPEAKERS) else {
-                return 0;
-            };
+            let store = dev.OpenPropertyStore(STGM_READ).ok()?;
+            let mut pv = store.GetValue(key).ok()?;
             let inner = &pv.Anonymous.Anonymous;
-            let mask = if inner.vt == VT_UI4 {
-                inner.Anonymous.ulVal
-            } else {
-                0
-            };
+            let value = (inner.vt == VT_UI4).then(|| inner.Anonymous.ulVal);
             let _ = PropVariantClear(&mut pv);
-            mask
+            value
         }
     }
 
@@ -527,6 +564,7 @@ mod imp {
             let mut info = DeviceInfo {
                 id: ep.id.clone(),
                 name: ep.name.clone(),
+                kind: DeviceKind::of(&ep.name, u32_property(&ep.device, &PKEY_FORM_FACTOR)),
                 ..Default::default()
             };
             if let Ok(f) = mix_format(&ep) {
@@ -688,6 +726,20 @@ mod tests {
             channel_mask: mask,
             is_float: float,
         }
+    }
+
+    #[test]
+    fn device_kinds_come_from_the_form_factor_but_virtual_names_win() {
+        let kind = |name, f| DeviceKind::of(name, f).name();
+        assert_eq!(kind("Headphones (Galaxy Buds3 Pro)", Some(3)), "headphones");
+        assert_eq!(kind("Headset (USB)", Some(5)), "headset");
+        assert_eq!(kind("Speakers (Realtek(R) Audio)", Some(1)), "speakers");
+        assert_eq!(kind("LG TV", Some(9)), "other");
+        assert_eq!(kind("Something", None), "other");
+        assert_eq!(
+            kind("Speakers (Steam Streaming Speakers)", Some(1)),
+            "virtual"
+        );
     }
 
     #[test]

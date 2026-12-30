@@ -161,7 +161,7 @@
 
     // Presets.
     const presetSel = h("select", { "aria-label": "EQ preset" });
-    presetSel.addEventListener("change", () => { if (presetSel.value && presetSel.value !== "\u0000custom") send({ eq: { preset: presetSel.value } }, true, true); });
+    presetSel.addEventListener("change", () => { if (presetSel.value && presetSel.value !== "\u0000custom") send({ eq: { preset: presetSel.value, enabled: true } }, true, true); });
     const saveName = h("input", { type: "text", class: "eqp-text", maxlength: "40", placeholder: "Preset name", "aria-label": "Name for the new preset" });
     const saveBtn = h("button", { class: "btn small", type: "button", onclick: () => savePreset() }, "Save current");
     const delBtn = h("button", { class: "btn small danger", type: "button", onclick: () => deletePreset() }, "Delete preset");
@@ -299,7 +299,7 @@
       if ("q" in p) p.q = clamp(round(p.q, 2), 0.1, 18);
       Object.assign(list[i], p);
       draftBands = list;
-      send({ eq: { bands: list, preset: "Custom" } }, now);
+      send({ eq: { bands: list, preset: "Custom", enabled: true } }, now);
       renderBands();
       dirty = true;
     }
@@ -324,7 +324,7 @@
       while (list.length < 10) list.push(0);
       list[i] = clamp(round(v, 1), -12, 12);
       draftGains = list;
-      send({ eq: { graphicGains: list, preset: "Custom" } }, now);
+      send({ eq: { graphicGains: list, preset: "Custom", enabled: true } }, now);
       renderGraphic();
       dirty = true;
     }

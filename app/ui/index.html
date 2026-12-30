@@ -140,7 +140,7 @@
         <div class="page-head">
           <div>
             <h1>Spatial audio</h1>
-            <p class="sub">Your apps, placed on speakers around you, held still as you turn your head.</p>
+            <p class="sub">Your apps, placed on speakers around you. With head tracking, they hold still as you turn your head.</p>
           </div>
         </div>
         <nav class="quick-links" id="spatialLinks" aria-label="More spatial audio settings" hidden></nav>
@@ -152,7 +152,7 @@
         </div>
         <div class="banner warn" id="trackerBanner" hidden>
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 15.8v.4"/></svg>
-          <span>No head-tracking data is arriving. Windows sometimes leaves the headphone's motion sensor switched off after a restart.</span>
+          <span id="trackerBannerText">No head-tracking data is arriving. Head tracking needs a supported Sony model; with one, Windows sometimes leaves the motion sensor switched off after a restart.</span>
           <button class="btn small" id="btnFixTracker">Fix tracker</button>
         </div>
 
@@ -208,6 +208,7 @@
               <span class="field-label">Headphones</span>
               <div class="select-wrap"><select id="outputSelect"></select></div>
             </label>
+            <p class="hint" id="outputHint"></p>
             <label class="field">
               <span class="field-label">Capture from</span>
               <div class="select-wrap"><select id="sourceSelect"></select></div>
@@ -290,7 +291,7 @@
           <div class="card" style="--i:4">
             <div class="card-head"><h2>Head tracking</h2></div>
             <div class="row">
-              <div class="row-text"><div class="row-title">Head tracking</div><div class="row-sub">Driven by the headphone's own motion sensor.</div></div>
+              <div class="row-text"><div class="row-title">Head tracking</div><div class="row-sub" id="trackingSub">Driven by the headphones' own motion sensor. Needs a supported Sony model.</div></div>
               <label class="switch"><input type="checkbox" data-setting="tracking"><span></span></label>
             </div>
             <div class="row">
@@ -310,7 +311,7 @@
         <div class="page-head">
           <div>
             <h1>Headphones</h1>
-            <p class="sub">The controls from your headphones' own app, on your PC.</p>
+            <p class="sub">The controls from your Sony headphones' own app, on your PC. Other headphones work for sound.</p>
           </div>
         </div>
 
@@ -319,8 +320,9 @@
             <svg viewBox="0 0 24 24"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4.5" height="6.5" rx="2"/><rect x="16.5" y="14" width="4.5" height="6.5" rx="2"/></svg>
           </div>
           <div class="empty-title" id="hpStatus">Looking for headphones…</div>
-          <p class="hint">Pair and connect your Sony headphones in Windows Bluetooth settings. Soundstage connects by itself when they appear.</p>
+          <p class="hint" id="hpEmptyHint"></p>
           <button class="btn primary" id="btnConnect">Try again now</button>
+          <button class="btn primary" id="btnHpSpatial" hidden>Open spatial audio</button>
         </div>
 
         <div class="grid hp-grid" id="hpBody" hidden>
@@ -496,7 +498,7 @@
             <img src="logo.svg" alt="" class="about-logo">
             <div>
               <div class="about-name">Soundstage <span id="aboutVersion"></span></div>
-              <p class="hint">Head-tracked spatial audio for Sony headphones. Unofficial: not affiliated with, endorsed by, or supported by Sony.</p>
+              <p class="hint">Spatial audio for any headphones, with head tracking and headset controls for supported Sony models. Unofficial: not affiliated with, endorsed by, or supported by Sony.</p>
               <p class="hint">Ear responses: MIT Media Lab KEMAR measurements (Gardner &amp; Martin, 1994). Head tracker: sony-head-tracker by Nicholas Slattery (MIT).</p>
             </div>
           </div>

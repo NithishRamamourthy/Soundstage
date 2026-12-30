@@ -16,6 +16,7 @@ const vm = require("vm");
 const ui = process.argv[2] || path.join(__dirname, "..", "app", "ui");
 const win = { SoundstagePages: {}, matchMedia: () => ({ matches: false }) };
 const ctxv = vm.createContext({ window: win, document: {}, navigator: {}, console, Proxy, Map, Set, JSON, Math, Date, Object, Array, String, Number });
+vm.runInContext(fs.readFileSync(path.join(ui, "hp-access.js"), "utf8"), ctxv);
 for (const f of ["diagnostics", "profiles", "hrtf"]) vm.runInContext(fs.readFileSync(path.join(ui, "pages", f + ".js"), "utf8"), ctxv);
 const D = win.SoundstagePages.diagnostics._test, P = win.SoundstagePages.profiles._test, H = win.SoundstagePages.hrtf._test;
 let fails = 0;
@@ -64,7 +65,6 @@ const mv = P.moveRule(w.rules, 1, -1);
 ok(mv[0].app === "discord.exe" && mv[1].app === "game.exe" && w.rules[0].app === "game.exe", "auto rule moved up without changing the original");
 ok(P.moveRule(w.rules, 0, -1)[0].app === "game.exe" && P.moveRule(w.rules, 1, 1)[1].app === "discord.exe", "auto rule moves stop at the ends");
 // Headphones page: which controls are normal, greyed out, marked or hidden (hp-access.js).
-vm.runInContext(fs.readFileSync(path.join(ui, "hp-access.js"), "utf8"), ctxv);
 const HA = win.HpAccess;
 const caps = (status) => [{ id: "noiseControl", status, reason: "Not verified on this model." }, { id: "volume", status: "supported", reason: "" }];
 const dev = (model, status, allow) => ({ model, current: { model }, allowUnverified: allow, capabilities: caps(status) });
@@ -81,6 +81,22 @@ ok(HA.forFeature(dev("WH-1000XM6", "unsupported", false), "noiseControl").state 
 ok(HA.forFeature(dev("WH-1000XM5", "unverified", false), "missingFeature").state === "normal", "a feature the table does not list: unchanged");
 ok(HA.combine([{ state: "normal" }, { state: "blocked" }]).state === "blocked" && HA.combine([{ state: "hidden" }, { state: "unverified" }]).state === "unverified" && HA.combine([{ state: "hidden" }, { state: "hidden" }]).state === "hidden", "combined groups");
 ok(Object.keys(HA.COMMAND_FEATURE).length === 13 && HA.COMMAND_FEATURE["hp.eqBands"] === "equalizer", "every control command maps to a capability");
+// Headphones that are not Sony (the engines' audioOnly): sound only, nothing shown as broken.
+const buds = { connected: false, connecting: false, status: "x", audioOnly: " Galaxy Buds3 Pro " };
+ok(HA.audioOnlyName(buds) === "Galaxy Buds3 Pro" && [null, {}, { connected: false, audioOnly: null }, { connected: false, audioOnly: 5 }, { connected: true, audioOnly: "Buds" }].every((h) => HA.audioOnlyName(h) === ""), "audio-only name: only without a Sony headset; older engines and odd values give none");
+ok(HA.noTracker(buds, { state: "Searching" }, { trackerRate: 0 }) === "Galaxy Buds3 Pro" && HA.noTracker(buds, null, null) === "Galaxy Buds3 Pro", "audio-only headphones without a tracker: head tracking not available");
+ok(HA.noTracker(buds, { state: "Streaming" }, null) === "" && HA.noTracker(buds, null, { trackerRate: 25 }) === "" && HA.noTracker({ connected: false }, null, null) === "", "a tracker that streams, or no audio-only headphones: unchanged");
+const kinds = [{ id: "v", kind: "virtual" }, { id: "s", kind: "speakers" }, { id: "o" }, { id: "e", kind: "headset" }, { id: "h", kind: "headphones" }];
+ok(HA.headphonesFirst(kinds).map((d) => d.id).join() === "h,e,s,o,v" && kinds[0].id === "v", "output list: headphones first, virtual devices last, the original untouched");
+ok(HA.headphonesFirst([{ id: "b" }, { id: "a" }]).map((d) => d.id).join() === "b,a", "output list without kinds (older engine): engine order");
+ok(/is a speaker/.test(HA.outputHint(kinds, "s")) && [["h"], ["o"], [null]].every(([id]) => HA.outputHint(kinds, id) === ""), "output hint: only for speakers");
+ok(/could not start/.test(HA.trackerText(true)) && /No head-tracking data/.test(HA.trackerText(undefined)), "tracker banner: names a sensor Windows could not start");
+r = D.troubleshoot({ state: Object.assign({}, base, { trackerMissing: true }), conn: "ok", hp: buds, tracking: { state: "Searching" }, status: { running: true, trackerRate: 0, inputDb: -20, outputDb: -18 } }, act);
+ok(r.tracking.length === 1 && r.tracking[0].level === "info" && r.bluetooth.length === 1 && r.bluetooth[0].level === "info" && !r.tracking.concat(r.bluetooth).some((f) => f.actions && f.actions.length), "diagnostics: audio-only headphones are information, not a problem to fix");
+r = D.troubleshoot({ state: Object.assign({}, base, { trackerMissing: true }), conn: "ok", hp: { connected: false, status: "" } }, act);
+ok(r.tracking[0].level === "warn" && r.bluetooth[0].level === "warn", "diagnostics without audioOnly: warnings as before");
+const budsReport = (keep) => D.buildReport({ state: base, conn: "ok", hp: Object.assign({}, buds, { audioOnly: "Someone's Buds" }) }, keep);
+ok(!/Someone/.test(budsReport(false)) && /Someone/.test(budsReport(true)), "report: the audio-only name goes with the other device names");
 // The browser preview's devices data, for each previewed model.
 function previewFor(model, allow) {
   const R = {}, events = [], subs = {};
@@ -362,6 +378,15 @@ function outputPreview(search) {
   out.B.on("output.changed", (x) => out.ev.push(x));
   return out;
 }
+const budsPv = outputPreview("?model=buds");
+let budsHp = null, budsTr = null;
+budsPv.B.on("headphones", (x) => { budsHp = x; });
+budsPv.B.on("tracking", (x) => { budsTr = x; });
+budsPv.B.send({ cmd: "hello" });
+ok(HA.audioOnlyName(budsHp) === "Galaxy Buds3 Pro" && budsPv.st.devices[0].kind === "headphones" && budsPv.st.devices.every((d) => d.kind), "preview ?model=buds: audio-only headphones, devices with kinds");
+budsPv.B.send({ cmd: "setSpatial", on: true });
+budsPv.B.send({ cmd: "tracking.snapshot" });
+ok(budsPv.st.isRunning && budsPv.st.trackerMissing && budsPv.st.statusText === "On \u00b7 no head tracking" && budsTr.state === "Searching", "preview ?model=buds: spatial audio runs, no head tracking");
 let op = outputPreview("?output=1");
 op.B.send({ cmd: "hello" });
 ok(op.st.outputNotice === null, "preview: no notice while off");

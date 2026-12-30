@@ -20,6 +20,8 @@ namespace Soundstage.Engine
         public uint ChannelMask { get; set; }
         /// <summary>The most channels the driver accepts (8, 6 or 2; 0 if unknown).</summary>
         public int MaxChannels { get; set; }
+        /// <summary>"headphones", "headset", "speakers", "virtual" or "other" (OutputChoice).</summary>
+        public string Kind { get; set; }
 
         /// <summary>"Stereo", "5.1 surround", "7.1 surround" or "N channels".</summary>
         public static string LayoutName(int channels)
@@ -169,7 +171,7 @@ namespace Soundstage.Engine
             List<AudioDeviceInfo> result = new List<AudioDeviceInfo>();
             foreach (AudioEndpoint ep in Wasapi.RenderEndpoints())
             {
-                AudioDeviceInfo info = new AudioDeviceInfo { Id = ep.Id, Name = ep.Name };
+                AudioDeviceInfo info = new AudioDeviceInfo { Id = ep.Id, Name = ep.Name, Kind = OutputChoice.KindOf(ep.Name, Wasapi.FormFactor(ep)) };
                 try
                 {
                     WaveFormat f = Wasapi.MixFormat(ep);
@@ -191,6 +193,26 @@ namespace Soundstage.Engine
                 result.Add(info);
             }
             return result;
+        }
+
+        /// <summary>Ids of the playback devices present now, without asking their drivers
+        /// anything (cheap enough to poll). Null if Windows could not list them.</summary>
+        public static List<string> OutputIds()
+        {
+            try { return Wasapi.RenderIds(); }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>The status line while running. Tracking is "active" only once samples
+        /// arrive; the tracker gets 3 seconds before it is called missing.</summary>
+        public static string RunningStatus(bool testing, bool tracking, double trackerRate, double seconds, out bool trackerMissing)
+        {
+            bool waiting = tracking && trackerRate < 1;
+            trackerMissing = waiting && seconds > 3;
+            if (testing) return "Playing test sound";
+            if (trackerMissing) return "On · no head tracking";
+            if (waiting) return "On · looking for head tracker";
+            return tracking ? "On · head tracking active" : "On · head tracking off";
         }
 
         /// <summary>Id of the playback device Windows currently uses, or null.</summary>

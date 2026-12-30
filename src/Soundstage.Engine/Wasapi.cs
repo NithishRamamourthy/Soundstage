@@ -234,6 +234,24 @@ namespace Soundstage.Engine
             return list;
         }
 
+        /// <summary>Ids of the active render endpoints, nothing else.</summary>
+        public static List<string> RenderIds()
+        {
+            List<string> ids = new List<string>();
+            IMMDeviceEnumerator en = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+            IMMDeviceCollection col;
+            Check(en.EnumAudioEndpoints(EDataFlow.eRender, DEVICE_STATE_ACTIVE, out col), "EnumAudioEndpoints");
+            uint count;
+            Check(col.GetCount(out count), "GetCount");
+            for (uint i = 0; i < count; i++)
+            {
+                IMMDevice dev;
+                string id;
+                if (col.Item(i, out dev) >= 0 && dev.GetId(out id) >= 0) ids.Add(id);
+            }
+            return ids;
+        }
+
         static string FriendlyName(IMMDevice dev)
         {
             IPropertyStore store;
@@ -328,19 +346,30 @@ namespace Soundstage.Engine
             pid = 3
         };
 
+        static PROPERTYKEY PKEY_AudioEndpoint_FormFactor = new PROPERTYKEY
+        {
+            fmtid = new Guid("1da5d803-d492-4edd-8c23-e0c0ffee7f0e"),
+            pid = 0
+        };
+
         /// <summary>Channel mask of the speakers the driver says the device has (0 if unknown).</summary>
-        public static uint PhysicalSpeakers(AudioEndpoint ep)
+        public static uint PhysicalSpeakers(AudioEndpoint ep) => ReadUInt(ep, ref PKEY_AudioEndpoint_PhysicalSpeakers) ?? 0;
+
+        /// <summary>The endpoint's EndpointFormFactor (1 speakers, 3 headphones, 5 headset), or null.</summary>
+        public static uint? FormFactor(AudioEndpoint ep) => ReadUInt(ep, ref PKEY_AudioEndpoint_FormFactor);
+
+        static uint? ReadUInt(AudioEndpoint ep, ref PROPERTYKEY key)
         {
             IPropertyStore store;
-            if (ep.Device.OpenPropertyStore(0, out store) < 0) return 0;
+            if (ep.Device.OpenPropertyStore(0, out store) < 0) return null;
             PROPVARIANT pv;
-            uint mask = 0;
-            if (store.GetValue(ref PKEY_AudioEndpoint_PhysicalSpeakers, out pv) >= 0)
+            uint? value = null;
+            if (store.GetValue(ref key, out pv) >= 0)
             {
-                if (pv.vt == 19) mask = pv.u;
+                if (pv.vt == 19) value = pv.u;
                 PropVariantClear(ref pv);
             }
-            return mask;
+            return value;
         }
 
         /// <summary>The most channels (8, 6 or 2) the driver accepts, found by asking it

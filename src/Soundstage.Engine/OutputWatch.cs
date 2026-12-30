@@ -1,7 +1,8 @@
 // The Windows output notice for the classic engine: while spatial audio is on and Soundstage
 // pointed Windows at the capture device, it notices another program (or the user) moving the
 // Windows output away, and says when to offer "Switch back" or "Keep". It never switches
-// anything. Plain logic with the time passed in, so it is tested without a clock or Windows.
+// anything itself; only right after headphones connect does it ask for one switch back,
+// because Windows moves to them on its own. Plain logic with the time passed in, so it is tested without a clock or Windows.
 // The same rules as the Rust engine's engine/src/service/output_route.rs (Watch,
 // remember_for, remember_kept); protocol in docs/protocol.md#windows-output-notice.
 using System;
@@ -16,6 +17,8 @@ namespace Soundstage.Engine
         Show,
         /// <summary>The notice no longer applies: take it down.</summary>
         Hide,
+        /// <summary>Windows moved to the headphones Soundstage just adopted: route it back, once.</summary>
+        SwitchBack,
     }
 
     public sealed class OutputWatch
@@ -24,6 +27,12 @@ namespace Soundstage.Engine
         /// brief flip (a device re-enumerating) raises no notice.</summary>
         public const long SettleMs = 1500;
 
+        /// <summary>How long after headphones connect Windows' move to them is taken as its
+        /// own doing, not the user's choice.</summary>
+        public const long AdoptMs = 5000;
+
+        string _adopted;
+        long _adoptUntil;
         string _pending;
         long _pendingSince;
         string _shown;
@@ -38,11 +47,30 @@ namespace Soundstage.Engine
         /// <summary>True while a new output waits out <see cref="SettleMs"/>.</summary>
         public bool Settling => _pending != null;
 
+        /// <summary>Soundstage now plays on headphones that just connected, and
+        /// <paramref name="current"/> is what Windows plays to. A later move of Windows to
+        /// them is answered with one <see cref="OutputSeen.SwitchBack"/>, unless the user kept an
+        /// output in this session. A notice about them
+        /// is dropped (true if one was showing), since the caller routes Windows back now.</summary>
+        public bool Adopt(long nowMs, string id, string current)
+        {
+            _adopted = current == id ? null : id;
+            _adoptUntil = nowMs + AdoptMs;
+            if (_shown != id) return false;
+            _shown = null;
+            return true;
+        }
+
         /// <summary>Looks at what Windows plays to against the capture device Soundstage
         /// routed it to (null when it did not, or no longer does).</summary>
         public OutputSeen Observe(long nowMs, string current, string routed)
         {
-            if (routed == null || current == null) { _pending = null; return Hide(); }
+            if (routed == null || current == null) { _pending = null; _adopted = null; return Hide(); }
+            if (current == _adopted && _kept == null)
+            {
+                _adopted = null;
+                if (nowMs <= _adoptUntil) { _pending = null; return OutputSeen.SwitchBack; }
+            }
             if (current == routed) { _pending = null; _kept = null; return Hide(); }
             if (current == _kept || current == _shown) { _pending = null; return OutputSeen.Nothing; }
             if (_pending == current)
@@ -77,6 +105,7 @@ namespace Soundstage.Engine
         public bool Reset()
         {
             bool was = _shown != null;
+            _adopted = null;
             _pending = null;
             _kept = null;
             _shown = null;

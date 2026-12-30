@@ -6,17 +6,20 @@ pub struct PairedDevice {
     pub address: u64,
     pub name: String,
     pub connected: bool,
+    /// The Bluetooth class of device.
+    pub class: u32,
 }
 
 impl PairedDevice {
-    /// Whether the name looks like Sony headphones or earbuds.
+    /// Whether the name looks like Sony headphones or earbuds, renamed ones ("Sam's
+    /// WH-1000XM6") and Windows' "LE_" names included.
     pub fn looks_like_sony(&self) -> bool {
-        let n = self.name.to_uppercase();
-        n.starts_with("WH-")
-            || n.starts_with("WF-")
-            || n.starts_with("WI-")
-            || n.contains("LINKBUDS")
-            || n.contains("ULT WEAR")
+        crate::hal::models::detect(&self.name) != crate::hal::models::Model::Unknown
+    }
+
+    /// Whether its class says it plays or records sound (major class Audio/Video).
+    pub fn is_audio(&self) -> bool {
+        (self.class >> 8) & 0x1F == 0x04
     }
 }
 
@@ -28,7 +31,7 @@ mod imp {
     use super::PairedDevice;
     use crate::win::from_wide;
     use windows::Win32::Devices::Bluetooth::*;
-    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
 
     pub fn search_params(radio: HANDLE) -> BLUETOOTH_DEVICE_SEARCH_PARAMS {
         BLUETOOTH_DEVICE_SEARCH_PARAMS {
@@ -72,6 +75,22 @@ mod imp {
         out
     }
 
+    /// Whether Windows has a Bluetooth radio to use (none when Bluetooth is off).
+    pub fn radio_available() -> bool {
+        let params = BLUETOOTH_FIND_RADIO_PARAMS {
+            dwSize: std::mem::size_of::<BLUETOOTH_FIND_RADIO_PARAMS>() as u32,
+        };
+        let mut radio = HANDLE::default();
+        unsafe {
+            let Ok(find) = BluetoothFindFirstRadio(&params, &mut radio) else {
+                return false;
+            };
+            let _ = BluetoothFindRadioClose(find);
+            let _ = CloseHandle(radio);
+        }
+        true
+    }
+
     /// Paired devices, connected ones first.
     pub fn paired_devices() -> Vec<PairedDevice> {
         let mut list: Vec<PairedDevice> = raw_devices(HANDLE::default())
@@ -80,11 +99,17 @@ mod imp {
                 address: unsafe { d.Address.Anonymous.ullLong },
                 name: from_wide(&d.szName),
                 connected: d.fConnected.as_bool(),
+                class: d.ulClassofDevice,
             })
             .collect();
         list.sort_by_key(|d| !d.connected);
         list
     }
+}
+
+#[cfg(not(windows))]
+pub fn radio_available() -> bool {
+    false
 }
 
 #[cfg(not(windows))]

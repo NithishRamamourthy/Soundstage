@@ -115,11 +115,13 @@ window.Bridge = (() => {
   // ?routes=none leaves out the second virtual device, so the App mixer's placement guide
   // can be seen with no spare device to suggest.
   const noSpareDevice = /[?&]routes=none(&|$)/.test((typeof location !== "undefined" && location.search) || "");
+  // ?model=buds: headphones that are not Sony, so sound only (no controls, no head tracking).
+  const audioOnly = /[?&]model=buds(&|$)/i.test((typeof location !== "undefined" && location.search) || "") ? "Galaxy Buds3 Pro" : null;
   const devices = [
-    { id: "hp", name: "Headphones (WH-1000XM6 Stereo)", channels: 2, maxChannels: 2, sampleRate: 48000 },
-    { id: "steam", name: "Speakers (Steam Streaming Speakers)", channels: 8, maxChannels: 8, sampleRate: 48000 },
-    { id: "spk", name: "Speakers (Realtek(R) Audio)", channels: 2, maxChannels: 6, sampleRate: 48000 },
-    { id: "vad", name: "Speakers (Virtual Audio Driver)", channels: 2, maxChannels: 2, sampleRate: 48000 },
+    { id: "hp", name: "Headphones (" + (audioOnly || "WH-1000XM6 Stereo") + ")", kind: "headphones", channels: 2, maxChannels: 2, sampleRate: 48000 },
+    { id: "steam", name: "Speakers (Steam Streaming Speakers)", kind: "virtual", channels: 8, maxChannels: 8, sampleRate: 48000 },
+    { id: "spk", name: "Speakers (Realtek(R) Audio)", kind: "speakers", channels: 2, maxChannels: 6, sampleRate: 48000 },
+    { id: "vad", name: "Speakers (Virtual Audio Driver)", kind: "virtual", channels: 2, maxChannels: 2, sampleRate: 48000 },
   ].filter((d) => !(noSpareDevice && d.id === "vad"));
   const layout71 = {
     names: ["FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR"],
@@ -127,7 +129,7 @@ window.Bridge = (() => {
     isLfe: [false, false, false, true, false, false, false, false],
   };
   const state = {
-    version: "0.10.0", engine: "rust", engineState: "Idle", recovering: false,
+    version: "0.11.0", engine: "rust", engineState: "Idle", recovering: false,
     isOn: false, isRunning: false, testing: false, directCompare: false, isFixing: false,
     trackerMissing: false, statusText: "Off", statusKind: "idle", error: null, devices,
     outputId: "hp", sourceId: "steam", sourceLayoutText: "Set to 7.1 surround.", canSetUpSurround: false,
@@ -213,7 +215,7 @@ window.Bridge = (() => {
   defaultsOn = query.get("defaults") === "1";
   previewDefaults();
   const hp = {
-    connected: true, connecting: false, status: "Connected", model: previewModel, firmware: "3.1.5", battery: 82, charging: false, codec: "LDAC",
+    connected: true, connecting: false, status: "Connected", audioOnly: null, model: previewModel, firmware: "3.1.5", battery: 82, charging: false, codec: "LDAC",
     noise: { supported: true, mode: "nc", ambientLevel: 12, focusOnVoice: false, autoAmbientSupported: true, autoAmbient: false },
     eq: { supported: true, preset: 160, bands: [8, 7, 6, 5, 6, 6, 7, 8, 9, 7], centre: 6,
       presets: [{ value: 0, name: "Off" }, { value: 48, name: "Heavy" }, { value: 49, name: "Clear" }, { value: 50, name: "Hard" }, { value: 51, name: "Soft" }, { value: 160, name: "Custom" }] },
@@ -227,7 +229,8 @@ window.Bridge = (() => {
   const engineInfo = { protocol: 2, minProtocol: 1, engine: "rust", version: state.version, schemaVersion: 2, capabilities, client: "preview", clientProtocol: 2 };
   const copy = (v) => JSON.parse(JSON.stringify(v));
   const emitState = () => setTimeout(() => fire("state", copy(state)), 30);
-  const emitHp = () => setTimeout(() => fire("headphones", copy(hp)), 30);
+  const emitHp = () => setTimeout(() => fire("headphones", audioOnly ? { connected: false, connecting: false, audioOnly,
+    status: audioOnly + " is connected for sound. Its own controls and head tracking are not available: Soundstage only knows Sony's." } : copy(hp)), 30);
   const quat = (yaw, pitch, roll) => {
     const r = Math.PI / 360, cy = Math.cos(yaw * r), sy = Math.sin(yaw * r), cp = Math.cos(pitch * r), sp = Math.sin(pitch * r), cr = Math.cos(roll * r), sr = Math.sin(roll * r);
     return { w: cr * cp * cy + sr * sp * sy, x: sr * cp * cy - cr * sp * sy, y: cr * sp * cy + sr * cp * sy, z: cr * cp * sy - sr * sp * cy };
@@ -253,20 +256,21 @@ window.Bridge = (() => {
     const t = (performance.now() - t0) / 1000;
     const running = state.isRunning;
     const peaks = running ? layout71.names.map((_, i) => Math.max(0, 0.15 + 0.5 * Math.abs(Math.sin(t * (1.3 + i * 0.37) + i)))) : null;
-    pose = running ? { yaw: 38 * Math.sin(t * 0.5), pitch: 6 * Math.sin(t * 0.8), roll: 3 * Math.sin(t * 0.6) } : { yaw: 0, pitch: 0, roll: 0 };
+    const tracked = running && !audioOnly;
+    pose = tracked ? { yaw: 38 * Math.sin(t * 0.5), pitch: 6 * Math.sin(t * 0.8), roll: 3 * Math.sin(t * 0.6) } : { yaw: 0, pitch: 0, roll: 0 };
     const lat = previewLatency(running, t);
     fire("status", {
       running, yaw: pose.yaw, pitch: pose.pitch, roll: pose.roll,
-      trackerRate: running ? 25 : 0, tracked: running, inputDb: running ? -14 + 6 * Math.sin(t * 3) : -120,
+      trackerRate: tracked ? 25 : 0, tracked, inputDb: running ? -14 + 6 * Math.sin(t * 3) : -120,
       outputDb: running ? -12 + 5 * Math.sin(t * 2.7) : -120, peaks, bufferMs: running ? 9 : 0, underruns: 0,
       latencyMs: lat.totalMs, latency: lat, targetMs: running ? 8 : 0,
     });
   }, 33);
   const trackingSnapshot = () => {
-    const running = state.isRunning && state.settings.tracking;
+    const running = state.isRunning && state.settings.tracking && !audioOnly;
     const angles = (k) => running ? { quaternion: quat(pose.yaw * k, pose.pitch * k, pose.roll * k), yaw: pose.yaw * k, pitch: pose.pitch * k, roll: pose.roll * k } : null;
     return {
-      state: running ? "Streaming" : "Off", device: running ? hp.model : null, enabled: state.settings.tracking,
+      state: running ? "Streaming" : state.isRunning && state.settings.tracking ? "Searching" : "Off", device: running ? hp.model : null, enabled: state.settings.tracking,
       sensor: angles(1.02), filtered: angles(1), predicted: angles(1.05), output: { yaw: pose.yaw, pitch: pose.pitch, roll: pose.roll },
       measured: { rateHz: running ? 50 : null, jitterMs: running ? 1.2 : null, sampleAgeMs: running ? 9 : null, angularSpeedDps: running ? 18 : 0,
         accepted: running ? Math.round((performance.now() - t0) / 20) : 0, duplicates: 0, invalid: 0, nonFinite: 0, outOfRange: 0, jumps: 0, discontinuities: 0, stalls: 0, reconnects: 0, reanchoredAgoMs: null },
@@ -359,10 +363,11 @@ window.Bridge = (() => {
       case "toggleSpatial": case "setSpatial": {
         const on = m.cmd === "setSpatial" ? m.on : !state.isOn;
         outputReset();
-        state.isOn = on; state.testing = false;
+        state.isOn = on; state.testing = false; state.trackerMissing = false;
         state.statusText = on ? "Starting…" : "Off"; state.statusKind = "idle"; state.engineState = on ? "Starting" : "Idle"; emitState();
         if (on) setTimeout(() => {
-          state.isRunning = true; state.engineState = "Running"; state.statusText = "On · head tracking active"; state.statusKind = "ok"; emitState();
+          state.isRunning = true; state.engineState = "Running"; state.statusText = audioOnly ? "On · looking for head tracker" : "On · head tracking active"; state.statusKind = "ok"; emitState();
+          if (audioOnly) setTimeout(() => { if (state.isOn) { state.trackerMissing = true; state.statusText = "On · no head tracking"; state.statusKind = "warn"; emitState(); } }, 3000);
           if (outputQuery === "1" || outputQuery === "hp") setTimeout(() => previewOutputChange(outputQuery === "hp" ? state.outputId : "spk"), 2500);
         }, 700);
         else { state.isRunning = false; emitState(); }
