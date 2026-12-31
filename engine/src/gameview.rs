@@ -1,0 +1,544 @@
+//! Head movement as the camera in games: turn your head to look at the mirrors.
+//!
+//! Two ways, chosen in settings ("GameView"):
+//! - "opentrack": the head angles go to the free opentrack app on this PC (its "UDP over
+//!   network" input), which passes them to games with head tracking support.
+//! - "keys": past a set angle the game's own look-left or look-right key is held, for games
+//!   without head tracking. Keys are only pressed while a full-screen window is in front,
+//!   so turning your head never types into another program.
+
+use crate::pose::HeadPose;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::net::{Ipv4Addr, UdpSocket};
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// opentrack's default "UDP over network" port.
+const OPENTRACK_PORT: u16 = 4242;
+/// How often the pose is passed on while switched on, and how often the switch is checked.
+const PERIOD: Duration = Duration::from_millis(8);
+const IDLE_PERIOD: Duration = Duration::from_millis(200);
+/// A held key is let go once the head is back within this part of the angle, so the view
+/// does not flicker at the edge.
+const RELEASE_AT: f64 = 0.7;
+
+pub const MODE_OPENTRACK: &str = "opentrack";
+pub const MODE_KEYS: &str = "keys";
+const GAIN_RANGE: (f64, f64) = (0.5, 5.0);
+const ANGLE_RANGE: (f64, f64) = (8.0, 60.0);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct GameViewConfig {
+    pub enabled: bool,
+    pub mode: String,
+    /// opentrack: how many degrees the view turns for a degree of the head.
+    pub gain: f64,
+    /// Keys: how far to turn (degrees) before the key is held.
+    pub angle: f64,
+    /// Keys: names from `key`; empty until the user picks them, because a guess could steer.
+    pub left_key: String,
+    pub right_key: String,
+}
+
+impl Default for GameViewConfig {
+    fn default() -> Self {
+        GameViewConfig {
+            enabled: false,
+            mode: MODE_OPENTRACK.into(),
+            gain: 2.0,
+            angle: 20.0,
+            left_key: String::new(),
+            right_key: String::new(),
+        }
+    }
+}
+
+impl GameViewConfig {
+    /// Brings values from a hand-edited file into range.
+    pub fn sanitized(&self) -> GameViewConfig {
+        let d = GameViewConfig::default();
+        let num =
+            |v: f64, r: (f64, f64), or: f64| if v.is_finite() { v.clamp(r.0, r.1) } else { or };
+        let name = |k: &String| key(k).map(|_| k.clone()).unwrap_or_default();
+        GameViewConfig {
+            enabled: self.enabled,
+            mode: if self.mode == MODE_KEYS {
+                MODE_KEYS
+            } else {
+                MODE_OPENTRACK
+            }
+            .into(),
+            gain: num(self.gain, GAIN_RANGE, d.gain),
+            angle: num(self.angle, ANGLE_RANGE, d.angle),
+            left_key: name(&self.left_key),
+            right_key: name(&self.right_key),
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "enabled": self.enabled,
+            "mode": self.mode,
+            "gain": self.gain,
+            "angle": self.angle,
+            "leftKey": self.left_key,
+            "rightKey": self.right_key,
+        })
+    }
+
+    /// Applies a `gameView.setConfig` command: any of enabled, mode, gain, angle, leftKey
+    /// and rightKey (types already checked by the protocol). Nothing changes on an error.
+    pub fn apply_command(&mut self, args: &Value) -> Result<(), String> {
+        let mut next = self.sanitized();
+        if let Some(v) = args.get("enabled").and_then(Value::as_bool) {
+            next.enabled = v;
+        }
+        if let Some(m) = args.get("mode").and_then(Value::as_str) {
+            if m != MODE_OPENTRACK && m != MODE_KEYS {
+                return Err(format!("unknown game view mode: {}", m));
+            }
+            next.mode = m.into();
+        }
+        if let Some(v) = args.get("gain").and_then(Value::as_f64) {
+            next.gain = v;
+        }
+        if let Some(v) = args.get("angle").and_then(Value::as_f64) {
+            next.angle = v;
+        }
+        for (arg, slot) in [
+            ("leftKey", &mut next.left_key),
+            ("rightKey", &mut next.right_key),
+        ] {
+            if let Some(k) = args.get(arg).and_then(Value::as_str) {
+                if !k.is_empty() && key(k).is_none() {
+                    return Err(format!("unknown key: {}", k));
+                }
+                *slot = k.into();
+            }
+        }
+        *self = next.sanitized();
+        Ok(())
+    }
+}
+
+/// A key to hold: its Windows virtual key code, and whether it is an "extended" key.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Key {
+    vk: u16,
+    extended: bool,
+}
+
+/// The keys that can be chosen: letters, digits, the number pad and the arrows. Nothing
+/// that closes, switches or confirms anything.
+fn key(name: &str) -> Option<Key> {
+    let plain = |vk| {
+        Some(Key {
+            vk,
+            extended: false,
+        })
+    };
+    let extended = |vk| Some(Key { vk, extended: true });
+    match name {
+        "Left" => extended(0x25),
+        "Up" => extended(0x26),
+        "Right" => extended(0x27),
+        "Down" => extended(0x28),
+        _ => match name.as_bytes() {
+            [c @ (b'A'..=b'Z' | b'0'..=b'9')] => plain(*c as u16),
+            [b'N', b'u', b'm', d @ b'0'..=b'9'] => plain(0x60 + (d - b'0') as u16),
+            _ => None,
+        },
+    }
+}
+
+#[derive(Default)]
+struct State {
+    config: GameViewConfig,
+    held: Option<Key>,
+    /// opentrack last got a real pose, so it needs one "straight ahead" when that ends.
+    sending: bool,
+}
+
+/// What a tick acts on; replaced in tests.
+trait Output {
+    fn game_in_front(&self) -> bool;
+    fn key(&mut self, key: Key, down: bool);
+    fn packet(&mut self, bytes: &[u8]);
+}
+
+/// opentrack's datagram: x, y, z (cm), yaw, pitch, roll (degrees) as little-endian doubles.
+fn packet(yaw: f64, pitch: f64, roll: f64) -> [u8; 48] {
+    let mut out = [0; 48];
+    for (slot, v) in out
+        .chunks_exact_mut(8)
+        .zip([0.0, 0.0, 0.0, yaw, pitch, roll])
+    {
+        slot.copy_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
+impl State {
+    fn hold(&mut self, want: Option<Key>, out: &mut impl Output) {
+        if self.held == want {
+            return;
+        }
+        if let Some(k) = self.held.take() {
+            out.key(k, false);
+        }
+        if let Some(k) = want {
+            out.key(k, true);
+            self.held = Some(k);
+        }
+    }
+
+    fn tick(&mut self, pose: Option<(f64, f64, f64)>, out: &mut impl Output) {
+        let pose = pose.filter(|_| self.config.enabled);
+        let keys = self.config.mode == MODE_KEYS;
+
+        let mut want = None;
+        if let Some((yaw, _, _)) = pose.filter(|_| keys) {
+            let (left, right) = (key(&self.config.left_key), key(&self.config.right_key));
+            let limit = |k: Option<Key>| {
+                let held = k.is_some() && k == self.held;
+                self.config.angle * if held { RELEASE_AT } else { 1.0 }
+            };
+            if yaw <= -limit(left) {
+                want = left;
+            } else if yaw >= limit(right) {
+                want = right;
+            }
+            if want.is_some() && !out.game_in_front() {
+                want = None;
+            }
+        }
+        self.hold(want, out);
+
+        match pose.filter(|_| !keys) {
+            Some((yaw, pitch, roll)) => {
+                let g = self.config.gain;
+                out.packet(&packet(
+                    (yaw * g).clamp(-180.0, 180.0),
+                    (pitch * g).clamp(-90.0, 90.0),
+                    roll,
+                ));
+                self.sending = true;
+            }
+            None if self.sending => {
+                out.packet(&packet(0.0, 0.0, 0.0));
+                self.sending = false;
+            }
+            None => {}
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct GameView {
+    state: Mutex<State>,
+}
+
+impl GameView {
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn configure(&self, config: &GameViewConfig) {
+        self.lock().config = config.sanitized();
+    }
+
+    /// Runs until `stopped`; `live` says whether the pose is current (a session runs with
+    /// head tracking on). Lets go of any held key before returning.
+    pub fn run(&self, pose: &HeadPose, live: impl Fn() -> bool, stopped: impl Fn() -> bool) {
+        let mut out = System {
+            socket: UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).ok(),
+        };
+        while !stopped() {
+            let on = {
+                let mut s = self.lock();
+                let angles = if s.config.enabled && live() {
+                    pose.head_angles()
+                } else {
+                    None
+                };
+                s.tick(angles, &mut out);
+                s.config.enabled
+            };
+            std::thread::sleep(if on { PERIOD } else { IDLE_PERIOD });
+        }
+        self.lock().tick(None, &mut out);
+    }
+}
+
+struct System {
+    socket: Option<UdpSocket>,
+}
+
+impl Output for System {
+    fn game_in_front(&self) -> bool {
+        full_screen_in_front()
+    }
+    fn key(&mut self, key: Key, down: bool) {
+        send_key(key, down);
+    }
+    fn packet(&mut self, bytes: &[u8]) {
+        if let Some(s) = &self.socket {
+            // Fails while opentrack is not running, which is fine.
+            let _ = s.send_to(bytes, (Ipv4Addr::LOCALHOST, OPENTRACK_PORT));
+        }
+    }
+}
+
+/// Whether the window in front covers its whole screen, as a game does. A maximised window
+/// with a title bar does not count: it covers the screen too when the taskbar hides itself.
+/// shortcut: any full-screen program counts, also a video; list games by name if that bothers.
+#[cfg(windows)]
+fn full_screen_in_front() -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect, IsZoomed, GWL_STYLE,
+        WS_CAPTION,
+    };
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_invalid() {
+            return false;
+        }
+        // The desktop itself covers the screen.
+        let mut class = [0u16; 32];
+        let n = GetClassNameW(window, &mut class).max(0) as usize;
+        if matches!(
+            String::from_utf16_lossy(&class[..n]).as_str(),
+            "Progman" | "WorkerW"
+        ) {
+            return false;
+        }
+        let style = GetWindowLongW(window, GWL_STYLE) as u32;
+        if IsZoomed(window).as_bool() && style & WS_CAPTION.0 == WS_CAPTION.0 {
+            return false;
+        }
+        let mut r = RECT::default();
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetWindowRect(window, &mut r).is_err()
+            || !GetMonitorInfoW(
+                MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+                &mut info,
+            )
+            .as_bool()
+        {
+            return false;
+        }
+        let m = info.rcMonitor;
+        r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    }
+}
+
+/// Presses or releases a key by scan code, which is what games read.
+#[cfg(windows)]
+fn send_key(key: Key, down: bool) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    unsafe {
+        let mut flags = KEYEVENTF_SCANCODE;
+        if key.extended {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        if !down {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        let input = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wScan: MapVirtualKeyW(key.vk as u32, MAPVK_VK_TO_VSC) as u16,
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        };
+        SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+#[cfg(not(windows))]
+fn full_screen_in_front() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn send_key(key: Key, _down: bool) {
+    let _ = (key.vk, key.extended);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Fake {
+        front: bool,
+        keys: Vec<(u16, bool)>,
+        packets: Vec<Vec<u8>>,
+    }
+    impl Output for Fake {
+        fn game_in_front(&self) -> bool {
+            self.front
+        }
+        fn key(&mut self, key: Key, down: bool) {
+            self.keys.push((key.vk, down));
+        }
+        fn packet(&mut self, bytes: &[u8]) {
+            self.packets.push(bytes.to_vec());
+        }
+    }
+
+    fn state(args: Value) -> State {
+        let mut s = State::default();
+        s.config.apply_command(&args).unwrap();
+        s
+    }
+
+    fn keys_state() -> State {
+        state(
+            json!({"enabled": true, "mode": "keys", "angle": 20, "leftKey": "Q", "rightKey": "Num6"}),
+        )
+    }
+
+    const Q: u16 = b'Q' as u16;
+
+    #[test]
+    fn off_by_default_and_silent() {
+        let (mut s, mut o) = (
+            State::default(),
+            Fake {
+                front: true,
+                ..Default::default()
+            },
+        );
+        s.tick(Some((-90.0, 0.0, 0.0)), &mut o);
+        assert!(o.keys.is_empty() && o.packets.is_empty());
+    }
+
+    #[test]
+    fn keys_are_held_past_the_angle_and_released_on_the_way_back() {
+        let (mut s, mut o) = (
+            keys_state(),
+            Fake {
+                front: true,
+                ..Default::default()
+            },
+        );
+        for yaw in [-10.0, -19.0, -21.0, -25.0, -16.0, -13.0, 0.0] {
+            s.tick(Some((yaw, 0.0, 0.0)), &mut o);
+        }
+        assert_eq!(o.keys, [(Q, true), (Q, false)]);
+        // Straight from one side to the other: the first key goes up before the second is down.
+        o.keys.clear();
+        s.tick(Some((-30.0, 0.0, 0.0)), &mut o);
+        s.tick(Some((30.0, 0.0, 0.0)), &mut o);
+        assert_eq!(o.keys, [(Q, true), (Q, false), (0x66, true)]);
+        assert!(o.packets.is_empty());
+    }
+
+    #[test]
+    fn a_held_key_is_released_whenever_the_view_ends() {
+        type Change = fn(&mut State, &mut Fake) -> Option<(f64, f64, f64)>;
+        let away = Some((-30.0, 0.0, 0.0));
+        let endings: [Change; 4] = [
+            |_, o| {
+                o.front = false; // switched to another window
+                Some((-30.0, 0.0, 0.0))
+            },
+            |_, _| None, // tracking or audio stopped
+            |s, _| {
+                s.config.enabled = false;
+                Some((-30.0, 0.0, 0.0))
+            },
+            |s, _| {
+                s.config.mode = MODE_OPENTRACK.into();
+                Some((-30.0, 0.0, 0.0))
+            },
+        ];
+        for end in endings {
+            let (mut s, mut o) = (
+                keys_state(),
+                Fake {
+                    front: true,
+                    ..Default::default()
+                },
+            );
+            s.tick(away, &mut o);
+            let pose = end(&mut s, &mut o);
+            s.tick(pose, &mut o);
+            s.tick(pose, &mut o);
+            assert_eq!(o.keys, [(Q, true), (Q, false)]);
+        }
+    }
+
+    #[test]
+    fn no_key_without_a_game_in_front_or_a_chosen_key() {
+        let (mut s, mut o) = (keys_state(), Fake::default());
+        s.tick(Some((-30.0, 0.0, 0.0)), &mut o);
+        let mut unset = state(json!({"enabled": true, "mode": "keys"}));
+        o.front = true;
+        unset.tick(Some((-30.0, 0.0, 0.0)), &mut o);
+        assert!(o.keys.is_empty());
+    }
+
+    #[test]
+    fn opentrack_gets_scaled_angles_then_straight_ahead_once() {
+        let mut s = state(json!({"enabled": true, "gain": 3}));
+        let mut o = Fake::default();
+        s.tick(Some((-20.0, 5.0, 4.0)), &mut o);
+        s.tick(Some((100.0, -80.0, 0.0)), &mut o);
+        s.tick(None, &mut o);
+        s.tick(None, &mut o);
+        let read = |p: &Vec<u8>| -> Vec<f64> {
+            p.chunks(8)
+                .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+                .collect()
+        };
+        let got: Vec<_> = o.packets.iter().map(read).collect();
+        assert_eq!(
+            got,
+            [
+                [0.0, 0.0, 0.0, -60.0, 15.0, 4.0],
+                [0.0, 0.0, 0.0, 180.0, -90.0, 0.0],
+                [0.0; 6],
+            ]
+        );
+        assert!(o.keys.is_empty());
+    }
+
+    #[test]
+    fn settings_are_checked() {
+        let mut c = GameViewConfig::default();
+        for bad in [
+            json!({"mode": "mouse"}),
+            json!({"enabled": true, "leftKey": "Escape"}),
+        ] {
+            assert!(c.apply_command(&bad).is_err());
+            assert_eq!(c, GameViewConfig::default());
+        }
+        c.apply_command(&json!({"gain": 99, "angle": 1, "leftKey": "Left"}))
+            .unwrap();
+        assert_eq!((c.gain, c.angle, c.left_key.as_str()), (5.0, 8.0, "Left"));
+        c.apply_command(&json!({"leftKey": ""})).unwrap();
+        assert_eq!(c.left_key, "");
+        let edited: GameViewConfig =
+            serde_json::from_value(json!({"Enabled": true, "Mode": "x", "RightKey": "F4"}))
+                .unwrap();
+        let s = edited.sanitized();
+        assert_eq!(
+            (s.mode.as_str(), s.right_key.as_str()),
+            (MODE_OPENTRACK, "")
+        );
+    }
+}

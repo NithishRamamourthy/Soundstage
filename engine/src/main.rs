@@ -19,6 +19,7 @@ mod diag;
 mod dsp;
 mod engine;
 mod fault;
+mod gameview;
 mod hal;
 mod mixer;
 mod pcm;

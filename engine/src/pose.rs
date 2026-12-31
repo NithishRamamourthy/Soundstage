@@ -732,6 +732,20 @@ impl HeadPose {
         (f(0), f(1), f(2))
     }
 
+    /// Where the head points now (yaw, pitch, roll in degrees) for the game view, without the
+    /// scene's sensitivity and axis options. None while tracking is off or has no sample yet.
+    pub fn head_angles(&self) -> Option<(f64, f64, f64)> {
+        let mut p = self.published.read()?;
+        if !p.enabled || !p.has_sample {
+            return None;
+        }
+        p.sensitivity = 1.0;
+        p.invert = [false; 3];
+        p.pitch_on = true;
+        p.roll_on = true;
+        Some(map_output(&p, target_at(&p, self.now())))
+    }
+
     /// Everything the `tracking` event reports.
     pub fn diagnostics(&self) -> TrackingSnapshot {
         let now = self.now();
@@ -1159,6 +1173,13 @@ mod tests {
             ..Default::default()
         });
         let inv = hold_at(&clock, &pose, q, 50.0, 0.3);
+        // The game view follows the head itself, whatever the scene's options say.
+        let head = pose.head_angles().unwrap();
+        assert!(
+            (head.0 - plain.0).abs() < 0.3 && (head.2 - plain.2).abs() < 0.3,
+            "{:?}",
+            head
+        );
         assert!(
             (inv.0 + plain.0).abs() < 0.3
                 && (inv.1 - plain.1).abs() < 0.3

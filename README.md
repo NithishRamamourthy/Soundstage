@@ -78,6 +78,7 @@ Sony model connected over Bluetooth; see [docs/compatibility.md](docs/compatibil
 - Live tracking from the headphone's own motion sensor, with prediction that doesn't overshoot when you stop, auto recentre and Recentre
 - Sensor status, update rate and rejected readings; smooth recovery after the sensor drops out
 - Relaxed / Default / Fast presets, sensitivity, smoothing, prediction strength, inverted axes, yaw-only mode
+- Game view: turn your head to look at the mirrors in racing games, smoothly through the free opentrack app or by holding the game's look left / right keys (not tried in a real game yet)
 
 **App mixer** ([app-mixer.md](docs/app-mixer.md))
 

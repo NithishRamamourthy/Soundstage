@@ -129,7 +129,7 @@ window.Bridge = (() => {
     isLfe: [false, false, false, true, false, false, false, false],
   };
   const state = {
-    version: "0.12.0", engine: "rust", engineState: "Idle", recovering: false,
+    version: "0.13.0", engine: "rust", engineState: "Idle", recovering: false,
     isOn: false, isRunning: false, testing: false, directCompare: false, isFixing: false,
     trackerMissing: false, statusText: "Off", statusKind: "idle", error: null, devices,
     outputId: "hp", sourceId: "steam", sourceLayoutText: "Set to 7.1 surround.", canSetUpSurround: false,
@@ -183,6 +183,7 @@ window.Bridge = (() => {
       autoSwitchOutput: true, closeToTray: true, hotkeys: true, checkForUpdates: true, latency: 0, engine: 0,
       buffering: { queueMs: 0, maxQueueMs: 0, outputMs: 0, adaptive: true },
       trackingConfig: { mode: "Default", sensitivity: 1, smoothing: 0.5, predictionStrength: 1, invertYaw: false, invertPitch: false, invertRoll: false, pitchEnabled: true, rollEnabled: true },
+      gameView: { enabled: false, mode: "opentrack", gain: 2, angle: 20, leftKey: "", rightKey: "" },
     },
     // "Use Soundstage defaults" as the Rust engine reports it (service/use_defaults.rs);
     // ?defaults=1 starts with it on. previewDefaults() below keeps it in step.
@@ -225,7 +226,7 @@ window.Bridge = (() => {
     voiceAssistant: { value: 255, available: true, options: [{ value: 48, name: "Phone's own assistant" }, { value: 49, name: "Google Assistant" }, { value: 52, name: "Sony Voice Control" }, { value: 255, name: "None" }] },
   };
   const capabilities = ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "profiles.auto", "headphones",
-    "audio.diagnostics", "audio.recovery", "audio.buffering", "audio.formats", "tracking.diagnostics", "tracking.config",
+    "audio.diagnostics", "audio.recovery", "audio.buffering", "audio.formats", "tracking.diagnostics", "tracking.config", "gameView",
     "spatial.layouts", "spatial.liveSwitch", "hrtf.library", "hrtf.sofaImport", "fx.chain", "fx.spectrum", "room.acoustics", "room.impulseResponse",
     "devices.management", "devices.capabilities", "devices.batteryAlerts", "devices.presets", "calibration.headphoneCorrection", "sound.defaults", "output.switchBack"];
   const engineInfo = { protocol: 2, minProtocol: 1, engine: "rust", version: state.version, schemaVersion: 2, capabilities, client: "preview", clientProtocol: 2 };
@@ -398,6 +399,10 @@ window.Bridge = (() => {
         emitState();
         break;
       }
+      case "gameView.setConfig":
+        for (const k of Object.keys(state.settings.gameView)) if (k in m) state.settings.gameView[k] = m[k];
+        emitState();
+        break;
       case "tracking.snapshot": setTimeout(() => fire("tracking", trackingSnapshot()), 30); break;
       case "audio.diagnostics": setTimeout(() => fire("diagnostics", diagnosticsSnapshot()), 30); break;
       case "directCompare": state.directCompare = m.on; emitState(); break;

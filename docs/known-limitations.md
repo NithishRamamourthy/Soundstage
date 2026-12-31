@@ -104,6 +104,8 @@ list. Planned work is in [roadmap.md](roadmap.md).
   later; the project has not checked it against real head movement.
 - With headphones that are not a supported Sony model there is no head tracking: the speakers
   turn with your head.
+- The game view (head movement as the camera in games) has not been tried with real
+  headphones or a real game. It turns the view only; the sensor does not measure leaning.
 - The sensor's reset counter is not read, and the gyro units are assumed to be rad/s as in
   the original port ([head-tracking.md](head-tracking.md#known-limitations)).
 

@@ -25,6 +25,7 @@
 .pg-tracking .segmented.trk-modes { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .pg-tracking .segmented.trk-modes .seg-thumb { width: calc((100% - 8px) / 4); }
 .pg-tracking .disabled-card { opacity: .6; }
+.pg-tracking .trk-game-line { margin: 0 0 12px; }
 .pg-tracking .callout { margin: 4px 0 8px; }
 @media (max-width: 1100px) {
   .pg-tracking .trk-grid { grid-template-columns: minmax(0, 1fr); }

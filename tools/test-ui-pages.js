@@ -17,7 +17,7 @@ const ui = process.argv[2] || path.join(__dirname, "..", "app", "ui");
 const win = { SoundstagePages: {}, matchMedia: () => ({ matches: false }) };
 const ctxv = vm.createContext({ window: win, document: {}, navigator: {}, console, Proxy, Map, Set, JSON, Math, Date, Object, Array, String, Number });
 vm.runInContext(fs.readFileSync(path.join(ui, "hp-access.js"), "utf8"), ctxv);
-for (const f of ["diagnostics", "profiles", "hrtf", "eq"]) vm.runInContext(fs.readFileSync(path.join(ui, "pages", f + ".js"), "utf8"), ctxv);
+for (const f of ["diagnostics", "profiles", "hrtf", "eq", "tracking"]) vm.runInContext(fs.readFileSync(path.join(ui, "pages", f + ".js"), "utf8"), ctxv);
 const D = win.SoundstagePages.diagnostics._test, P = win.SoundstagePages.profiles._test, H = win.SoundstagePages.hrtf._test;
 let fails = 0;
 const ok = (c, m) => { console.log((c ? "  ok   " : "  FAIL ") + m); if (!c) fails++; };
@@ -67,6 +67,12 @@ ok(P.exeName("Game") === "game.exe" && P.exeName(" Discord.EXE ") === "discord.e
   ok(/flat/.test(why(on, eq())) && /flat/.test(why(on, eq({ bands: band({ enabled: false, gainDb: 6 }) }))) && /flat/.test(why(on, eq({ mode: "Graphic", bands: band({ gainDb: 6 }) }))), "EQ note: on but flat");
   ok([eq({ bands: band({ gainDb: 3 }) }), eq({ bands: band({ kind: "HighPass" }) }), eq({ preampDb: -3 }), eq({ mode: "Graphic", graphicGains: [0, 2] })].every((c) => why(on, c) === ""), "EQ note: gone once the EQ does something");
   ok(why({ isOn: false, useDefaults: { enabled: true } }, eq()) === "", "EQ note: left to the defaults note");
+}
+{
+  const gv = win.SoundstagePages.tracking._test.gameViewStatus;
+  const on = { isRunning: true, settings: { tracking: true } }, live = { tracked: true }, g = { enabled: true, mode: "keys", leftKey: "Q", rightKey: "" };
+  ok(gv(Object.assign({}, g, { enabled: false }), on, live, null)[0] === "Off" && gv(g, on, live, null)[0] === "On" && gv(Object.assign({}, g, { mode: "opentrack", leftKey: "" }), on, live, null)[0] === "On", "game view: off and on");
+  ok(/spatial audio/.test(gv(g, { isRunning: false, settings: { tracking: true } }, live, null)[2]) && /Head tracking/.test(gv(g, { isRunning: true, settings: { tracking: false } }, live, null)[2]) && /Choose/.test(gv(Object.assign({}, g, { leftKey: "" }), on, live, null)[2]) && gv(g, on, live, "x")[0] === "Not available", "game view: says what is missing");
 }
 let w = P.withRule([{ app: "game.exe", profile: "Gaming", missing: false }], "Discord", "Communication");
 ok(w.rules && w.rules.length === 2 && w.rules[1].app === "discord.exe" && !("missing" in w.rules[0]), "auto rule added at the end, without display fields");

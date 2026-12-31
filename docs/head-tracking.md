@@ -154,6 +154,45 @@ filter tuned to pass a 2.5 rad/s turn nearly unfiltered, as the old filter did.
 The classic C# engine does not use this block, but it keeps it when it saves settings, so
 switching engines does not reset `TrackingConfig`.
 
+## Game view
+
+*Head tracking > Game view* lets the head move the camera in games, for example to look at
+the mirrors (`engine/src/gameview.rs`). Off by default. It needs head tracking and spatial
+audio on, because the tracker only runs with a session, and it uses the head angles without
+the scene's sensitivity and axis options. Straight ahead is the tracker's front, so
+Recentre (`Ctrl+Alt+R`) resets it; auto recentre slowly moves it while you look aside.
+
+- **Smooth, through opentrack** (`Mode` "opentrack"): for games with TrackIR or FreeTrack
+  support, such as Assetto Corsa. About 125 times a second the engine sends the angles to
+  [opentrack](https://github.com/opentrack/opentrack) on this PC: a UDP packet to
+  127.0.0.1:4242 with x, y, z (always 0), yaw, pitch and roll as six little-endian doubles.
+  Yaw and pitch are multiplied by `Gain`. When tracking ends, one packet looks straight
+  ahead. In opentrack choose Input *UDP over network* (port 4242) and Output *freetrack 2.0
+  Enhanced*, press *Start*, then start the game. If left and right are swapped, invert Yaw
+  in opentrack's output options.
+- **Look left / right keys** (`Mode` "keys"): for games without head tracking, such as Forza
+  and F1. Past `Angle` the chosen key is held, and let go once the head is back within 70 %
+  of it. Set the same keys in the game. Keys go only to a window that covers its whole
+  screen, not to a maximised window with a title bar; a full-screen video counts too. While
+  Num Lock is off, the number pad keys act as arrows, as they do on the keyboard. Keys are
+  let go when the window, tracking or the switch changes. A game started as administrator
+  does not receive them unless Soundstage runs as administrator too.
+
+Some online games forbid programs that press keys. Check the game's rules, or use the keys
+offline only.
+
+`GameView` in settings.json (`gameView.setConfig` takes the same names in camelCase):
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| Enabled | false | | on/off |
+| Mode | "opentrack" | opentrack, keys | how the game gets it |
+| Gain | 2.0 | 0.5 to 5 | view degrees per head degree (opentrack) |
+| Angle | 20 | 8 to 60 | degrees before a key is held (keys) |
+| LeftKey / RightKey | "" | A to Z, 0 to 9, Num0 to Num9, Left, Right, Up, Down | empty presses nothing |
+
+Not yet tried with real headphones or a real game.
+
 ## Protocol
 
 Commands (app to engine, JSON lines):

@@ -47,6 +47,7 @@ const CAPABILITIES: &[&str] = &[
     "audio.formats",
     "tracking.diagnostics",
     "tracking.config",
+    "gameView",
     "spatial.layouts",
     "spatial.liveSwitch",
     "hrtf.library",
@@ -613,6 +614,14 @@ fn spec(cmd: &str) -> Option<Spec> {
             ("invertRoll", Bool, false),
             ("pitchEnabled", Bool, false),
             ("rollEnabled", Bool, false),
+        ],
+        "gameView.setConfig" => &[
+            ("enabled", Bool, false),
+            ("mode", Str, false),
+            ("gain", Num, false),
+            ("angle", Num, false),
+            ("leftKey", Str, false),
+            ("rightKey", Str, false),
         ],
         "spatial.getLayout" | "hrtf.list" => &[],
         "spatial.setLayout" => &[

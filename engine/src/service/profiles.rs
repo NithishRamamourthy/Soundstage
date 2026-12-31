@@ -30,7 +30,7 @@ const MAX_KEYS: usize = 256;
 
 /// settings.json keys that are never part of a profile: the file's own bookkeeping, window
 /// and app behaviour, what belongs to the headphones (devices, headphone correction), what
-/// Soundstage is doing right now, and the "Use Soundstage defaults" switch (so a profile,
+/// Soundstage is doing right now, the game view, and the "Use Soundstage defaults" switch (so a profile,
 /// applied by hand or automatically, never switches the defaults off behind the user's
 /// back; it changes their stored settings, which play once the switch is off).
 pub const EXCLUDED: &[&str] = &[
@@ -45,6 +45,7 @@ pub const EXCLUDED: &[&str] = &[
     "AutoProfiles",
     "HeadphoneCorrection",
     "UseDefaults",
+    "GameView",
 ];
 
 /// The settings keys that take effect without restarting audio. Anything else a profile
