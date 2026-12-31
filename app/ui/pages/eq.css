@@ -92,3 +92,37 @@
 @media (prefers-reduced-motion: reduce) {
   .pg-eq .eqp-gr-fill { transition: none; }
 }
+
+/* Find your EQ (eq-finder.js) */
+.pg-eq .eqf .card-head { margin-bottom: 12px; }
+.pg-eq .eqf-body { display: flex; flex-direction: column; gap: 14px; }
+.pg-eq .eqf-body h3 { margin: 0; font-size: 18px; outline: none; }
+.pg-eq .eqf-body h3 + .hint { margin: -8px 0 0; }
+.pg-eq .eqf-steps { display: flex; gap: 6px; }
+.pg-eq .eqf-steps span { flex: 1; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .1); }
+.pg-eq .eqf-steps .done { background: var(--accent); }
+.pg-eq .eqf-steps .now { background: var(--accent-2); }
+.pg-eq .eqf-source { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; min-height: 42px; }
+.pg-eq .eqf-source .segmented { width: 280px; }
+.pg-eq .eqf-source .segmented .active { background: rgba(255, 255, 255, .12); }
+.pg-eq .eqf-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px; }
+.pg-eq .eqf-choice {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 96px; cursor: pointer;
+  border-radius: 14px; border: 1px solid var(--line-hi); background: rgba(0, 0, 0, .22); color: var(--text-2); transition: background .2s, border-color .2s;
+}
+.pg-eq .eqf-choice:hover { background: rgba(255, 255, 255, .06); }
+.pg-eq .eqf-choice:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.pg-eq .eqf-choice.active { border-color: var(--accent); background: rgba(94, 234, 212, .1); color: var(--text); }
+.pg-eq .eqf-letter { font-size: 22px; font-weight: 700; }
+.pg-eq .eqf-now { font-size: 12px; color: var(--text-3); }
+.pg-eq .eqf-choice.active .eqf-now { color: var(--accent); }
+.pg-eq .eqf-choices.two .eqf-choice { min-height: 72px; }
+.pg-eq .eqf-choices.two .eqf-letter { font-size: 16px; }
+.pg-eq .eqf-bands { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 28px; }
+.pg-eq .eqf-band { display: grid; grid-template-columns: 132px minmax(0, 1fr) 44px; align-items: center; gap: 12px; font-size: 13px; }
+.pg-eq .eqf-band b { font-weight: 500; }
+.pg-eq .eqf-band small { color: var(--text-3); font-size: 12px; }
+.pg-eq .eqf-val { text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.pg-eq .eqf-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pg-eq .eqf-name { width: 180px; }
+@media (max-width: 900px) { .pg-eq .eqf-bands { grid-template-columns: minmax(0, 1fr); } }

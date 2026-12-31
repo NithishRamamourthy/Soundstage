@@ -129,8 +129,8 @@ window.Bridge = (() => {
     isLfe: [false, false, false, true, false, false, false, false],
   };
   const state = {
-    version: "0.13.0", engine: "rust", engineState: "Idle", recovering: false,
-    isOn: false, isRunning: false, testing: false, directCompare: false, isFixing: false,
+    version: "0.14.0", engine: "rust", engineState: "Idle", recovering: false,
+    isOn: false, isRunning: false, testing: false, audition: null, directCompare: false, isFixing: false,
     trackerMissing: false, statusText: "Off", statusKind: "idle", error: null, devices,
     outputId: "hp", sourceId: "steam", sourceLayoutText: "Set to 7.1 surround.", canSetUpSurround: false,
     noVirtualDevice: false,
@@ -227,7 +227,7 @@ window.Bridge = (() => {
   };
   const capabilities = ["protocol.ids", "protocol.errors", "protocol.health", "settings.schema", "profiles", "profiles.importExport", "profiles.auto", "headphones",
     "audio.diagnostics", "audio.recovery", "audio.buffering", "audio.formats", "tracking.diagnostics", "tracking.config", "gameView",
-    "spatial.layouts", "spatial.liveSwitch", "hrtf.library", "hrtf.sofaImport", "fx.chain", "fx.spectrum", "room.acoustics", "room.impulseResponse",
+    "spatial.layouts", "spatial.liveSwitch", "hrtf.library", "hrtf.sofaImport", "fx.chain", "fx.spectrum", "fx.audition", "room.acoustics", "room.impulseResponse",
     "devices.management", "devices.capabilities", "devices.batteryAlerts", "devices.presets", "calibration.headphoneCorrection", "sound.defaults", "output.switchBack"];
   const engineInfo = { protocol: 2, minProtocol: 1, engine: "rust", version: state.version, schemaVersion: 2, capabilities, client: "preview", clientProtocol: 2 };
   const copy = (v) => JSON.parse(JSON.stringify(v));
@@ -357,6 +357,13 @@ window.Bridge = (() => {
   }
 
   // pages/preview-data.js may refuse headphone controls the way the engine's model check does.
+  // "Find your EQ" (pages/preview-data.js answers its command): what the engine's state says.
+  const previewAudition = (what) => {
+    if (what === "music") { state.testing = true; state.isOn = false; state.isRunning = true; }
+    else if (state.audition === "music") { state.testing = false; state.isRunning = false; }
+    state.audition = what;
+    emitState();
+  };
   let hpGate = null;
   const send = (m) => {
     const refusal = hpGate && typeof m.cmd === "string" && m.cmd.startsWith("hp.") ? hpGate(m.cmd) : null;
@@ -531,7 +538,7 @@ window.Bridge = (() => {
     }, 80);
   });
   return {
-    preview: true,
+    preview: true, previewAudition,
     on,
     send,
     request: makeRequest(previewTransport),

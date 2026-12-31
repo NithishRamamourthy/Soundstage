@@ -152,7 +152,37 @@ impl<const N: usize> Cascade<N> {
     }
 }
 
+/// How far below the original level "Find your EQ" plays, dB: room for the boosts.
+const AUDITION_DB: f64 = -8.0;
+
 impl EqConfig {
+    /// The graphic EQ with these gains for comparing by ear: the preamp makes every set of
+    /// gains equally loud (K-weighted, for the demo music's spectrum), as the louder of two
+    /// sounds is otherwise the one people pick.
+    pub fn audition(gains: &[f64]) -> EqConfig {
+        let fs = 48000.0;
+        let mut eq = EqConfig {
+            enabled: true,
+            mode: EqMode::Graphic,
+            preset: "Custom".into(),
+            graphic_gains: gains.to_vec(),
+            auto_preamp: false,
+            ..Default::default()
+        };
+        eq.sanitize();
+        let d = eq.design(fs);
+        let (shelf, high_pass) = super::dynamics::k_weighting(fs);
+        let (mut flat, mut with_eq) = (0.0, 0.0);
+        for (f, power) in crate::dsp::music::spectrum() {
+            let k = shelf.magnitude_db(*f, fs) + high_pass.magnitude_db(*f, fs);
+            flat += power * 10f64.powf(k / 10.0);
+            with_eq += power * 10f64.powf((k + d.bands_db(*f, fs)) / 10.0);
+        }
+        eq.preamp_db = AUDITION_DB - 10.0 * (with_eq / flat).log10();
+        eq.sanitize();
+        eq
+    }
+
     /// Clamps every value into range and replaces anything non-finite; never fails.
     pub fn sanitize(&mut self) {
         self.bands.truncate(MAX_BANDS);
@@ -537,6 +567,40 @@ pub type EqProcessor = CascadeProcessor<MAX_BANDS>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audition_plays_every_choice_equally_loud() {
+        // The demo music through each EQ, measured K-weighted.
+        let loud = |gains: [f64; 10]| {
+            let fs = 48000.0;
+            let eq = EqConfig::audition(&gains);
+            let d = eq.design(fs);
+            let (k1, k2) = super::super::dynamics::k_weighting(fs);
+            let mut st = [State::default(); MAX_BANDS + 2];
+            let mut music = crate::dsp::music::DemoMusic::new(48000);
+            let mut e = 0.0;
+            for _ in 0..48000 * 10 {
+                let mut x = music.next().0 as f64 * d.preamp;
+                for (st, c) in st.iter_mut().zip(&d.coefs[..d.count]) {
+                    x = st.tick(c, x);
+                }
+                x = st[MAX_BANDS].tick(&k1, x);
+                x = st[MAX_BANDS + 1].tick(&k2, x);
+                e += x * x;
+            }
+            10.0 * f64::log10(e / 480000.0) - 0.691
+        };
+        let flat = loud([0.0; 10]);
+        for g in [
+            [8.0, 8.0, 6.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 5.0, 7.0, 7.0],
+            [-6.0, -6.0, -4.0, 0.0, 2.0, 4.0, 4.0, 2.0, 0.0, 0.0],
+        ] {
+            let diff = loud(g) - flat;
+            println!("{:.1} LUFS flat, {:?} {:+.2} dB", flat, g, diff);
+            assert!(diff.abs() < 0.7, "{:?} is {:+.2} dB off", g, diff);
+        }
+    }
 
     #[test]
     fn processor_applies_design_and_crossfades() {

@@ -10,6 +10,7 @@ pub mod hrtf_library;
 pub mod hrtf_set;
 pub mod ir;
 pub mod layouts;
+pub mod music;
 pub mod room;
 pub mod sha256;
 pub mod simple;

@@ -69,6 +69,7 @@ Sony model connected over Bluetooth; see [docs/compatibility.md](docs/compatibil
 **Soundstage EQ, processing and room** ([dsp-and-room.md](docs/dsp-and-room.md))
 
 - Soundstage EQ: up to 16 parametric bands or a 10-band graphic EQ, presets and your own, import and export, a live spectrum analyser (separate from the headphones' own EQ), and a note saying why when the EQ cannot be heard
+- *Find your EQ*: music plays while you pick what sounds best over five quick rounds, all equally loud, with the built-in demo music or your own; then fine-tune the result and save it as a preset
 - Compressor, look-ahead limiter, loudness levelling (approximate), bass management, crossfeed, stereo width, balance, mono; a safety limiter always guards against clipping
 - Room acoustics: Classic (the built-in room amount), Studio, Living room, Cinema, Concert hall, Small room, Large room, Neutral or Custom, with A/B compare
 - Your own room recordings (impulse responses, WAV, up to 10 s)
