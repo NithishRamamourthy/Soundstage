@@ -16,7 +16,7 @@ speakers stay fixed in the room as you turn your head; without it they turn with
 > run without audio devices, Bluetooth or a motion sensor: see the
 > [known limitations](docs/known-limitations.md) and the [hardware test list](docs/hardware-testing.md).
 
-![Soundstage 0.13.0 dashboard](docs/screenshots/dashboard.png)
+![Soundstage 0.14.0 dashboard](docs/screenshots/dashboard.png)
 
 | | |
 |---|---|
@@ -24,7 +24,7 @@ speakers stay fixed in the room as you turn your head; without it they turn with
 | ![Head tracking](docs/screenshots/tracking.png) **Head tracking** | ![Room acoustics](docs/screenshots/room.png) **Room acoustics** |
 | ![HRTF library](docs/screenshots/hrtf.png) **Ear profile (HRTF) library** | ![Diagnostics](docs/screenshots/diagnostics.png) **Diagnostics** |
 
-*Screenshots of the 0.13.0 interface, taken in the app's built-in preview mode, which fills the
+*Screenshots of the 0.14.0 interface, taken in the app's built-in preview mode, which fills the
 pages with sample values (no engine or headphones attached), at a 1280 x 800 window.*
 
 ## Install
@@ -69,9 +69,12 @@ Sony model connected over Bluetooth; see [docs/compatibility.md](docs/compatibil
 **Soundstage EQ, processing and room** ([dsp-and-room.md](docs/dsp-and-room.md))
 
 - Soundstage EQ: up to 16 parametric bands or a 10-band graphic EQ, presets and your own, import and export, a live spectrum analyser (separate from the headphones' own EQ), and a note saying why when the EQ cannot be heard
+- *Find your EQ*: music plays while you pick what sounds best over five quick rounds, all equally loud, with the built-in demo music or your own; then fine-tune the result and save it as a preset
 - Compressor, look-ahead limiter, loudness levelling (approximate), bass management, crossfeed, stereo width, balance, mono; a safety limiter always guards against clipping
 - Room acoustics: Classic (the built-in room amount), Studio, Living room, Cinema, Concert hall, Small room, Large room, Neutral or Custom, with A/B compare
 - Your own room recordings (impulse responses, WAV, up to 10 s)
+
+![Find your EQ on the Soundstage EQ page](docs/screenshots/eq-finder.png)
 
 **Head tracking** ([head-tracking.md](docs/head-tracking.md))
 

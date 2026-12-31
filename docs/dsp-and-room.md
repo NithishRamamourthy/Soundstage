@@ -320,6 +320,7 @@ with an `fx` event (except `fx.presets`, which answers with `fxPresets`).
 | `fx.import` | `path` | Import an EQ file (see format), add it to the user presets and apply it |
 | `fx.export` | `path` | Write the current EQ as an EQ file (`.json`) |
 | `fx.spectrum` | `on` | Start or stop the `spectrum` event stream |
+| `fx.audition` | `on`, `gains` (ten dB values), `music` | *Find your EQ*: play these graphic EQ gains in place of the EQ, not saved, with the preamp set so every set of gains is equally loud (K-weighted, for the demo music's spectrum, so with other music it is approximate; 8 dB below normal for headroom). `music` true plays the demo music (live audio pauses and comes back after), false leaves live audio playing. `on` false ends it. Refused while *Use Soundstage defaults* or direct compare is on. The `state` event's `audition` is `"music"`, `"live"` or null |
 | `room.get` | | Emit `fx` |
 | `room.set` | `config`: partial room config | A changed `preset` first loads that preset's values, then other fields in the same config override them. To switch preset, send `{"preset":"Cinema"}` alone. `irPath` is ignored here |
 | `room.compare` | `on` | Dry/processed A/B for the room stage (not saved) |

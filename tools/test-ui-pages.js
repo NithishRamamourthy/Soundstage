@@ -200,6 +200,18 @@ const pvHrtf = previewFor("WH-1000XM6", false).R["hrtf.list"]();
 ok(pvHrtf.profiles.map((p) => p.id).join() === bundledIds.join(), "preview hrtf.list matches assets/ear-profiles/index.json (" + pvHrtf.profiles.length + " profiles)");
 ok(pvHrtf.profiles.every((p) => { const q = index.profiles.find((x) => x.id === p.id); return !q || (q.name === p.name && q.dataset === p.dataset && !!q.recommended === !!p.recommended && q.itdUs === p.itdUs); }), "preview profile names, datasets, recommendations and ITDs match the index");
 ok(bundledIds.every((id) => bsrc.includes('"' + id + '"')), "bridge.js preview state lists every bundled profile");
+// "Find your EQ" (eq-finder.js): rounds build on each other, one choice changes nothing.
+vm.runInContext(fs.readFileSync(path.join(ui, "eq-finder.js"), "utf8"), ctxv);
+{
+  const F = win.EqFinder._test;
+  const base = [6, 5, 3, 0, 0, 0, 0, -11, 0, 0];
+  ok(F.ROUNDS.every((r) => { const c = F.choices(r, base); return c.length >= 3 && c.filter((x) => x.same).length === 1 && c.find((x) => x.same).gains.join() === base.join(); }), "EQ finder: every round offers the sound so far once");
+  ok(F.ROUNDS.every((r) => F.choices(r, base).every((c) => c.gains.length === 10 && c.gains.every((g) => g >= -12 && g <= 12))), "EQ finder: gains stay within the graphic EQ's range");
+  ok(F.ROUNDS.every((r) => { const c = F.choices(r, base).map((x) => x.gains.join()); return new Set(c).size === c.length; }), "EQ finder: no two choices are the same");
+  ok(F.choices(F.ROUNDS[4], F.FLAT).length === 1, "EQ finder: the strength round is skipped when nothing was picked");
+  ok(F.shuffled([1, 2, 3, 4, 5]).sort().join() === "1,2,3,4,5" && F.shuffled([1, 2, 3], () => 0).join() !== "1,2,3", "EQ finder: choices are shuffled, none lost");
+  ok(F.freeName([]) === "My EQ" && F.freeName(["my eq", "My EQ 2"]) === "My EQ 3", "EQ finder: suggests a free name");
+}
 // "Use Soundstage defaults" (use-defaults.js), the preview's state for it (bridge.js) and
 // the preview's fx and correction answers while it is on (preview-data.js).
 vm.runInContext(fs.readFileSync(path.join(ui, "use-defaults.js"), "utf8"), ctxv);

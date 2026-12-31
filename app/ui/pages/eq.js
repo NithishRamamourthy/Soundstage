@@ -118,7 +118,7 @@
 
   /** Why the EQ on this page cannot be heard now, or "" (state event data, fx config). */
   function silentReason(st, c) {
-    if (!st || !c || (st.useDefaults && st.useDefaults.enabled)) return "";   // the defaults have their own note
+    if (!st || !c || st.audition || (st.useDefaults && st.useDefaults.enabled)) return "";   // "Find your EQ" and the defaults say what plays
     if (!st.isOn && !st.testing) return "Spatial audio is off, so this EQ is not playing. Turn on spatial audio to hear it.";
     if (st.directCompare) return "Direct compare is on, so this EQ is skipped. Turn it off on the Spatial audio page to hear the EQ.";
     if (!c.enabled) return "Processing is off, so this EQ is skipped. Turn on Processing to hear it.";
@@ -221,10 +221,12 @@
 
     // While "Use Soundstage defaults" plays (use-defaults.js), say that these settings are kept.
     const defaultsNote = window.UseDefaults ? window.UseDefaults.banner(api, "eq") : null;
+    const finder = window.EqFinder ? window.EqFinder.card(api, () => refresh()) : null; // "Find your EQ" (eq-finder.js)
     const root = h("div", { class: "pg-eq" },
       banner,
       silentNote,
       defaultsNote && defaultsNote.el,
+      finder && finder.el,
       h("section", { class: "card eqp-main", "data-search": "eq-curve" },
         h("div", { class: "card-head" },
           h("div", null,
@@ -819,6 +821,7 @@
     return () => {
       alive = false;
       if (defaultsNote) defaultsNote.destroy();
+      if (finder) finder.destroy();
       sendSoon.flush();
       if (spectrumWanted) { spectrumWanted = false; api.request("fx.spectrum", { on: false }, 4000).catch(() => {}); }
       clearInterval(specTimer);
@@ -835,6 +838,7 @@
     title: "Soundstage EQ",
     search: [
       { label: "Soundstage EQ (software EQ)", keywords: ["eq", "equalizer", "equaliser", "parametric", "graphic", "10-band", "bands", "curve", "spectrum", "analyser"], anchor: "eq-curve" },
+      { label: "Find your EQ (guided listening)", keywords: ["find", "find your eq", "find your equalizer", "perfect eq", "best eq", "personalise", "personalize", "preference"], anchor: "eq-find" },
       { label: "EQ presets, import and export", keywords: ["preset", "bass boost", "vocal", "import eq", "export eq"], anchor: "eq-presets" },
       { label: "Compressor", keywords: ["compressor", "dynamics", "threshold", "ratio"], anchor: "eq-compressor" },
       { label: "Limiter", keywords: ["limiter", "ceiling", "clipping", "peak"], anchor: "eq-limiter" },

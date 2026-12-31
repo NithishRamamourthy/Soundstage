@@ -29,6 +29,7 @@ mod calib_cmds;
 mod correction_cmds;
 mod defaults_cmds;
 mod devices_cmds;
+mod finder_cmds;
 mod mixer_cmds;
 mod output_cmds;
 mod spatial_cmds;
@@ -57,6 +58,7 @@ const FX_COMMANDS: &[&str] = &[
     "fx.import",
     "fx.export",
     "fx.spectrum",
+    "fx.audition",
     "room.get",
     "room.set",
     "room.compare",
@@ -88,6 +90,8 @@ pub struct AppService {
     picked_output: Option<String>,
     is_on: bool,
     testing: bool,
+    /// The EQ "Find your EQ" is playing, if it is open.
+    audition: Option<finder_cmds::Audition>,
     direct_compare: bool,
     /// The capture device Soundstage made the Windows output, until that is undone.
     routed_output: Option<String>,
@@ -208,6 +212,7 @@ impl AppService {
             hpc: Default::default(),
             game_view: Default::default(),
             game_view_thread: None,
+            audition: None,
         };
         app.engine.set_fx(app.fx.clone());
         // Processing overlay, room and match direct, from the settings in effect.
@@ -967,6 +972,10 @@ impl AppService {
 
     /// Runs an `fx.` or `room.` command (see dsp/fx/control.rs and docs/dsp-and-room.md).
     fn handle_fx(&mut self, a: &Args) {
+        if a.cmd() == "fx.audition" {
+            self.audition_command(a);
+            return;
+        }
         let out = crate::dsp::fx::control::handle(
             &self.fx,
             &mut self.settings.processing,
@@ -1213,6 +1222,7 @@ impl AppService {
 
     fn toggle_test_sound(&mut self) {
         self.calibration_interrupted();
+        self.finder_interrupted();
         if self.testing {
             self.testing = false;
             self.engine.stop();
@@ -1272,6 +1282,7 @@ impl AppService {
             ..Default::default()
         };
         let options = self.calibration_options(options);
+        let options = self.finder_options(options);
         if options.output_id.is_none() {
             self.fail_or_wait("Choose your headphones first.", FaultReason::OutputMissing);
             return;
@@ -1776,6 +1787,7 @@ impl AppService {
                 "isOn": self.is_on,
                 "isRunning": self.engine.is_running(),
                 "testing": self.testing,
+                "audition": self.audition.as_ref().map(|_| if self.finder_music_playing() { "music" } else { "live" }),
                 "directCompare": self.direct_compare,
                 "isFixing": self.is_fixing,
                 "engineState": self.engine_state().name(),

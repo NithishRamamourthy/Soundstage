@@ -333,6 +333,12 @@
   R["fx.presets"] = () => fxData();
   R["fx.import"] = notInPreview;
   R["fx.export"] = notInPreview;
+  // The preview has no sound; it only shows what would be playing.
+  R["fx.audition"] = (a) => {
+    if (a.on && defaultsOn) refuse("invalid_argument", "Turn off \"Use Soundstage defaults\" first: your own EQ does not play while it is on.");
+    B.previewAudition(a.on ? (a.music ? "music" : "live") : null);
+    return fxData();
+  };
   R["fx.spectrum"] = (a) => {
     clearInterval(spectrumTimer);
     spectrumTimer = null;

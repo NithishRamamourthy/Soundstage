@@ -73,6 +73,8 @@ pub enum DemoSignal {
     Noise,
     /// Band-limited pink-noise bursts for the calibration test (calibration/signals.rs).
     Calibration(crate::calibration::signals::CalibSignal),
+    /// The stereo demo music for "Find your EQ" (dsp/music.rs); needs a two-speaker mask.
+    Music,
 }
 
 /// The single test source of a demo session without a channel mask.
@@ -671,8 +673,10 @@ fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: SessionDsp, si
             s,
             session.source_rate,
         )),
-        DemoSignal::Noise => None,
+        _ => None,
     };
+    let mut music = (signal == DemoSignal::Music && ch == 2)
+        .then(|| crate::dsp::music::DemoMusic::new(session.source_rate));
     let start = Instant::now();
     let mut produced: i64 = 0;
     let c = &session.counters;
@@ -683,6 +687,10 @@ fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: SessionDsp, si
             let n = due.min(BLOCK as i64) as usize;
             in_buf[..n * ch].fill(0.0);
             for i in 0..n {
+                if let Some(m) = music.as_mut() {
+                    (in_buf[i * 2], in_buf[i * 2 + 1]) = m.next();
+                    continue;
+                }
                 if let Some(g) = calib.as_mut() {
                     in_buf[i * ch] = g.next();
                     continue;

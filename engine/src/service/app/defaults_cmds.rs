@@ -25,13 +25,21 @@ impl AppService {
 
     /// Puts the processing chain, room and match direct in effect: the defaults while the
     /// switch is on (played as an overlay, so the stored settings keep taking edits),
-    /// else the user's. The ear model and the headphone correction are applied by their
+    /// else the user's, with the EQ "Find your EQ" is playing if it is open. The ear model and the headphone correction are applied by their
     /// own paths (`apply_ear_model`, `correction_refresh`).
     pub(super) fn apply_sound(&self) {
-        let overlay = self.defaults_on().then(|| {
+        let overlay = if self.defaults_on() {
             let d = use_defaults::defaults();
-            (d.processing, d.room)
-        });
+            Some((d.processing, d.room))
+        } else {
+            // "Find your EQ" plays its choices over the user's other settings.
+            self.audition.as_ref().map(|f| {
+                let mut p = self.settings.processing.clone();
+                p.enabled = true;
+                p.eq = f.eq.clone();
+                (p, self.settings.room.clone())
+            })
+        };
         self.fx.set_overlay(overlay);
         self.engine
             .render

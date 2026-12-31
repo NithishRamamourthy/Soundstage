@@ -184,6 +184,7 @@ Behaviour:
 | `fx.savePreset`, `fx.deletePreset` | `name` | `fx` data |
 | `fx.import`, `fx.export` | `path` (absolute, `.json`) | `fx` data |
 | `fx.reset` | none (after a confirmation) | `fx` data |
+| `fx.audition` | `on`, `gains`, `music`: *Find your EQ* (`eq-finder.js`, loaded by `index.html`) | none |
 | `fx.spectrum` | `on`: true on mount and when the window becomes visible, false when hidden and on unmount | `fx` data |
 
 `fx` data fields used: `config` (`enabled`, `eq` {`enabled`, `mode`, `preset`, `bands`
