@@ -28,7 +28,7 @@ list. Planned work is in [roadmap.md](roadmap.md).
   sensor's Bluetooth channel itself, which other phones may refuse.
 - No app mixer and no switching of profiles by app: Android hands over one mix of all apps.
 - LDAC is held at 660 kbps while head tracking is on, with no switch for it.
-- No ready-made download, and CI does not build the Kotlin app.
+- CI does not build the Kotlin app: the APK is built by hand and added to a release by hand.
 
 ## Audio
 

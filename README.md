@@ -178,7 +178,7 @@ themselves.
 **Set it up**
 
 1. Install Shizuku and start it (its app shows how; without root it has to be started again after each restart of the phone).
-2. There is no download yet: build the app ([android/README.md](android/README.md)) and install it.
+2. Download **[`Soundstage-Android-0.1.1.apk`](https://github.com/hawk0x/Soundstage/releases/tag/v0.14.0)** on the phone, open it and allow the install. Or build it yourself ([android/README.md](android/README.md)).
 3. Open Soundstage and follow the setup guide: allow it in Shizuku, then nearby devices and notifications.
 4. Connect the headphones, turn on spatial audio, look straight ahead and tap **Recentre**.
 
