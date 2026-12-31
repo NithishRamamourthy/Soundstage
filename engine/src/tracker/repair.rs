@@ -7,7 +7,7 @@
 //! see NOTICE.md). One change: the upstream tool picks the headset by reading its
 //! Bluetooth service record; this picks connected paired devices whose names are Sony
 //! headphones, and as upstream only ever restores a service that has no live device.
-#![cfg(windows)]
+#![cfg(desktop)]
 
 use crate::bt;
 use crate::win::{from_wide, wide, OwnedHandle};

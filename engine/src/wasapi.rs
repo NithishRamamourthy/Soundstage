@@ -245,10 +245,10 @@ impl std::fmt::Display for WaveFormat {
     }
 }
 
-#[cfg(windows)]
+#[cfg(desktop)]
 pub use imp::*;
 
-#[cfg(windows)]
+#[cfg(desktop)]
 mod imp {
     use super::{AudioError, DeviceInfo, DeviceKind, WaveFormat};
     use crate::win::wide;
@@ -680,29 +680,33 @@ mod imp {
     fn _assert_interface<T: Interface>() {}
 }
 
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 mod stub {
     use super::DeviceInfo;
     use std::collections::HashMap;
     pub fn list_outputs(_cache: &mut HashMap<String, usize>) -> Vec<DeviceInfo> {
-        Vec::new()
+        crate::phone::audio_devices()
     }
+    /// The phone's apps always play into Soundstage while it is on: nothing to switch.
     pub fn default_render_id() -> Option<String> {
-        None
+        crate::phone::connected().then(|| crate::phone::SOURCE_ID.into())
     }
     pub fn set_default_render(_id: &str) -> bool {
         false
     }
     pub fn com_init() {}
-    pub fn device_state(_id: &str) -> Option<crate::devices::DeviceState> {
-        None
+    pub fn device_state(id: &str) -> Option<crate::devices::DeviceState> {
+        device_name(id).map(|_| crate::devices::DeviceState::Active)
     }
-    pub fn device_name(_id: &str) -> Option<String> {
-        None
+    pub fn device_name(id: &str) -> Option<String> {
+        crate::phone::audio_devices()
+            .into_iter()
+            .find(|d| d.id == id)
+            .map(|d| d.name)
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 pub use stub::*;
 
 #[cfg(test)]

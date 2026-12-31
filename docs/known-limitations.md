@@ -22,6 +22,14 @@ list. Planned work is in [roadmap.md](roadmap.md).
   preview, not observed in the real app for this release
   ([user-interface.md](user-interface.md#known-limitations)).
 
+## Android
+
+- Tried on one phone only (Galaxy S25 Ultra, Android 17) with the WH-1000XM6. Head tracking opens the
+  sensor's Bluetooth channel itself, which other phones may refuse.
+- No app mixer and no switching of profiles by app: Android hands over one mix of all apps.
+- LDAC is held at 660 kbps while head tracking is on, with no switch for it.
+- No ready-made download, and CI does not build the Kotlin app.
+
 ## Audio
 
 - Apps must play into a **virtual playback device**, which Soundstage captures in loopback.

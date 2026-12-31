@@ -54,10 +54,10 @@ impl Backend for Scanner {
 /// Windows 11 build is later).
 pub const PROCESS_LOOPBACK_MIN_BUILD: u32 = 20348;
 
-#[cfg(windows)]
+#[cfg(desktop)]
 pub use imp::*;
 
-#[cfg(windows)]
+#[cfg(desktop)]
 mod imp {
     use super::SessionInfo;
     use crate::mixer::model::{exe_stem, icon_name, session_key, DeviceRole, SessionState};
@@ -322,10 +322,10 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 pub use stub::*;
 
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 mod stub {
     use super::SessionInfo;
 

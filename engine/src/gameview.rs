@@ -371,7 +371,7 @@ fn write_pose(h: &Heap, [yaw, pitch, roll]: [f64; 3]) {
     h.data[heap::DATA_ID].fetch_add(1, Relaxed);
 }
 
-#[cfg(windows)]
+#[cfg(desktop)]
 fn open_heap() -> Option<&'static Heap> {
     let h = Heap::open()?;
     h.data[heap::CAM_WIDTH].store(100, Relaxed);
@@ -382,7 +382,7 @@ fn open_heap() -> Option<&'static Heap> {
     Some(h)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 fn open_heap() -> Option<&'static Heap> {
     None
 }
@@ -390,7 +390,7 @@ fn open_heap() -> Option<&'static Heap> {
 /// Where games look up the folder of their head tracking library (per user).
 /// After a crash the entries keep pointing at Soundstage, which is harmless: TrackIR and
 /// opentrack write their own each time they start.
-#[cfg(windows)]
+#[cfg(desktop)]
 mod registry {
     use windows::core::{w, HSTRING, PCWSTR};
     use windows::Win32::System::Registry::*;
@@ -473,7 +473,7 @@ mod registry {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 mod registry {
     #[allow(dead_code)]
     pub struct Entry;
@@ -488,7 +488,7 @@ mod registry {
 /// Whether the window in front covers its whole screen, as a game does. A maximised window
 /// with a title bar does not count: it covers the screen too when the taskbar hides itself.
 /// shortcut: any full-screen program counts, also a video; list games by name if that bothers.
-#[cfg(windows)]
+#[cfg(desktop)]
 fn full_screen_in_front() -> bool {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{
@@ -536,7 +536,7 @@ fn full_screen_in_front() -> bool {
 }
 
 /// Presses or releases a key by scan code, which is what games read.
-#[cfg(windows)]
+#[cfg(desktop)]
 fn send_key(key: Key, down: bool) {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     unsafe {
@@ -561,12 +561,12 @@ fn send_key(key: Key, down: bool) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 fn full_screen_in_front() -> bool {
     false
 }
 
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 fn send_key(key: Key, _down: bool) {
     let _ = (key.vk, key.extended);
 }

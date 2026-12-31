@@ -1,0 +1,33 @@
+[package]
+name = "soundstage-android"
+version = "0.1.0"
+description = "Soundstage's engine as a library for the Android app"
+license = "MIT"
+edition = "2021"
+rust-version = "1.80" # as the engine, for the same clippy checks
+publish = false
+
+[lib]
+name = "soundstage"
+crate-type = ["cdylib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+miniz_oxide = "0.8"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
+
+# The sound has to keep up in tests as well.
+[profile.dev]
+opt-level = 2
+
+# Only for the tests on a Windows PC: a file shared with the game client opens a memory
+# mapping there. Never part of the phone's library.
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = ["Win32_Foundation", "Win32_Security", "Win32_System_Memory"]

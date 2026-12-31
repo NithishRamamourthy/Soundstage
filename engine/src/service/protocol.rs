@@ -86,6 +86,10 @@ static OUT: Mutex<()> = Mutex::new(());
 /// Sends one event to the app. Safe to call from any thread.
 pub fn emit(kind: &str, data: Value) {
     let line = json!({ "type": kind, "data": data }).to_string();
+    #[cfg(not(desktop))]
+    if crate::phone::event(&line) {
+        return;
+    }
     let _g = OUT.lock().unwrap_or_else(|e| e.into_inner());
     let mut out = std::io::stdout().lock();
     // If the app has gone, writing fails; the stdin loop ends shortly after.
@@ -99,6 +103,10 @@ pub fn log(message: &str) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
+    #[cfg(not(desktop))]
+    if crate::phone::event(&json!({ "type": "log", "data": message }).to_string()) {
+        return;
+    }
     let secs = (now / 1000) % 86400;
     eprintln!(
         "{:02}:{:02}:{:02}.{:03} {}",

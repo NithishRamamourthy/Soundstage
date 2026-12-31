@@ -9,6 +9,7 @@ tracking or the headphone controls work on a real PC with real headphones; that 
 |---|---|---|---|
 | Rust unit tests | `cargo test --release --locked` (in `engine/`) | Linux, Windows | blocking |
 | Rust engine self-test | `soundstage-engine --selftest` | Linux, Windows | blocking (both) |
+| Android core | `cargo test --release --locked`, clippy and rustfmt (in `android/core/`): the engine as the phone builds it, run with a made-up phone | Linux, Windows | blocking |
 | C# unit tests | `dotnet test src/Soundstage.Tests/Soundstage.Tests.csproj -c Release` | Linux, Windows | blocking (both) |
 | Classic engine self-test | `soundstage-cli --selftest` | Linux, Windows | blocking (both) |
 | Cross-engine conformance | `python3 tests/conformance/conformance.py` | self-tests everywhere; protocol on Linux | contract blocking, parity reported |
@@ -98,7 +99,7 @@ classic engine shows "Stopped".
 
 `.github/workflows/build.yml`:
 
-1. `checks` (ubuntu-latest): Rust tests, Linux self-test, rustfmt on both crates, clippy
+1. `checks` (ubuntu-latest): Rust tests, Linux self-test, rustfmt on both crates, the same three for the Android core, clippy
    with `-D warnings` on the engine for Linux and for the Windows target (which is also the
    compile check of the Windows-only code), C# build with warnings as errors, `dotnet format
    whitespace`, C# tests, classic self-test, conformance, `THIRD-PARTY-NOTICES.txt` against a
@@ -139,6 +140,9 @@ redistribution, add it there (and to the list in its comment).
 **Making parity blocking.** Once the Rust and C# renderers are meant to match again (or the
 classic engine is retired), change `--parity warn` to `--parity fail` in `build.yml`, or
 update the tolerances in `conformance.py` with a note explaining the new expected gap.
+
+**Android app.** CI does not build the Kotlin app or test it on a phone. Build it, run its lint
+(`gradle :app:lintRelease`) and try it on a virtual phone as [android/README.md](../android/README.md) says.
 
 ## Running everything locally
 

@@ -23,10 +23,10 @@ impl PairedDevice {
     }
 }
 
-#[cfg(windows)]
+#[cfg(desktop)]
 pub use imp::*;
 
-#[cfg(windows)]
+#[cfg(desktop)]
 mod imp {
     use super::PairedDevice;
     use crate::win::from_wide;
@@ -107,12 +107,12 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 pub fn radio_available() -> bool {
-    false
+    crate::phone::connected()
 }
 
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 pub fn paired_devices() -> Vec<PairedDevice> {
-    Vec::new()
+    crate::phone::devices()
 }

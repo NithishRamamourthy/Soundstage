@@ -60,7 +60,7 @@ pub fn process_loopback() -> &'static (Option<u32>, Result<(), String>) {
         let build = sessions::windows_build();
         (
             build,
-            sessions::process_loopback_support(build, cfg!(windows)),
+            sessions::process_loopback_support(build, cfg!(desktop)),
         )
     })
 }
@@ -897,8 +897,8 @@ impl Mixer {
             &entries,
         );
         json!({
-            "available": cfg!(windows),
-            "reason": if cfg!(windows) { Value::Null } else { json!("Audio sessions can only be listed on Windows.") },
+            "available": cfg!(desktop),
+            "reason": if cfg!(desktop) { Value::Null } else { json!("Audio sessions can only be listed on Windows.") },
             "apps": apps,
             "solo": self.solo,
             "soloPending": cfg.restore.len(),
@@ -1249,7 +1249,7 @@ mod tests {
         assert!(cfg.app("spotify").is_none());
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(desktop))]
     #[test]
     fn separate_capture_is_refused_with_a_reason_where_unsupported() {
         let main = RenderSettings::default();
@@ -1296,8 +1296,8 @@ mod tests {
             .handle(&args(json!({"cmd": "mixer.list"})), &mut cfg, &c)
             .unwrap();
         let v = &out.result;
-        assert_eq!(v["available"], json!(cfg!(windows)));
-        if !cfg!(windows) {
+        assert_eq!(v["available"], json!(cfg!(desktop)));
+        if !cfg!(desktop) {
             assert_eq!(v["apps"], json!([]), "no made-up sessions");
             assert_eq!(v["processLoopback"]["supported"], false);
         }

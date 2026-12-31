@@ -1,6 +1,6 @@
 # Soundstage
 
-Spatial audio for Windows 11 with any headphones, with a Soundstage EQ and room acoustics, a
+Spatial audio for Windows 11 with any headphones, and for [Android phones](#android) through Shizuku, with a Soundstage EQ and room acoustics, a
 per-app mixer, a listening test that helps pick your ear profile, and live diagnostics. Sony
 headphones that expose the Android Head Tracker sensor (developed on the WH-1000XM6) add head
 tracking and a full control panel for the headphones.
@@ -28,6 +28,8 @@ speakers stay fixed in the room as you turn your head; without it they turn with
 pages with sample values (no engine or headphones attached), at a 1280 x 800 window.*
 
 ## Install
+
+This is the Windows app. For the phone, see [Android](#android).
 
 **[Download `Soundstage-Setup.exe`](https://github.com/hawk0x/Soundstage/releases/latest)** and run it.
 
@@ -149,7 +151,45 @@ It helps you choose among the installed profiles; it does not create a personal 
 - Everything runs on your PC; nothing about your audio, sensors or apps is sent anywhere
   ([SECURITY.md](SECURITY.md)).
 
-## Using it
+## Android
+
+The same Rust engine with its own app for the phone: head-tracked 3D sound for whatever your
+apps play, without root. [Shizuku](https://shizuku.rikka.app/) gives it the two things Android
+keeps from normal apps, the sound of other apps and the headphones' motion sensor.
+
+| | | |
+|---|---|---|
+| ![Listen](docs/screenshots/android-listen.png) **Listen** | ![Head tracking](docs/screenshots/android-tracking.png) **Head tracking** | ![Find your EQ](docs/screenshots/android-eq-finder.png) **Find your EQ** |
+| ![Equaliser](docs/screenshots/android-eq.png) **Equaliser** | ![Room acoustics](docs/screenshots/android-room.png) **Room acoustics** | ![Headphones](docs/screenshots/android-headphones.png) **Headphones** |
+
+*The real app (0.1.1) and engine on a virtual Android 17 phone. The headphones, their values and
+the head movement are made up there.*
+
+**What it does:** 3D sound with head tracking, the ear profiles and the listening test, the
+Soundstage EQ and *Find your EQ*, room acoustics and sound processing, profiles, and the
+headphones' own controls (noise control, equaliser, battery and the rest). Recentre and Stop are
+in the notification, and there are quick settings tiles for 3D sound and Recentre.
+
+**What it needs:** Android 14 or later on a 64-bit ARM phone, and Shizuku. Head tracking and the
+headphone controls need a supported Sony model. It has been tried on one phone only, a Galaxy S25
+Ultra with Android 17 and the WH-1000XM6; other phones may keep the sensor or the sound to
+themselves.
+
+**Set it up**
+
+1. Install Shizuku and start it (its app shows how; without root it has to be started again after each restart of the phone).
+2. There is no download yet: build the app ([android/README.md](android/README.md)) and install it.
+3. Open Soundstage and follow the setup guide: allow it in Shizuku, then nearby devices and notifications.
+4. Connect the headphones, turn on spatial audio, look straight ahead and tap **Recentre**.
+
+**What it doesn't do**
+
+- App mixer and switching profiles by app: Android hands over one mix of all apps.
+- Sound that apps do not let others record, such as calls and some protected video, is left as it is.
+- While head tracking is on, LDAC is held at 660 kbps so that the sensor's readings and the music
+  both fit over Bluetooth. It is put back afterwards.
+
+## Using it on Windows
 
 1. Connect the headphones.
 2. In Soundstage, choose your headphones and the virtual device to capture (the setup guide
@@ -182,6 +222,8 @@ one app (optional, process loopback) -> its own position ----------------> headp
   exchanges one JSON message per line with the app over stdin/stdout
   ([protocol.md](docs/protocol.md)). Its only dependencies are `serde`, `serde_json` and
   Microsoft's `windows` and `windows-core` crates.
+- `android/`: the Android app: `core/` builds the Rust engine's own files as a library, `app/` is the
+  Kotlin app around it ([android/README.md](android/README.md)).
 - `src/`: the classic C# engine (`Soundstage.Service` is `soundstage-engine-classic.exe`, same
   protocol and settings), its library `Soundstage.Engine`, the `Soundstage.Cli` test runner,
   and the unit tests in `Soundstage.Tests`.

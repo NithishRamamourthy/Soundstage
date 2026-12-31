@@ -36,6 +36,11 @@ impl Drop for PendingGuard {
 
 /// Runs until the app asks the engine to shut down or closes its stdin.
 pub fn run() -> i32 {
+    serve(std::io::BufReader::new(std::io::stdin()))
+}
+
+/// The same with the commands read from `reader`.
+pub fn serve(mut reader: impl std::io::BufRead + Send + 'static) -> i32 {
     std::panic::set_hook(Box::new(|info| {
         // Commands that panic are caught and reported by the command loop; this only
         // records where it happened.
@@ -81,8 +86,6 @@ pub fn run() -> i32 {
     let _ = std::thread::Builder::new()
         .name("stdin".into())
         .spawn(move || {
-            let stdin = std::io::stdin();
-            let mut reader = stdin.lock();
             let mut buf = Vec::new();
             loop {
                 match protocol::read_line_capped(&mut reader, protocol::MAX_LINE_BYTES, &mut buf) {

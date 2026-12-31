@@ -152,6 +152,10 @@ impl Default for AppSettings {
 }
 
 pub fn file_path() -> Option<PathBuf> {
+    #[cfg(not(desktop))]
+    if let Some(dir) = crate::phone::data_dir() {
+        return Some(dir.join("settings.json"));
+    }
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;

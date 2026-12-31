@@ -132,6 +132,7 @@ codes) and the limits are in [protocol.md](protocol.md).
 | `engine/src/mixer/` | app sessions, groups and rules, process loopback capture of separated apps |
 | `engine/src/calibration/` | ear profile listening test: trial plan, signals, scoring, history |
 | `engine/src/selftest.rs` | offline checks run by `--selftest` |
+| `engine/src/phone.rs`, `android/` | the Android app: the engine's files built without the Windows parts (`cfg(desktop)` in `build.rs`), the phone's side of them, and the Kotlin app ([android/README.md](../android/README.md)) |
 | `src/Soundstage.Engine`, `Soundstage.Service`, `Soundstage.Cli` | classic engine library, service exe, CLI (`--selftest`) |
 | `src/Soundstage.Tests` | C# unit tests |
 | `app/src-tauri` | shell: engine bridge (`engine.rs`), window message checks (`ipc.rs`), event forwarding (`forward.rs`), shortcuts, report files, tray, bundling config |

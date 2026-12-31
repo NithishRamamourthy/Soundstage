@@ -47,7 +47,7 @@ pub enum FaultReason {
     /// The previous session did not stop in time.
     StopTimeout,
     /// Live capture is only possible on Windows.
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg_attr(desktop, allow(dead_code))]
     PlatformUnsupported,
     /// Anything else Windows reported.
     Other,
