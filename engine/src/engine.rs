@@ -720,7 +720,7 @@ fn demo_loop(shared: Arc<Shared>, session: Arc<Session>, mut dsp: SessionDsp, si
     }
 }
 
-#[cfg(windows)]
+#[cfg(desktop)]
 #[allow(clippy::too_many_arguments)]
 fn run(
     opt: EngineOptions,
@@ -1203,7 +1203,7 @@ fn run(
 /// The renderers for apps captured on their own, for a live session in which the user has
 /// set some app to be spatialised separately; None otherwise (the session then runs
 /// exactly as without the mixer).
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(desktop), allow(dead_code))]
 fn app_bank(
     opt: &EngineOptions,
     apps: &Arc<crate::mixer::sources::AppSources>,
@@ -1235,22 +1235,24 @@ fn app_bank(
     }
 }
 
-/// Without Windows audio only the test sound can run, into nowhere; it keeps the rest of
-/// the engine testable on other systems.
-#[cfg(not(windows))]
+/// On a phone the app's audio thread runs the session block by block (phone.rs). Without
+/// either only the test sound can run, into nowhere; it keeps the rest of the engine testable
+/// on other systems.
+#[cfg(not(desktop))]
 #[allow(clippy::too_many_arguments)]
 fn run(
     opt: EngineOptions,
     shared: Arc<Shared>,
     pose: Arc<HeadPose>,
     render: Arc<RenderSettings>,
-    _bypass: Arc<AtomicBool>,
+    bypass: Arc<AtomicBool>,
     events: Arc<dyn Fn(EngineEvent) + Send + Sync>,
     fx: Option<FxHandle>,
     _apps: Arc<crate::mixer::sources::AppSources>,
 ) {
     let session_id = shared.session_id.load(Ordering::SeqCst);
-    if !opt.demo {
+    let phone = crate::phone::connected();
+    if !opt.demo && !phone {
         shared.running.store(false, Ordering::SeqCst);
         events(EngineEvent::Faulted {
             session: session_id,
@@ -1258,12 +1260,35 @@ fn run(
         });
         return;
     }
-    let layout = if opt.demo_mask != 0 {
+    let layout = if !opt.demo {
+        SpeakerLayout::from_mask(2, 3)
+    } else if opt.demo_mask != 0 {
         SpeakerLayout::from_mask(opt.demo_mask.count_ones() as usize, opt.demo_mask)
     } else {
         demo_source(&opt)
     };
     let say = |m: String| events(EngineEvent::Log(m));
+    let tracker = (phone && opt.use_tracker).then(|| {
+        pose.reset();
+        let ev = events.clone();
+        crate::tracker::Tracker::start(pose.clone(), Box::new(move |m| ev(EngineEvent::Log(m))))
+    });
+    let stream = |id: &Option<String>| {
+        let id = id.clone().filter(|_| phone)?;
+        Some(crate::diag::StreamInfo {
+            name: crate::wasapi::device_name(&id)?,
+            id,
+            format: crate::wasapi::WaveFormat {
+                channels: 2,
+                sample_rate: 48000,
+                bits: 32,
+                valid_bits: 32,
+                block_align: 8,
+                channel_mask: 3,
+                is_float: true,
+            },
+        })
+    };
     let (dsp, renderer) = make_renderer(
         48000,
         &layout,
@@ -1277,17 +1302,21 @@ fn run(
     let plan = LatencyPlan::resolve(opt.latency, &opt.buffering);
     let ring = make_ring(48000, 48000, &plan);
     let info = SessionInfo {
-        source: None,
-        output: None,
+        source: stream(&opt.source_id).filter(|_| !opt.demo),
+        output: stream(&opt.output_id),
         source_rate: 48000,
         output_rate: 48000,
         source_channels: layout.count(),
         mode: opt.latency,
         plan,
-        demo: true,
-        capture_mode: "test sound",
+        demo: opt.demo,
+        capture_mode: if opt.demo { "test sound" } else { "phone" },
         layout: layout.describe(),
-        output_map: "none (no output device without Windows)".into(),
+        output_map: if phone {
+            "left, right".into()
+        } else {
+            "none (no output device without Windows)".into()
+        },
         renderer,
     };
     let session = Arc::new(Session {
@@ -1301,16 +1330,55 @@ fn run(
         counters: Arc::new(AudioCounters::new()),
         info,
     });
-    dsp.publish_latency(false, &session.counters);
+    dsp.publish_latency(bypass.load(Ordering::Relaxed), &session.counters);
     *shared.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session.clone());
     shared.running.store(true, Ordering::SeqCst);
     events(EngineEvent::StateChanged);
     let (sh, se) = (shared.clone(), session.clone());
     let signal = opt.demo_signal;
-    let t = std::thread::spawn(move || demo_loop(sh, se, dsp, signal));
+    let mut test_sound = None;
+    if opt.demo {
+        test_sound = Some(std::thread::spawn(move || demo_loop(sh, se, dsp, signal)));
+        if phone {
+            let se = session.clone();
+            crate::phone::set_audio(Some(Box::new(move |_, out| {
+                se.ring.read(out, out.len() / 2, 2, 1.0, 48000);
+                se.counters
+                    .output_frames
+                    .fetch_add(out.len() as u64 / 2, Ordering::Relaxed);
+            })));
+        }
+    } else {
+        let mut dsp = dsp;
+        let fold = StereoFold::new(&se.layout);
+        crate::phone::set_audio(Some(Box::new(move |input, out| {
+            let t0 = Instant::now();
+            let n = (input.len() / 2).min(out.len() / 2);
+            render_block(
+                &se,
+                &mut dsp,
+                &fold,
+                bypass.load(Ordering::Relaxed),
+                input,
+                n,
+                out,
+            );
+            note_levels(&sh, &se, input, n, 2, out);
+            let c = &se.counters;
+            c.last_packet_frames.store(n as u32, Ordering::Relaxed);
+            c.capture_packets.fetch_add(1, Ordering::Relaxed);
+            c.capture_frames.fetch_add(n as u64, Ordering::Relaxed);
+            c.output_frames.fetch_add(n as u64, Ordering::Relaxed);
+            c.process.record(t0.elapsed());
+        })));
+    }
     // Drain the queue as an output device would.
     let mut tmp = vec![0f32; 480 * 2];
     while !shared.quit.load(Ordering::Relaxed) {
+        if phone {
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
+        }
         session.ring.read(&mut tmp, 48, 2, 1.0, 48000);
         session
             .counters
@@ -1322,7 +1390,13 @@ fn run(
             .record(session.ring.count() as u32);
         std::thread::sleep(Duration::from_millis(1));
     }
-    let _ = t.join();
+    crate::phone::set_audio(None);
+    if let Some(t) = test_sound {
+        let _ = t.join();
+    }
+    if let Some(t) = tracker {
+        t.stop();
+    }
     *shared.session.lock().unwrap_or_else(|e| e.into_inner()) = None;
     shared.running.store(false, Ordering::SeqCst);
     events(EngineEvent::StateChanged);
@@ -1331,7 +1405,7 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(not(windows))]
+    #[cfg(not(desktop))]
     use std::sync::mpsc;
 
     #[test]
@@ -1361,7 +1435,7 @@ mod tests {
 
     /// The test sound runs end to end on any system: a session starts, its counters move,
     /// diagnostics see it, and it stops cleanly.
-    #[cfg(not(windows))]
+    #[cfg(not(desktop))]
     #[test]
     fn test_sound_session_reports_diagnostics() {
         let (tx, rx) = mpsc::channel::<String>();
@@ -1808,7 +1882,7 @@ mod tests {
         );
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(desktop))]
     #[test]
     fn live_capture_without_windows_faults_with_a_reason() {
         let (tx, rx) = mpsc::channel::<FaultReason>();

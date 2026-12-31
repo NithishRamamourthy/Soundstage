@@ -1,0 +1,27 @@
+<!-- app/icon-src/icon.svg without its glow, scaled into an adaptive icon's safe area. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="1024" android:viewportHeight="1024">
+    <group android:pivotX="512" android:pivotY="512" android:scaleX="0.85" android:scaleY="0.85">
+        <path android:strokeWidth="30" android:strokeAlpha="0.7" android:pathData="M512,292a220,220 0,1 1,0 440a220,220 0,1 1,0 -440z">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="292" android:startY="292" android:endX="732" android:endY="732">
+                    <item android:offset="0" android:color="#5EEAD4" />
+                    <item android:offset="0.55" android:color="#60A5FA" />
+                    <item android:offset="1" android:color="#A78BFA" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M512,384a128,128 0,1 1,0 256a128,128 0,1 1,0 -256zM512,352l34,58h-68z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="384" android:startY="384" android:endX="640" android:endY="640">
+                    <item android:offset="0" android:color="#5EEAD4" />
+                    <item android:offset="0.55" android:color="#60A5FA" />
+                    <item android:offset="1" android:color="#A78BFA" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:fillColor="#5EEAD4" android:pathData="M512,178a34,34 0,1 1,0 68a34,34 0,1 1,0 -68z" />
+        <path android:fillColor="#60A5FA" android:pathData="M812,486a26,26 0,1 1,0 52a26,26 0,1 1,0 -52z" />
+        <path android:fillColor="#A78BFA" android:pathData="M212,486a26,26 0,1 1,0 52a26,26 0,1 1,0 -52z" />
+    </group>
+</vector>

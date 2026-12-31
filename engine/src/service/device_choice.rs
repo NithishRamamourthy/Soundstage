@@ -92,7 +92,8 @@ pub fn choose(
     let source = by_id(c.source)
         .filter(free)
         .or_else(|| capture("steam streaming speakers"))
-        .or_else(|| capture("virtual audio driver"));
+        .or_else(|| capture("virtual audio driver"))
+        .or_else(|| by_id(Some("phone"))); // phone::SOURCE_ID
     (output.cloned(), source.cloned())
 }
 

@@ -44,7 +44,7 @@ pub fn find_newer() -> Option<(String, String)> {
     Some((shown, url))
 }
 
-#[cfg(windows)]
+#[cfg(desktop)]
 mod sys {
     use crate::win::wide;
     use std::ffi::c_void;
@@ -144,7 +144,7 @@ mod sys {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 mod sys {
     pub fn get(_host: &str, _path: &str) -> Option<Vec<u8>> {
         None

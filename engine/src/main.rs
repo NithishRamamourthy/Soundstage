@@ -8,7 +8,7 @@
 // A console program, so `--selftest` prints where it is run; the app starts it with no
 // window and reads stdout and stderr through pipes.
 
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(not(desktop), allow(dead_code))]
 // The app's state event is one large json! literal.
 #![recursion_limit = "256"]
 
@@ -23,6 +23,8 @@ mod gameview;
 mod hal;
 mod mixer;
 mod pcm;
+#[cfg(not(desktop))]
+mod phone;
 mod pose;
 mod recovery;
 mod remap;
@@ -33,7 +35,7 @@ mod service;
 mod sony;
 mod tracker;
 mod wasapi;
-#[cfg(windows)]
+#[cfg(desktop)]
 mod win;
 
 fn main() {

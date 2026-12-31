@@ -132,10 +132,10 @@ impl DeviceEvent {
     }
 }
 
-#[cfg(windows)]
+#[cfg(desktop)]
 pub use imp::DeviceWatcher;
 
-#[cfg(windows)]
+#[cfg(desktop)]
 mod imp {
     use super::{DeviceEvent, DeviceState, Flow, Role};
     use crate::wasapi::Mta;
@@ -275,10 +275,10 @@ mod imp {
 }
 
 /// Without Windows there are no device notifications; recovery falls back to its timer.
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 pub struct DeviceWatcher;
 
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 impl DeviceWatcher {
     pub fn start(
         _cb: std::sync::Arc<dyn Fn(DeviceEvent) + Send + Sync>,

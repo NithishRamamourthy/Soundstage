@@ -1,5 +1,5 @@
 //! Small helpers shared by the Windows-only modules.
-#![cfg(windows)]
+#![cfg(desktop)]
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 

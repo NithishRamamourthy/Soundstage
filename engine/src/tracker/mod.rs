@@ -15,9 +15,9 @@ pub mod hid_desc;
 pub mod math;
 pub mod stats;
 
-#[cfg(windows)]
+#[cfg(desktop)]
 pub mod hid;
-#[cfg(windows)]
+#[cfg(desktop)]
 pub mod repair;
 
 use crate::pose::HeadPose;
@@ -111,7 +111,7 @@ fn deliver(pose: &HeadPose, filter: &mut filter::OrientationFilter, sample: &fil
     let _ = pose.on_orientation(head, Some(sensor));
 }
 
-#[cfg(windows)]
+#[cfg(desktop)]
 fn run(pose: Arc<HeadPose>, stop: Arc<AtomicBool>, log: Box<dyn Fn(String) + Send>) {
     use filter::{FilterConfig, OrientationFilter};
     use stats::{Backoff, SILENT_RECONNECT_SECONDS};
@@ -189,8 +189,11 @@ fn run(pose: Arc<HeadPose>, stop: Arc<AtomicBool>, log: Box<dyn Fn(String) + Sen
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 fn run(pose: Arc<HeadPose>, stop: Arc<AtomicBool>, log: Box<dyn Fn(String) + Send>) {
+    if crate::phone::connected() {
+        return follow_phone(pose, stop, log);
+    }
     pose.set_link(LinkState::Unavailable, None);
     log("Tracker: head tracking needs Windows".into());
     while !stop.load(Ordering::Relaxed) {
@@ -198,14 +201,47 @@ fn run(pose: Arc<HeadPose>, stop: Arc<AtomicBool>, log: Box<dyn Fn(String) + Sen
     }
 }
 
+/// Reads what the Android app passes on from the headphones' sensor; the app opens it.
+#[cfg(not(desktop))]
+fn follow_phone(pose: Arc<HeadPose>, stop: Arc<AtomicBool>, log: Box<dyn Fn(String) + Send>) {
+    use filter::{FilterConfig, MotionSample, OrientationFilter};
+    let readings = crate::phone::sensor();
+    let vec3 = |v: [f64; 3]| math::Vec3::new(v[0], v[1], v[2]);
+    let start = std::time::Instant::now();
+    let mut filter = OrientationFilter::new(FilterConfig::unsmoothed());
+    let mut connected = false;
+    while !stop.load(Ordering::Relaxed) {
+        if let Ok(r) = crate::phone::next_reading(&readings) {
+            if !connected {
+                connected = true;
+                // A sensor that restarts has a new reference direction.
+                filter = OrientationFilter::new(FilterConfig::unsmoothed());
+                pose.set_link(LinkState::Connected, Some("headphones".into()));
+                log("Tracker: reading the headphones' motion sensor".into());
+            }
+            let sample = MotionSample {
+                rotation_vector: vec3(r.rotation_vector),
+                angular_velocity: r.angular_velocity.map(vec3),
+                received_at: start.elapsed().as_secs_f64(),
+            };
+            deliver(&pose, &mut filter, &sample);
+        } else if connected && pose.silence_seconds() > stats::SILENT_RECONNECT_SECONDS {
+            connected = false;
+            pose.set_link(LinkState::Disconnected, None);
+            log("Tracker: the motion sensor went quiet".into());
+        }
+    }
+    crate::phone::sensor_off();
+}
+
 /// Runs the sensor repair, elevating if needed. 0 means fixed; 5 means the administrator
 /// prompt was declined.
 pub fn repair() -> i32 {
-    #[cfg(windows)]
+    #[cfg(desktop)]
     {
         repair::run_repair()
     }
-    #[cfg(not(windows))]
+    #[cfg(not(desktop))]
     {
         4
     }
@@ -213,11 +249,11 @@ pub fn repair() -> i32 {
 
 /// The repair step itself, in the elevated copy of the engine.
 pub fn repair_elevated() -> i32 {
-    #[cfg(windows)]
+    #[cfg(desktop)]
     {
         repair::elevated_repair()
     }
-    #[cfg(not(windows))]
+    #[cfg(not(desktop))]
     {
         4
     }
@@ -278,7 +314,7 @@ mod tests {
     fn tracker_reports_its_state_and_off_when_stopped() {
         let pose = Arc::new(HeadPose::default());
         let t = Tracker::start(pose.clone(), Box::new(|_| {}));
-        #[cfg(not(windows))]
+        #[cfg(not(desktop))]
         {
             // The thread reports Unavailable as it starts; allow a slow machine time.
             let mut state = pose.diagnostics().state.unwrap();
@@ -291,9 +327,9 @@ mod tests {
             }
             assert_eq!(state, TrackerState::Unavailable);
         }
-        #[cfg(windows)]
+        #[cfg(desktop)]
         let state = pose.diagnostics().state.unwrap();
-        #[cfg(windows)]
+        #[cfg(desktop)]
         assert_ne!(state, TrackerState::Off);
         t.stop();
         assert_eq!(pose.diagnostics().state, Some(TrackerState::Off));

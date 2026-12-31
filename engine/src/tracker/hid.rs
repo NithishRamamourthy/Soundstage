@@ -3,7 +3,7 @@
 //!
 //! Ported from sony-head-tracker by Nicholas Slattery and contributors (MIT License,
 //! see NOTICE.md).
-#![cfg(windows)]
+#![cfg(desktop)]
 
 use super::filter::MotionSample;
 use super::hid_desc::{decode_packed, decode_unit_exponent, descriptor_scale, sign_extend, Field};

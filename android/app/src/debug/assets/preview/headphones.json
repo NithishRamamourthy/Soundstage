@@ -1,0 +1,118 @@
+{
+ "connected": true,
+ "connecting": false,
+ "status": "Connected",
+ "audioOnly": null,
+ "model": "WH-1000XM6",
+ "firmware": "3.1.5",
+ "battery": 82,
+ "charging": false,
+ "codec": "LDAC",
+ "noise": {
+  "supported": true,
+  "mode": "nc",
+  "ambientLevel": 12,
+  "focusOnVoice": false,
+  "autoAmbientSupported": true,
+  "autoAmbient": false
+ },
+ "eq": {
+  "supported": true,
+  "preset": 160,
+  "bands": [
+   8,
+   7,
+   6,
+   5,
+   6,
+   6,
+   7,
+   8,
+   9,
+   7
+  ],
+  "centre": 6,
+  "presets": [
+   {
+    "value": 0,
+    "name": "Off"
+   },
+   {
+    "value": 48,
+    "name": "Heavy"
+   },
+   {
+    "value": 49,
+    "name": "Clear"
+   },
+   {
+    "value": 50,
+    "name": "Hard"
+   },
+   {
+    "value": 51,
+    "name": "Soft"
+   },
+   {
+    "value": 160,
+    "name": "Custom"
+   }
+  ]
+ },
+ "speakToChat": false,
+ "dsee": true,
+ "pauseWhenRemoved": true,
+ "priority": 0,
+ "autoPowerOff": 16,
+ "autoPowerOffOptions": [
+  16,
+  17
+ ],
+ "volume": 14,
+ "switches": [
+  {
+   "slot": 209,
+   "name": "Touch sensor control panel",
+   "on": true
+  },
+  {
+   "slot": 210,
+   "name": "Connect to 2 devices at once",
+   "on": false
+  },
+  {
+   "slot": 211,
+   "name": "Hear your own voice on calls",
+   "on": true
+  }
+ ],
+ "listening": {
+  "mode": "standard",
+  "roomSize": 1,
+  "backgroundMusic": true,
+  "cinema": true
+ },
+ "noiseButton": 2,
+ "voiceAssistant": {
+  "value": 255,
+  "available": true,
+  "options": [
+   {
+    "value": 48,
+    "name": "Phone's own assistant"
+   },
+   {
+    "value": 49,
+    "name": "Google Assistant"
+   },
+   {
+    "value": 52,
+    "name": "Sony Voice Control"
+   },
+   {
+    "value": 255,
+    "name": "None"
+   }
+  ]
+ }
+}

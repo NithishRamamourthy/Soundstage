@@ -1,0 +1,7 @@
+<!-- A listener between two loudspeakers. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M12,8a4,4 0,1 1,0 8a4,4 0,1 1,0 -8z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round"
+        android:pathData="M6.3,6.3a8,8 0,0 0,0 11.4M17.7,6.3a8,8 0,0 1,0 11.4M12,2.5v2" />
+</vector>

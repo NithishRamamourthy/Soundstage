@@ -5,7 +5,8 @@ name: build
 #   checks   (Linux, fast)  Rust unit tests, both engines' self-tests, the C# unit tests,
 #                           the cross-engine conformance suite, and the interface's script
 #                           syntax and element ids. Style and lint checks fail the build:
-#                           rustfmt (engine and shell), clippy with -D warnings on the engine
+#                           rustfmt (engine, shell and Android core), clippy with -D warnings on
+#                           the Android core, and on the engine
 #                           for Linux and the Windows target, the C# build with warnings as
 #                           errors, and dotnet format whitespace. Also checks that
 #                           THIRD-PARTY-NOTICES.txt matches both Cargo.lock files.
@@ -59,7 +60,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: engine
+          workspaces: |
+            engine
+            android/core
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -83,6 +86,7 @@ jobs:
         run: |
           cargo fmt --manifest-path engine/Cargo.toml --check
           cargo fmt --manifest-path app/src-tauri/Cargo.toml --check
+          cargo fmt --manifest-path android/core/Cargo.toml --check
 
       - name: Clippy, Rust engine (Linux)
         run: cargo clippy --release --locked --all-targets --manifest-path engine/Cargo.toml -- -D warnings
@@ -90,6 +94,13 @@ jobs:
       - name: Clippy, Rust engine (Windows target)
         # Also the compile check of the cfg(windows) code, before the slower Windows job.
         run: cargo clippy --release --locked --all-targets --manifest-path engine/Cargo.toml --target x86_64-pc-windows-msvc -- -D warnings
+
+      # ---- the engine as the Android app builds it ----
+      - name: Android core, unit tests and a made-up phone
+        run: cargo test --release --locked --manifest-path android/core/Cargo.toml
+
+      - name: Clippy, Android core
+        run: cargo clippy --release --locked --all-targets --manifest-path android/core/Cargo.toml -- -D warnings
 
       # ---- classic C# engine ----
       - name: Build the C# projects (warnings are errors)

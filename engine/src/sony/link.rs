@@ -246,7 +246,7 @@ pub fn open(
     Ok(SonyLink { inner })
 }
 
-#[cfg(windows)]
+#[cfg(desktop)]
 mod sys {
     use windows::core::GUID;
     use windows::Win32::Devices::Bluetooth::{AF_BTH, BTHPROTO_RFCOMM, SOCKADDR_BTH};
@@ -302,16 +302,10 @@ mod sys {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 mod sys {
-    pub fn connect(_address: u64, _service: u128) -> Result<usize, String> {
-        Err("Bluetooth is not available on this system.".into())
-    }
-    pub fn send(_s: usize, _buf: &[u8]) -> i32 {
-        -1
-    }
-    pub fn recv(_s: usize, _buf: &mut [u8]) -> i32 {
-        -1
-    }
-    pub fn close(_s: usize) {}
+    pub use crate::phone::{
+        control_close as close, control_connect as connect, control_receive as recv,
+        control_send as send,
+    };
 }

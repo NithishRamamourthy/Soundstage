@@ -136,7 +136,7 @@ impl Drop for ProcessCapture {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(desktop))]
 fn run(
     _pid: u32,
     _sources: &AppSources,
@@ -148,7 +148,7 @@ fn run(
     Err("capturing one app on its own works only on Windows".into())
 }
 
-#[cfg(windows)]
+#[cfg(desktop)]
 fn run(
     pid: u32,
     sources: &AppSources,
@@ -162,7 +162,7 @@ fn run(
     })
 }
 
-#[cfg(windows)]
+#[cfg(desktop)]
 mod imp {
     use super::super::sources::AppSources;
     use crate::pcm::{self, SampleFormat};
@@ -394,7 +394,7 @@ mod imp {
 }
 
 // The one test needs a platform without process loopback capture.
-#[cfg(all(test, not(windows)))]
+#[cfg(all(test, not(desktop)))]
 mod tests {
     use super::*;
 

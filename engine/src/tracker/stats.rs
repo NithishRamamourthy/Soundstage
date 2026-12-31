@@ -35,7 +35,7 @@ pub enum LinkState {
     /// No tracker running (spatial audio off or tracking not started).
     Off,
     /// This system has no head tracker support (not Windows).
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg_attr(desktop, allow(dead_code))]
     Unavailable,
     /// Looking for a headphone motion sensor.
     Searching,
