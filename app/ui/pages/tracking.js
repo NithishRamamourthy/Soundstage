@@ -51,12 +51,13 @@
   /** What the game view is doing, or what it still needs: [tag, kind, sentence]. */
   function gameViewStatus(g, state, status, untracked) {
     if (!g.enabled) return ["Off", "", ""];
+    if (g.mode !== "keys" && !g.clientInstalled) return ["Not available", "", "Files the smooth view needs are missing. Install Soundstage again."];
     if (untracked) return ["Not available", "", "These headphones have no motion sensor Soundstage can read."];
     if (!state.settings.tracking) return ["Waiting", "warn", "Turn on Head tracking in Settings below."];
     if (!state.isRunning) return ["Waiting", "warn", "Turn on spatial audio: head tracking runs only while it is on."];
     if (!status || !status.tracked) return ["Waiting", "warn", "Waiting for the headphones' motion sensor."];
     if (g.mode === "keys" && !g.leftKey && !g.rightKey) return ["Waiting", "warn", "Choose the look-left and look-right keys."];
-    return ["On", "ok", g.mode === "keys" ? "Keys are pressed only while a full-screen game is in front." : "Sending your head movement to opentrack."];
+    return ["On", "ok", g.mode === "keys" ? "Keys are pressed only while a full-screen game is in front." : "Games can follow your head. Start the game after switching this on."];
   }
 
   /** A dial (yaw, full turn) or a half dial (pitch, roll: -90..90). */
@@ -221,7 +222,7 @@
     const gameTag = h("span", { class: "tag" });
     const gameLine = h("p", { class: "note trk-game-line", role: "status" });
     const gameMode = h("select", { "aria-label": "How the game gets it" },
-      h("option", { value: "opentrack" }, "Smooth, through opentrack"), h("option", { value: "keys" }, "Look left / right keys"));
+      h("option", { value: "smooth" }, "Smooth view"), h("option", { value: "keys" }, "Look left / right keys"));
     const sGain = slider("View sensitivity", 0.5, 5, 0.1, "gain", "×", "How far the view turns for a turn of your head.");
     const sAngle = slider("Turn needed", 8, 60, 1, "angle", "°", "How far to turn before the key is held. It is let go as you turn back.");
     const keyRow = (label, key) => {
@@ -230,10 +231,11 @@
       return { key, input, row: h("div", { class: "row" }, h("div", { class: "row-text" }, h("div", { class: "row-title", text: label })), h("div", { class: "select-wrap compact" }, input)) };
     };
     const kLeft = keyRow("Look left key", "leftKey"), kRight = keyRow("Look right key", "rightKey");
-    const smoothBox = h("div", null, sGain.row,
-      h("p", { class: "note", text: "For games with TrackIR or FreeTrack support, such as Assetto Corsa. In the free opentrack app choose Input: UDP over network (port 4242) and Output: freetrack 2.0 Enhanced, then press Start. If left and right are swapped, invert Yaw in opentrack's output options." }));
+    const gYawInv = toggle("Swap left and right", "invertYaw", "If the view turns away from where you look."), gPitchInv = toggle("Swap up and down", "invertPitch");
+    const smoothBox = h("div", null, sGain.row, gYawInv.row, gPitchInv.row,
+      h("p", { class: "note", text: "For 64-bit games with TrackIR or FreeTrack support, such as Assetto Corsa and F1. Turn on TrackIR in the game's settings if it has the option. Do not run opentrack or the TrackIR software at the same time." }));
     const keysBox = h("div", null, sAngle.row, kLeft.row, kRight.row,
-      h("p", { class: "note", text: "For games without head tracking, such as Forza and F1. Set the same keys for looking left and right in the game's keyboard settings. Do not use your steering or pedal keys: Soundstage really presses them. Number pad keys act as arrows while Num Lock is off." }),
+      h("p", { class: "note", text: "For games without head tracking, such as Forza. Set the same keys for looking left and right in the game's keyboard settings. Do not use your steering or pedal keys: Soundstage really presses them. Number pad keys act as arrows while Num Lock is off." }),
       h("div", { class: "callout", role: "note", text: "Some online games forbid programs that press keys, and their anti-cheat may object. Check the game's rules first, or use this offline only." }));
     const gameBox = h("div", null, h("div", { class: "row" }, h("div", { class: "row-text" }, h("div", { class: "row-title", text: "How the game gets it" })), h("div", { class: "select-wrap compact" }, gameMode)), smoothBox, keysBox);
     const gameCard = h("div", { class: "card", style: "--i:3", "data-search": "trk-game" },
@@ -284,6 +286,7 @@
     const gamePill = (sl) => set(sl.pill, sl === sGain ? (+sl.input.value).toFixed(1) + " ×" : sl.input.value + "°");
     swGame.onchange = () => gameSend({ enabled: swGame.checked });
     gameMode.onchange = () => gameSend({ mode: gameMode.value });
+    for (const t of [gYawInv, gPitchInv]) t.input.onchange = () => gameSend({ [t.key]: t.input.checked });
     for (const k of [kLeft, kRight]) k.input.onchange = () => gameSend({ [k.key]: k.input.value });
     for (const sl of [sGain, sAngle]) {
       const soon = api.t.debounce((v) => gameSend({ [sl.key]: v }), 150);
@@ -306,6 +309,7 @@
       if (gameMode.value !== g.mode) gameMode.value = g.mode;
       smoothBox.hidden = g.mode === "keys";
       keysBox.hidden = g.mode !== "keys";
+      for (const t of [gYawInv, gPitchInv]) t.input.checked = !!g[t.key];
       for (const k of [kLeft, kRight]) if (k.input.value !== g[k.key]) k.input.value = g[k.key];
       for (const sl of [sGain, sAngle]) {
         if (isBusy(sl.input)) continue;

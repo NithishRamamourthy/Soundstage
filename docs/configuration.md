@@ -55,7 +55,7 @@ each is optional and missing values use defaults:
 | `Room` | Room acoustics preset, modelled room and impulse response | [dsp-and-room.md](dsp-and-room.md#room-room-in-settingsjson) |
 | `Spatial` | Speaker layout preset, custom speakers, distance cues | [spatial-audio.md](spatial-audio.md) |
 | `TrackingConfig` | Head tracking preset, sensitivity, smoothing, axes | [head-tracking.md](head-tracking.md#configuration) |
-| `GameView` | Head movement as the camera in games: on/off, opentrack or keys, sensitivity, angle, keys | [head-tracking.md](head-tracking.md#game-view) |
+| `GameView` | Head movement as the camera in games: on/off, smooth view or keys, sensitivity, angle, keys | [head-tracking.md](head-tracking.md#game-view) |
 | `Buffering` | Custom queue and buffer sizes, adaptive buffering | [engine-diagnostics.md](engine-diagnostics.md#settings) |
 | `Devices` | Chosen headphones, battery alerts, per-headphone presets, *Allow unverified controls* | [hardware-abstraction.md](hardware-abstraction.md#settings) |
 | `Mixer` | App groups, rules and per-app choices | [app-mixer.md](app-mixer.md) |

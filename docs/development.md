@@ -21,6 +21,10 @@ Windows (cmd):
 cargo build --release --locked --manifest-path engine\Cargo.toml
 engine\target\release\soundstage-engine.exe --selftest
 copy engine\target\release\soundstage-engine.exe app\src-tauri\binaries\soundstage-engine-x86_64-pc-windows-msvc.exe
+mkdir app\src-tauri\binaries\game-client
+copy engine\target\release\gameclient.dll app\src-tauri\binaries\game-client\NPClient64.dll
+copy engine\target\release\gameclient.dll app\src-tauri\binaries\game-client\freetrackclient64.dll
+copy engine\target\release\TrackIR.exe app\src-tauri\binaries\game-client\
 
 dotnet build Soundstage.slnx -c Release
 src\Soundstage.Cli\bin\Release\net10.0-windows\soundstage-cli.exe --selftest

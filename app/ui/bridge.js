@@ -183,7 +183,7 @@ window.Bridge = (() => {
       autoSwitchOutput: true, closeToTray: true, hotkeys: true, checkForUpdates: true, latency: 0, engine: 0,
       buffering: { queueMs: 0, maxQueueMs: 0, outputMs: 0, adaptive: true },
       trackingConfig: { mode: "Default", sensitivity: 1, smoothing: 0.5, predictionStrength: 1, invertYaw: false, invertPitch: false, invertRoll: false, pitchEnabled: true, rollEnabled: true },
-      gameView: { enabled: false, mode: "opentrack", gain: 2, angle: 20, leftKey: "", rightKey: "" },
+      gameView: { enabled: false, mode: "smooth", gain: 2, invertYaw: false, invertPitch: false, angle: 20, leftKey: "", rightKey: "", clientInstalled: true },
     },
     // "Use Soundstage defaults" as the Rust engine reports it (service/use_defaults.rs);
     // ?defaults=1 starts with it on. previewDefaults() below keeps it in step.

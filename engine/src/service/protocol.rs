@@ -619,6 +619,8 @@ fn spec(cmd: &str) -> Option<Spec> {
             ("enabled", Bool, false),
             ("mode", Str, false),
             ("gain", Num, false),
+            ("invertYaw", Bool, false),
+            ("invertPitch", Bool, false),
             ("angle", Num, false),
             ("leftKey", Str, false),
             ("rightKey", Str, false),

@@ -162,16 +162,25 @@ audio on, because the tracker only runs with a session, and it uses the head ang
 the scene's sensitivity and axis options. Straight ahead is the tracker's front, so
 Recentre (`Ctrl+Alt+R`) resets it; auto recentre slowly moves it while you look aside.
 
-- **Smooth, through opentrack** (`Mode` "opentrack"): for games with TrackIR or FreeTrack
-  support, such as Assetto Corsa. About 125 times a second the engine sends the angles to
-  [opentrack](https://github.com/opentrack/opentrack) on this PC: a UDP packet to
-  127.0.0.1:4242 with x, y, z (always 0), yaw, pitch and roll as six little-endian doubles.
-  Yaw and pitch are multiplied by `Gain`. When tracking ends, one packet looks straight
-  ahead. In opentrack choose Input *UDP over network* (port 4242) and Output *freetrack 2.0
-  Enhanced*, press *Start*, then start the game. If left and right are swapped, invert Yaw
-  in opentrack's output options.
-- **Look left / right keys** (`Mode` "keys"): for games without head tracking, such as Forza
-  and F1. Past `Angle` the chosen key is held, and let go once the head is back within 70 %
+- **Smooth view** (`Mode` "smooth"): for games with TrackIR or FreeTrack support, such as
+  Assetto Corsa and F1. No other program is needed; opentrack's game output is built in.
+  Switch it on before you start the game, and turn on TrackIR or head tracking in the game's
+  settings if it has the option (F1 25: *Eye and Head Tracking > Head Tracking with TrackIR*).
+  Yaw and pitch are multiplied by `Gain`; two switches turn them the other way round.
+- **How it reaches the game**: while it is on, the per-user registry entries
+  `Software\NaturalPoint\NATURALPOINT\NPClient Location` and
+  `Software\Freetrack\FreetrackClient` (value `Path`) point at Soundstage's `game-client`
+  folder. A game loads `NPClient64.dll` or `freetrackclient64.dll` from there (one library,
+  `engine/gameclient/`), which reads the pose from the shared memory `FT_SharedMem`; the
+  engine writes it about 125 times a second. `TrackIR.exe` in the same folder does nothing:
+  some games only look for a tracker while a program of that name runs. Switching off or
+  closing Soundstage puts the entries back and ends it.
+- **Its limits**: 64-bit games only, and not the few older ones that scramble TrackIR data
+  with their own key (DiRT 3, F1 2015, Project CARS 2). Do not run opentrack or the TrackIR
+  software at the same time. Close the game before you update Soundstage, because the game
+  keeps the library open.
+- **Look left / right keys** (`Mode` "keys"): for games without head tracking, such as
+  Forza. Past `Angle` the chosen key is held, and let go once the head is back within 70 %
   of it. Set the same keys in the game. Keys go only to a window that covers its whole
   screen, not to a maximised window with a title bar; a full-screen video counts too. While
   Num Lock is off, the number pad keys act as arrows, as they do on the keyboard. Keys are
@@ -186,12 +195,14 @@ offline only.
 | Key | Default | Range | Meaning |
 |---|---|---|---|
 | Enabled | false | | on/off |
-| Mode | "opentrack" | opentrack, keys | how the game gets it |
-| Gain | 2.0 | 0.5 to 5 | view degrees per head degree (opentrack) |
+| Mode | "smooth" | smooth, keys | how the game gets it |
+| Gain | 2.0 | 0.5 to 5 | view degrees per head degree (smooth) |
+| InvertYaw / InvertPitch | false | | turn the smooth view the other way |
 | Angle | 20 | 8 to 60 | degrees before a key is held (keys) |
 | LeftKey / RightKey | "" | A to Z, 0 to 9, Num0 to Num9, Left, Right, Up, Down | empty presses nothing |
 
-Not yet tried with real headphones or a real game.
+Checked with a stand-in program that finds, loads and reads the library as a game does. Not
+yet tried with real headphones or a real game.
 
 ## Protocol
 

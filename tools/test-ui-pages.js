@@ -71,7 +71,7 @@ ok(P.exeName("Game") === "game.exe" && P.exeName(" Discord.EXE ") === "discord.e
 {
   const gv = win.SoundstagePages.tracking._test.gameViewStatus;
   const on = { isRunning: true, settings: { tracking: true } }, live = { tracked: true }, g = { enabled: true, mode: "keys", leftKey: "Q", rightKey: "" };
-  ok(gv(Object.assign({}, g, { enabled: false }), on, live, null)[0] === "Off" && gv(g, on, live, null)[0] === "On" && gv(Object.assign({}, g, { mode: "opentrack", leftKey: "" }), on, live, null)[0] === "On", "game view: off and on");
+  ok(gv(Object.assign({}, g, { enabled: false }), on, live, null)[0] === "Off" && gv(g, on, live, null)[0] === "On" && gv(Object.assign({}, g, { mode: "smooth", leftKey: "", clientInstalled: true }), on, live, null)[0] === "On" && gv(Object.assign({}, g, { mode: "smooth" }), on, live, null)[0] === "Not available", "game view: off and on");
   ok(/spatial audio/.test(gv(g, { isRunning: false, settings: { tracking: true } }, live, null)[2]) && /Head tracking/.test(gv(g, { isRunning: true, settings: { tracking: false } }, live, null)[2]) && /Choose/.test(gv(Object.assign({}, g, { leftKey: "" }), on, live, null)[2]) && gv(g, on, live, "x")[0] === "Not available", "game view: says what is missing");
 }
 let w = P.withRule([{ app: "game.exe", profile: "Gaming", missing: false }], "Discord", "Communication");

@@ -653,9 +653,7 @@ impl AppService {
             "tracking.setConfig" => {
                 Ok(json!({ "trackingConfig": self.settings.tracking_config.sanitized().to_json() }))
             }
-            "gameView.setConfig" => {
-                Ok(json!({ "gameView": self.settings.game_view.sanitized().to_json() }))
-            }
+            "gameView.setConfig" => Ok(json!({ "gameView": self.game_view_json() })),
             c if c.starts_with("mixer.") => {
                 self.mixer_reply.take().unwrap_or_else(|| Ok(json!({})))
             }
@@ -1014,6 +1012,13 @@ impl AppService {
             },
             other => log(&format!("unknown command: {}", other)),
         }
+    }
+
+    /// The game view's settings, and whether the files the smooth view needs are there.
+    fn game_view_json(&self) -> Value {
+        let mut v = self.settings.game_view.sanitized().to_json();
+        v["clientInstalled"] = json!(crate::gameview::client_installed());
+        v
     }
 
     fn apply_pose_settings(&self) {
@@ -1811,7 +1816,7 @@ impl AppService {
                     "latency": self.settings.latency.clamp(0, 2),
                     "engine": self.settings.engine.clamp(0, 1),
                     "trackingConfig": self.settings.tracking_config.sanitized().to_json(),
-                    "gameView": self.settings.game_view.sanitized().to_json(),
+                    "gameView": self.game_view_json(),
                     "buffering": {
                         "queueMs": self.settings.buffering.queue_ms,
                         "maxQueueMs": self.settings.buffering.max_queue_ms,

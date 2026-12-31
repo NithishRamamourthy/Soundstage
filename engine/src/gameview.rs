@@ -1,21 +1,27 @@
 //! Head movement as the camera in games: turn your head to look at the mirrors.
 //!
 //! Two ways, chosen in settings ("GameView"):
-//! - "opentrack": the head angles go to the free opentrack app on this PC (its "UDP over
-//!   network" input), which passes them to games with head tracking support.
+//! - "smooth": the view follows the head in games with TrackIR or FreeTrack support. While
+//!   switched on, the registry entries those games read point at Soundstage's "game-client"
+//!   folder; the library there reads the angles from shared memory (gameclient/).
 //! - "keys": past a set angle the game's own look-left or look-right key is held, for games
 //!   without head tracking. Keys are only pressed while a full-screen window is in front,
 //!   so turning your head never types into another program.
 
 use crate::pose::HeadPose;
+use heap::Heap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::net::{Ipv4Addr, UdpSocket};
+use std::path::PathBuf;
+use std::process::Child;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// opentrack's default "UDP over network" port.
-const OPENTRACK_PORT: u16 = 4242;
+#[path = "../gameclient/heap.rs"]
+#[allow(dead_code)]
+mod heap;
+
 /// How often the pose is passed on while switched on, and how often the switch is checked.
 const PERIOD: Duration = Duration::from_millis(8);
 const IDLE_PERIOD: Duration = Duration::from_millis(200);
@@ -23,7 +29,7 @@ const IDLE_PERIOD: Duration = Duration::from_millis(200);
 /// does not flicker at the edge.
 const RELEASE_AT: f64 = 0.7;
 
-pub const MODE_OPENTRACK: &str = "opentrack";
+pub const MODE_SMOOTH: &str = "smooth";
 pub const MODE_KEYS: &str = "keys";
 const GAIN_RANGE: (f64, f64) = (0.5, 5.0);
 const ANGLE_RANGE: (f64, f64) = (8.0, 60.0);
@@ -33,8 +39,11 @@ const ANGLE_RANGE: (f64, f64) = (8.0, 60.0);
 pub struct GameViewConfig {
     pub enabled: bool,
     pub mode: String,
-    /// opentrack: how many degrees the view turns for a degree of the head.
+    /// Smooth: how many degrees the view turns for a degree of the head.
     pub gain: f64,
+    /// Smooth: for games that turn the other way.
+    pub invert_yaw: bool,
+    pub invert_pitch: bool,
     /// Keys: how far to turn (degrees) before the key is held.
     pub angle: f64,
     /// Keys: names from `key`; empty until the user picks them, because a guess could steer.
@@ -46,8 +55,10 @@ impl Default for GameViewConfig {
     fn default() -> Self {
         GameViewConfig {
             enabled: false,
-            mode: MODE_OPENTRACK.into(),
+            mode: MODE_SMOOTH.into(),
             gain: 2.0,
+            invert_yaw: false,
+            invert_pitch: false,
             angle: 20.0,
             left_key: String::new(),
             right_key: String::new(),
@@ -67,10 +78,12 @@ impl GameViewConfig {
             mode: if self.mode == MODE_KEYS {
                 MODE_KEYS
             } else {
-                MODE_OPENTRACK
+                MODE_SMOOTH
             }
             .into(),
             gain: num(self.gain, GAIN_RANGE, d.gain),
+            invert_yaw: self.invert_yaw,
+            invert_pitch: self.invert_pitch,
             angle: num(self.angle, ANGLE_RANGE, d.angle),
             left_key: name(&self.left_key),
             right_key: name(&self.right_key),
@@ -82,21 +95,29 @@ impl GameViewConfig {
             "enabled": self.enabled,
             "mode": self.mode,
             "gain": self.gain,
+            "invertYaw": self.invert_yaw,
+            "invertPitch": self.invert_pitch,
             "angle": self.angle,
             "leftKey": self.left_key,
             "rightKey": self.right_key,
         })
     }
 
-    /// Applies a `gameView.setConfig` command: any of enabled, mode, gain, angle, leftKey
-    /// and rightKey (types already checked by the protocol). Nothing changes on an error.
+    /// Applies a `gameView.setConfig` command: any of enabled, mode, gain, invertYaw,
+    /// invertPitch, angle, leftKey and rightKey (types already checked by the protocol). Nothing changes on an error.
     pub fn apply_command(&mut self, args: &Value) -> Result<(), String> {
         let mut next = self.sanitized();
-        if let Some(v) = args.get("enabled").and_then(Value::as_bool) {
-            next.enabled = v;
+        for (arg, slot) in [
+            ("enabled", &mut next.enabled),
+            ("invertYaw", &mut next.invert_yaw),
+            ("invertPitch", &mut next.invert_pitch),
+        ] {
+            if let Some(v) = args.get(arg).and_then(Value::as_bool) {
+                *slot = v;
+            }
         }
         if let Some(m) = args.get("mode").and_then(Value::as_str) {
-            if m != MODE_OPENTRACK && m != MODE_KEYS {
+            if m != MODE_SMOOTH && m != MODE_KEYS {
                 return Err(format!("unknown game view mode: {}", m));
             }
             next.mode = m.into();
@@ -157,7 +178,7 @@ fn key(name: &str) -> Option<Key> {
 struct State {
     config: GameViewConfig,
     held: Option<Key>,
-    /// opentrack last got a real pose, so it needs one "straight ahead" when that ends.
+    /// The game last got a real pose, so it needs one "straight ahead" when that ends.
     sending: bool,
 }
 
@@ -165,19 +186,10 @@ struct State {
 trait Output {
     fn game_in_front(&self) -> bool;
     fn key(&mut self, key: Key, down: bool);
-    fn packet(&mut self, bytes: &[u8]);
-}
-
-/// opentrack's datagram: x, y, z (cm), yaw, pitch, roll (degrees) as little-endian doubles.
-fn packet(yaw: f64, pitch: f64, roll: f64) -> [u8; 48] {
-    let mut out = [0; 48];
-    for (slot, v) in out
-        .chunks_exact_mut(8)
-        .zip([0.0, 0.0, 0.0, yaw, pitch, roll])
-    {
-        slot.copy_from_slice(&v.to_le_bytes());
-    }
-    out
+    /// Whether games should find Soundstage as their head tracker.
+    fn offer(&mut self, on: bool);
+    /// Yaw, pitch and roll in degrees; positive is right, up and right.
+    fn view(&mut self, angles: [f64; 3]);
 }
 
 impl State {
@@ -216,18 +228,19 @@ impl State {
         }
         self.hold(want, out);
 
+        out.offer(self.config.enabled && !keys);
         match pose.filter(|_| !keys) {
             Some((yaw, pitch, roll)) => {
-                let g = self.config.gain;
-                out.packet(&packet(
-                    (yaw * g).clamp(-180.0, 180.0),
-                    (pitch * g).clamp(-90.0, 90.0),
+                let gain = |invert: bool| self.config.gain * if invert { -1.0 } else { 1.0 };
+                out.view([
+                    (yaw * gain(self.config.invert_yaw)).clamp(-180.0, 180.0),
+                    (pitch * gain(self.config.invert_pitch)).clamp(-90.0, 90.0),
                     roll,
-                ));
+                ]);
                 self.sending = true;
             }
             None if self.sending => {
-                out.packet(&packet(0.0, 0.0, 0.0));
+                out.view([0.0; 3]);
                 self.sending = false;
             }
             None => {}
@@ -252,9 +265,7 @@ impl GameView {
     /// Runs until `stopped`; `live` says whether the pose is current (a session runs with
     /// head tracking on). Lets go of any held key before returning.
     pub fn run(&self, pose: &HeadPose, live: impl Fn() -> bool, stopped: impl Fn() -> bool) {
-        let mut out = System {
-            socket: UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).ok(),
-        };
+        let mut out = System::default();
         while !stopped() {
             let on = {
                 let mut s = self.lock();
@@ -269,11 +280,37 @@ impl GameView {
             std::thread::sleep(if on { PERIOD } else { IDLE_PERIOD });
         }
         self.lock().tick(None, &mut out);
+        out.offer(false);
     }
 }
 
+/// The folder with the files games load, next to this program. None if it is incomplete.
+fn client_folder() -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.with_file_name("game-client");
+    ["NPClient64.dll", "freetrackclient64.dll", "TrackIR.exe"]
+        .iter()
+        .all(|f| dir.join(f).is_file())
+        .then_some(dir)
+}
+
+/// Whether the smooth view can work in this copy of Soundstage.
+pub fn client_installed() -> bool {
+    client_folder().is_some()
+}
+
+#[derive(Default)]
 struct System {
-    socket: Option<UdpSocket>,
+    heap: Option<&'static Heap>,
+    offered: bool,
+    /// What the registry entries held before, put back afterwards.
+    entries: Vec<registry::Entry>,
+    companion: Option<Child>,
+}
+
+impl Drop for System {
+    fn drop(&mut self) {
+        self.offer(false);
+    }
 }
 
 impl Output for System {
@@ -283,11 +320,168 @@ impl Output for System {
     fn key(&mut self, key: Key, down: bool) {
         send_key(key, down);
     }
-    fn packet(&mut self, bytes: &[u8]) {
-        if let Some(s) = &self.socket {
-            // Fails while opentrack is not running, which is fine.
-            let _ = s.send_to(bytes, (Ipv4Addr::LOCALHOST, OPENTRACK_PORT));
+    fn offer(&mut self, on: bool) {
+        if on == self.offered {
+            return;
         }
+        self.offered = on;
+        if !on {
+            for e in self.entries.drain(..) {
+                e.restore();
+            }
+            if let Some(mut c) = self.companion.take() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            return;
+        }
+        let Some(dir) = client_folder() else {
+            crate::service::protocol::log("Game view: the game-client folder is missing.");
+            return;
+        };
+        // Before games are told, so they find the memory with its first values.
+        self.heap = open_heap();
+        // Games append the file name, so the folder ends with a slash (as opentrack writes it).
+        let path = format!("{}/", dir.display()).replace('\\', "/");
+        self.entries = registry::point_at(&path);
+        self.companion = std::process::Command::new(dir.join("TrackIR.exe"))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok();
+    }
+
+    fn view(&mut self, angles: [f64; 3]) {
+        if let Some(h) = self.heap {
+            write_pose(h, angles);
+        }
+    }
+}
+
+/// Writes a pose in FreeTrack's terms: radians, with yaw and pitch the other way round.
+fn write_pose(h: &Heap, [yaw, pitch, roll]: [f64; 3]) {
+    let radians = [-yaw, -pitch, roll].map(|v| (v.to_radians() as f32).to_bits());
+    for (i, v) in radians.into_iter().enumerate() {
+        h.data[heap::POSE + i].store(v, Relaxed);
+        h.data[heap::RAW_POSE + i].store(v, Relaxed);
+    }
+    // A game that has just registered waits for its number to come back.
+    h.game_id_echo.store(h.game_id.load(Relaxed), Relaxed);
+    h.data[heap::DATA_ID].fetch_add(1, Relaxed);
+}
+
+#[cfg(windows)]
+fn open_heap() -> Option<&'static Heap> {
+    let h = Heap::open()?;
+    h.data[heap::CAM_WIDTH].store(100, Relaxed);
+    h.data[heap::CAM_HEIGHT].store(250, Relaxed);
+    for t in &h.table {
+        t.store(0, Relaxed);
+    }
+    Some(h)
+}
+
+#[cfg(not(windows))]
+fn open_heap() -> Option<&'static Heap> {
+    None
+}
+
+/// Where games look up the folder of their head tracking library (per user).
+/// After a crash the entries keep pointing at Soundstage, which is harmless: TrackIR and
+/// opentrack write their own each time they start.
+#[cfg(windows)]
+mod registry {
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::System::Registry::*;
+
+    const KEYS: [PCWSTR; 2] = [
+        w!("Software\\NaturalPoint\\NATURALPOINT\\NPClient Location"),
+        w!("Software\\Freetrack\\FreetrackClient"),
+    ];
+
+    pub struct Entry {
+        key: PCWSTR,
+        ours: String,
+        before: Option<String>,
+    }
+
+    fn read(key: PCWSTR) -> Option<String> {
+        let mut buf = [0u16; 1024];
+        let mut bytes = std::mem::size_of_val(&buf) as u32;
+        unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key,
+                w!("Path"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut bytes),
+            )
+        }
+        .ok()
+        .ok()?;
+        let len = (bytes as usize / 2).saturating_sub(1);
+        Some(String::from_utf16_lossy(&buf[..len]))
+    }
+
+    fn write(key: PCWSTR, value: &str) {
+        let v = HSTRING::from(value);
+        let r = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key,
+                w!("Path"),
+                REG_SZ.0,
+                Some(v.as_ptr().cast()),
+                (v.len() as u32 + 1) * 2,
+            )
+        };
+        if r.is_err() {
+            crate::service::protocol::log(&format!("Game view: registry entry: {:?}", r));
+        }
+    }
+
+    /// Points both entries at `folder`; `Entry::restore` undoes it.
+    pub fn point_at(folder: &str) -> Vec<Entry> {
+        KEYS.map(|key| {
+            let before = read(key).filter(|v| v != folder);
+            write(key, folder);
+            Entry {
+                key,
+                ours: folder.into(),
+                before,
+            }
+        })
+        .into()
+    }
+
+    impl Entry {
+        pub fn restore(self) {
+            // Another tracker has taken over meanwhile: leave it alone.
+            if read(self.key).as_ref() != Some(&self.ours) {
+                return;
+            }
+            match self.before {
+                Some(v) => write(self.key, &v),
+                None => unsafe {
+                    let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, self.key, w!("Path"));
+                },
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod registry {
+    #[allow(dead_code)]
+    pub struct Entry;
+    pub fn point_at(_folder: &str) -> Vec<Entry> {
+        Vec::new()
+    }
+    impl Entry {
+        pub fn restore(self) {}
     }
 }
 
@@ -385,7 +579,8 @@ mod tests {
     struct Fake {
         front: bool,
         keys: Vec<(u16, bool)>,
-        packets: Vec<Vec<u8>>,
+        views: Vec<[f64; 3]>,
+        offered: bool,
     }
     impl Output for Fake {
         fn game_in_front(&self) -> bool {
@@ -394,8 +589,11 @@ mod tests {
         fn key(&mut self, key: Key, down: bool) {
             self.keys.push((key.vk, down));
         }
-        fn packet(&mut self, bytes: &[u8]) {
-            self.packets.push(bytes.to_vec());
+        fn offer(&mut self, on: bool) {
+            self.offered = on;
+        }
+        fn view(&mut self, angles: [f64; 3]) {
+            self.views.push(angles);
         }
     }
 
@@ -423,7 +621,7 @@ mod tests {
             },
         );
         s.tick(Some((-90.0, 0.0, 0.0)), &mut o);
-        assert!(o.keys.is_empty() && o.packets.is_empty());
+        assert!(o.keys.is_empty() && o.views.is_empty() && !o.offered);
     }
 
     #[test]
@@ -444,7 +642,7 @@ mod tests {
         s.tick(Some((-30.0, 0.0, 0.0)), &mut o);
         s.tick(Some((30.0, 0.0, 0.0)), &mut o);
         assert_eq!(o.keys, [(Q, true), (Q, false), (0x66, true)]);
-        assert!(o.packets.is_empty());
+        assert!(o.views.is_empty() && !o.offered);
     }
 
     #[test]
@@ -462,7 +660,7 @@ mod tests {
                 Some((-30.0, 0.0, 0.0))
             },
             |s, _| {
-                s.config.mode = MODE_OPENTRACK.into();
+                s.config.mode = MODE_SMOOTH.into();
                 Some((-30.0, 0.0, 0.0))
             },
         ];
@@ -493,28 +691,36 @@ mod tests {
     }
 
     #[test]
-    fn opentrack_gets_scaled_angles_then_straight_ahead_once() {
-        let mut s = state(json!({"enabled": true, "gain": 3}));
+    fn smooth_view_gets_scaled_angles_then_straight_ahead_once() {
+        let mut s = state(json!({"enabled": true, "gain": 3, "invertPitch": true}));
         let mut o = Fake::default();
+        s.tick(None, &mut o);
+        assert!(
+            o.offered && o.views.is_empty(),
+            "offered before a pose, for a game starting up"
+        );
         s.tick(Some((-20.0, 5.0, 4.0)), &mut o);
         s.tick(Some((100.0, -80.0, 0.0)), &mut o);
         s.tick(None, &mut o);
         s.tick(None, &mut o);
-        let read = |p: &Vec<u8>| -> Vec<f64> {
-            p.chunks(8)
-                .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
-                .collect()
-        };
-        let got: Vec<_> = o.packets.iter().map(read).collect();
-        assert_eq!(
-            got,
-            [
-                [0.0, 0.0, 0.0, -60.0, 15.0, 4.0],
-                [0.0, 0.0, 0.0, 180.0, -90.0, 0.0],
-                [0.0; 6],
-            ]
-        );
-        assert!(o.keys.is_empty());
+        assert_eq!(o.views, [[-60.0, -15.0, 4.0], [180.0, 90.0, 0.0], [0.0; 3]]);
+        s.config.enabled = false;
+        s.tick(None, &mut o);
+        assert!(!o.offered && o.keys.is_empty());
+    }
+
+    #[test]
+    fn pose_is_written_in_freetrack_terms() {
+        // SAFETY: all fields are atomic integers, for which zero is valid.
+        let h: Heap = unsafe { std::mem::zeroed() };
+        assert_eq!(std::mem::size_of::<Heap>(), 108);
+        h.game_id.store(8114, Relaxed);
+        write_pose(&h, [90.0, 45.0, -10.0]);
+        let v = |i: usize| f32::from_bits(h.data[heap::POSE + i].load(Relaxed)).to_degrees();
+        assert!((v(0) + 90.0).abs() < 1e-3 && (v(1) + 45.0).abs() < 1e-3);
+        assert!((v(2) + 10.0).abs() < 1e-3);
+        assert_eq!(h.game_id_echo.load(Relaxed), 8114);
+        assert_eq!(h.data[heap::DATA_ID].load(Relaxed), 1);
     }
 
     #[test]
@@ -536,9 +742,6 @@ mod tests {
             serde_json::from_value(json!({"Enabled": true, "Mode": "x", "RightKey": "F4"}))
                 .unwrap();
         let s = edited.sanitized();
-        assert_eq!(
-            (s.mode.as_str(), s.right_key.as_str()),
-            (MODE_OPENTRACK, "")
-        );
+        assert_eq!((s.mode.as_str(), s.right_key.as_str()), (MODE_SMOOTH, ""));
     }
 }
