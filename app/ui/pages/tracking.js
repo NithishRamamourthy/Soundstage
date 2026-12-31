@@ -40,6 +40,25 @@
     Streaming: ["Streaming", "ok"], Stalled: ["No data for a moment", "warn"], Disconnected: ["Sensor lost, retrying", "bad"],
   };
   const PRESETS = ["Relaxed", "Default", "Fast"];
+  // The engine's names for the keys the game view may hold (engine/src/gameview.rs).
+  const GAME_KEYS = [
+    ["Letters", [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map((k) => [k, k])],
+    ["Digits", [..."0123456789"].map((k) => [k, k])],
+    ["Number pad", [..."0123456789"].map((k) => ["Num" + k, "Num " + k])],
+    ["Arrows", ["Left", "Right", "Up", "Down"].map((k) => [k, k + " arrow"])],
+  ];
+
+  /** What the game view is doing, or what it still needs: [tag, kind, sentence]. */
+  function gameViewStatus(g, state, status, untracked) {
+    if (!g.enabled) return ["Off", "", ""];
+    if (g.mode !== "keys" && !g.clientInstalled) return ["Not available", "", "Files the smooth view needs are missing. Install Soundstage again."];
+    if (untracked) return ["Not available", "", "These headphones have no motion sensor Soundstage can read."];
+    if (!state.settings.tracking) return ["Waiting", "warn", "Turn on Head tracking in Settings below."];
+    if (!state.isRunning) return ["Waiting", "warn", "Turn on spatial audio: head tracking runs only while it is on."];
+    if (!status || !status.tracked) return ["Waiting", "warn", "Waiting for the headphones' motion sensor."];
+    if (g.mode === "keys" && !g.leftKey && !g.rightKey) return ["Waiting", "warn", "Choose the look-left and look-right keys."];
+    return ["On", "ok", g.mode === "keys" ? "Keys are pressed only while a full-screen game is in front." : "Games can follow your head. Start the game after switching this on."];
+  }
 
   /** A dial (yaw, full turn) or a half dial (pitch, roll: -90..90). */
   function gauge(label, full) {
@@ -198,7 +217,33 @@
       h("div", { class: "row column", "data-search": "trk-prediction" }, h("div", { class: "row-line" }, h("div", { class: "row-title", text: "Motion prediction" }), predictionText), prediction),
       cfgNote, cfgBox);
 
-    el.append(liveCard, h("div", { class: "trk-grid" }, h("div", { class: "trk-col" }, oriCard, statsCard), setCard));
+    // ------------------------------------------------------------- game view
+    const swGame = h("input", { type: "checkbox", "aria-label": "Use head movement in games" });
+    const gameTag = h("span", { class: "tag" });
+    const gameLine = h("p", { class: "note trk-game-line", role: "status" });
+    const gameMode = h("select", { "aria-label": "How the game gets it" },
+      h("option", { value: "smooth" }, "Smooth view"), h("option", { value: "keys" }, "Look left / right keys"));
+    const sGain = slider("View sensitivity", 0.5, 5, 0.1, "gain", "×", "How far the view turns for a turn of your head.");
+    const sAngle = slider("Turn needed", 8, 60, 1, "angle", "°", "How far to turn before the key is held. It is let go as you turn back.");
+    const keyRow = (label, key) => {
+      const input = h("select", { "aria-label": label }, h("option", { value: "" }, "Not set"),
+        GAME_KEYS.map(([group, keys]) => h("optgroup", { label: group }, keys.map(([v, t]) => h("option", { value: v }, t)))));
+      return { key, input, row: h("div", { class: "row" }, h("div", { class: "row-text" }, h("div", { class: "row-title", text: label })), h("div", { class: "select-wrap compact" }, input)) };
+    };
+    const kLeft = keyRow("Look left key", "leftKey"), kRight = keyRow("Look right key", "rightKey");
+    const gYawInv = toggle("Swap left and right", "invertYaw", "If the view turns away from where you look."), gPitchInv = toggle("Swap up and down", "invertPitch");
+    const smoothBox = h("div", null, sGain.row, gYawInv.row, gPitchInv.row,
+      h("p", { class: "note", text: "For 64-bit games with TrackIR or FreeTrack support, such as Assetto Corsa and F1. Turn on TrackIR in the game's settings if it has the option. Do not run opentrack or the TrackIR software at the same time." }));
+    const keysBox = h("div", null, sAngle.row, kLeft.row, kRight.row,
+      h("p", { class: "note", text: "For games without head tracking, such as Forza. Set the same keys for looking left and right in the game's keyboard settings. Do not use your steering or pedal keys: Soundstage really presses them. Number pad keys act as arrows while Num Lock is off." }),
+      h("div", { class: "callout", role: "note", text: "Some online games forbid programs that press keys, and their anti-cheat may object. Check the game's rules first, or use this offline only." }));
+    const gameBox = h("div", null, h("div", { class: "row" }, h("div", { class: "row-text" }, h("div", { class: "row-title", text: "How the game gets it" })), h("div", { class: "select-wrap compact" }, gameMode)), smoothBox, keysBox);
+    const gameCard = h("div", { class: "card", style: "--i:3", "data-search": "trk-game" },
+      h("div", { class: "card-head" }, h("h2", { text: "Game view" }), gameTag),
+      h("div", { class: "row" }, h("div", { class: "row-text" }, h("div", { class: "row-title", text: "Use head movement in games" }), h("div", { class: "row-sub", text: "Turn your head to look at the mirrors. Recentre (Ctrl+Alt+R) sets straight ahead." })), h("label", { class: "switch" }, swGame, h("span"))),
+      gameLine, gameBox);
+
+    el.append(liveCard, h("div", { class: "trk-grid" }, h("div", { class: "trk-col" }, oriCard, statsCard), h("div", { class: "trk-col" }, gameCard, setCard)));
 
     // ---------------------------------------------------------------- input
     const paint = (input) => input.style.setProperty("--p", ((input.value - input.min) / (input.max - input.min)) * 100 + "%");
@@ -237,6 +282,42 @@
       const ok = await api.confirm({ title: "Reset head tracking?", body: "Preset Default, sensitivity 1, all axes followed and none inverted. Motion prediction and auto recentre stay as they are.", ok: "Reset", icon: "reset" });
       if (ok) cfgSend({ mode: "Default", sensitivity: 1, invertYaw: false, invertPitch: false, invertRoll: false, pitchEnabled: true, rollEnabled: true });
     };
+    const gameSend = (patch) => api.request("gameView.setConfig", patch).catch((e) => { api.toast("Game view: " + errText(e), "error"); renderGame(); });
+    const gamePill = (sl) => set(sl.pill, sl === sGain ? (+sl.input.value).toFixed(1) + " ×" : sl.input.value + "°");
+    swGame.onchange = () => gameSend({ enabled: swGame.checked });
+    gameMode.onchange = () => gameSend({ mode: gameMode.value });
+    for (const t of [gYawInv, gPitchInv]) t.input.onchange = () => gameSend({ [t.key]: t.input.checked });
+    for (const k of [kLeft, kRight]) k.input.onchange = () => gameSend({ [k.key]: k.input.value });
+    for (const sl of [sGain, sAngle]) {
+      const soon = api.t.debounce((v) => gameSend({ [sl.key]: v }), 150);
+      sl.input.oninput = () => { markBusy(sl.input); paint(sl.input); gamePill(sl); soon(+sl.input.value); };
+    }
+    function renderGame() {
+      const g = state && state.settings && state.settings.gameView;
+      const usable = !!g && api.has("gameView");
+      gameCard.classList.toggle("disabled-card", !usable);
+      for (const input of gameCard.querySelectorAll("input, select")) input.disabled = !usable;
+      const [tag, kind, line] = usable ? gameViewStatus(g, state, status, untracked())
+        : ["Not available", "", state && state.engine === "classic" ? "Needs the new engine (Settings > Audio engine)." : ""];
+      gameTag.className = "tag " + kind;
+      set(gameTag, tag);
+      set(gameLine, line);
+      gameLine.hidden = !line;
+      gameBox.hidden = !usable || !g.enabled;
+      if (!usable) return;
+      swGame.checked = g.enabled;
+      if (gameMode.value !== g.mode) gameMode.value = g.mode;
+      smoothBox.hidden = g.mode === "keys";
+      keysBox.hidden = g.mode !== "keys";
+      for (const t of [gYawInv, gPitchInv]) t.input.checked = !!g[t.key];
+      for (const k of [kLeft, kRight]) if (k.input.value !== g[k.key]) k.input.value = g[k.key];
+      for (const sl of [sGain, sAngle]) {
+        if (isBusy(sl.input)) continue;
+        sl.input.value = g[sl.key];
+        paint(sl.input);
+        gamePill(sl);
+      }
+    }
     function moveMode(mode) {
       const btns = Array.from(modeSeg.querySelectorAll("button"));
       const i = Math.max(0, btns.findIndex((b) => b.dataset.mode === mode));
@@ -430,17 +511,18 @@
     }
 
     // --------------------------------------------------------------- wiring
-    api.on("state", (st) => { const was = state && state.isRunning; state = st; renderSettings(); renderTracking(); if (st.isRunning !== was) snapshot(); });
+    api.on("state", (st) => { const was = state && state.isRunning; state = st; renderSettings(); renderGame(); renderTracking(); if (st.isRunning !== was) snapshot(); });
     api.on("tracking", (t) => { tracking = t; renderTracking(); });
-    api.on("headphones", renderTracking);
-    api.on("status", onStatus);
-    api.on("engineInfo", () => { renderSettings(); snapshot(); });
+    api.on("headphones", () => { renderTracking(); renderGame(); });
+    api.on("status", (st) => { const was = status && status.tracked; onStatus(st); if (st.tracked !== was) renderGame(); });
+    api.on("engineInfo", () => { renderSettings(); renderGame(); snapshot(); });
     function snapshot() {
       if (!api.has("tracking.diagnostics")) return;
       api.request("tracking.snapshot").then((t) => { if (alive && t) { tracking = t; renderTracking(); } }).catch(() => {});
     }
     for (const input of [prediction, sSens.input, sSmooth.input, sPred.input]) paint(input);
     renderSettings();
+    renderGame();
     renderTracking();
     snapshot();
     raf = requestAnimationFrame(frame);
@@ -459,9 +541,11 @@
       { label: "Tracking preset", keywords: ["relaxed", "default", "fast", "custom", "mode"], anchor: "trk-mode" },
       { label: "Sensitivity, smoothing and prediction strength", keywords: ["sensitivity", "smoothing", "jitter", "prediction"], anchor: "trk-settings" },
       { label: "Invert or ignore axes", keywords: ["invert", "pitch", "roll", "yaw", "axis"], anchor: "trk-axes" },
+      { label: "Game view: look around in games", keywords: ["game", "racing", "mirror", "camera", "opentrack", "trackir", "look left", "look right", "forza", "f1", "assetto corsa"], anchor: "trk-game" },
       { label: "Motion prediction", keywords: ["prediction", "milliseconds", "latency", "look ahead"], anchor: "trk-prediction" },
       { label: "Tracker update rate and jitter", keywords: ["rate", "jitter", "dropped", "invalid", "delay", "quaternion"], anchor: "trk-stats" },
     ],
+    _test: { gameViewStatus },
     mount(el, api) { if (teardown) teardown(); teardown = mount(el, api); },
     unmount() { if (teardown) teardown(); teardown = null; },
   };

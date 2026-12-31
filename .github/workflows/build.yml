@@ -234,6 +234,12 @@ jobs:
         run: |
           Copy-Item engine\target\release\soundstage-engine.exe app\src-tauri\binaries\soundstage-engine-x86_64-pc-windows-msvc.exe
           Copy-Item dist\engine\soundstage-engine-classic.exe app\src-tauri\binaries\soundstage-engine-classic-x86_64-pc-windows-msvc.exe
+          # What games load for the game view: one library under the two names games look for.
+          $game = 'app\src-tauri\binaries\game-client'
+          New-Item -ItemType Directory -Force $game | Out-Null
+          Copy-Item engine\target\release\gameclient.dll $game\NPClient64.dll
+          Copy-Item engine\target\release\gameclient.dll $game\freetrackclient64.dll
+          Copy-Item engine\target\release\TrackIR.exe $game\
 
       - name: Clippy, Tauri shell
         # Needs the engine binaries above (tauri-build checks externalBin) and Windows.
@@ -290,6 +296,7 @@ jobs:
           Copy-Item LICENSE, NOTICE.md, THIRD-PARTY-NOTICES.txt dist\portable\
           Copy-Item src\Soundstage.Engine\Assets\sony-head-tracker.LICENSE.txt dist\portable\
           Copy-Item -Recurse assets\ear-profiles dist\portable\ear-profiles
+          Copy-Item -Recurse app\src-tauri\binaries\game-client dist\portable\game-client
           Compress-Archive -Path dist\portable\* -DestinationPath dist\out\Soundstage-portable.zip
           Get-ChildItem dist\out | Format-Table Name, Length
 
@@ -316,6 +323,7 @@ jobs:
           Expand-Archive dist\out\Soundstage-portable.zip -DestinationPath $x
           $required = 'Soundstage.exe', 'soundstage-engine.exe', 'soundstage-engine-classic.exe',
                       'LICENSE', 'NOTICE.md', 'THIRD-PARTY-NOTICES.txt', 'sony-head-tracker.LICENSE.txt',
+                      'game-client\NPClient64.dll', 'game-client\freetrackclient64.dll', 'game-client\TrackIR.exe',
                       'ear-profiles\index.json', 'ear-profiles\SADIE-LICENSE.txt', 'ear-profiles\ATTRIBUTION.txt'
           foreach ($r in $required) { if (-not (Test-Path (Join-Path $x $r))) { $problems += "portable zip lacks $r" } }
           $notices = Join-Path $x 'THIRD-PARTY-NOTICES.txt'

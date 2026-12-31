@@ -87,6 +87,9 @@ pub struct AppSettings {
     /// Head tracking preferences beyond the keys above (see tracker/config.rs).
     #[serde(default)]
     pub tracking_config: crate::tracker::config::TrackingConfig,
+    /// Head movement as the camera in games (see gameview.rs). Never part of a profile.
+    #[serde(default)]
+    pub game_view: crate::gameview::GameViewConfig,
     /// Advanced buffer overrides on top of `latency` (see `ring::BufferConfig`).
     #[serde(default)]
     pub buffering: crate::ring::BufferConfig,
@@ -137,6 +140,7 @@ impl Default for AppSettings {
             room: Default::default(),
             spatial: Default::default(),
             tracking_config: Default::default(),
+            game_view: Default::default(),
             buffering: crate::ring::BufferConfig::default(),
             devices: Default::default(),
             mixer: Default::default(),

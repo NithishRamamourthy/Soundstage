@@ -8,10 +8,22 @@ license = "MIT"
 edition = "2021"
 rust-version = "1.80"
 publish = false
+default-run = "soundstage-engine"
 
 [[bin]]
 name = "soundstage-engine"
 path = "src/main.rs"
+
+# What games load to read head movement (src/gameview.rs), and the program some of them look
+# for. Shipped in the "game-client" folder; see docs/head-tracking.md#game-view.
+[lib]
+name = "gameclient"
+path = "gameclient/lib.rs"
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "TrackIR"
+path = "gameclient/trackir.rs"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -27,6 +39,7 @@ features = [
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
+    "Win32_System_Memory",
     "Win32_System_Threading",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
@@ -36,6 +49,8 @@ features = [
     "Win32_Media",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",

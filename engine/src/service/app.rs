@@ -137,6 +137,8 @@ pub struct AppService {
     auto: super::auto_profiles::Switcher,
     /// Headphone correction: the model in use and its headphones' sound (app/correction_cmds.rs).
     hpc: correction_cmds::HpcState,
+    game_view: Arc<crate::gameview::GameView>,
+    game_view_thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl AppService {
@@ -204,6 +206,8 @@ impl AppService {
             mixer_reply: None,
             auto: Default::default(),
             hpc: Default::default(),
+            game_view: Default::default(),
+            game_view_thread: None,
         };
         app.engine.set_fx(app.fx.clone());
         // Processing overlay, room and match direct, from the settings in effect.
@@ -217,6 +221,7 @@ impl AppService {
                 .resolve(),
         );
         app.apply_pose_settings();
+        app.game_view.configure(&app.settings.game_view);
         (app, rx)
     }
 
@@ -279,6 +284,21 @@ impl AppService {
                     emit("tracking", engine.pose.diagnostics().to_json());
                 }
             });
+        }
+        {
+            // Head movement as the camera in games.
+            let (engine, tracking) = (self.engine.clone(), self.tracking.clone());
+            let (view, stop) = (self.game_view.clone(), self.timers_stop.clone());
+            self.game_view_thread = std::thread::Builder::new()
+                .name("game view".into())
+                .spawn(move || {
+                    view.run(
+                        &engine.pose,
+                        || engine.is_running() && tracking.load(Ordering::Relaxed),
+                        || stop.load(Ordering::Relaxed),
+                    )
+                })
+                .ok();
         }
         let p = self.poster.clone();
         self.every(Duration::from_millis(200), move || {
@@ -377,6 +397,19 @@ impl AppService {
             return;
         }
         match cmd.as_str() {
+            "gameView.setConfig" => poster.post(move |s| {
+                match s.settings.game_view.apply_command(&a.0) {
+                    Ok(()) => {
+                        s.settings.save();
+                        s.game_view.configure(&s.settings.game_view);
+                    }
+                    Err(e) => {
+                        log(&e);
+                        protocol::mark_rejected(e);
+                    }
+                }
+                s.emit_state();
+            }),
             "hello" => poster.post(|s| {
                 s.emit_state();
                 s.headphones.emit_state();
@@ -620,6 +653,7 @@ impl AppService {
             "tracking.setConfig" => {
                 Ok(json!({ "trackingConfig": self.settings.tracking_config.sanitized().to_json() }))
             }
+            "gameView.setConfig" => Ok(json!({ "gameView": self.game_view_json() })),
             c if c.starts_with("mixer.") => {
                 self.mixer_reply.take().unwrap_or_else(|| Ok(json!({})))
             }
@@ -978,6 +1012,13 @@ impl AppService {
             },
             other => log(&format!("unknown command: {}", other)),
         }
+    }
+
+    /// The game view's settings, and whether the files the smooth view needs are there.
+    fn game_view_json(&self) -> Value {
+        let mut v = self.settings.game_view.sanitized().to_json();
+        v["clientInstalled"] = json!(crate::gameview::client_installed());
+        v
     }
 
     fn apply_pose_settings(&self) {
@@ -1645,6 +1686,10 @@ impl AppService {
 
     fn shutdown(&mut self) {
         self.timers_stop.store(true, Ordering::SeqCst);
+        // It lets go of a key it holds before it ends.
+        if let Some(t) = self.game_view_thread.take() {
+            let _ = t.join();
+        }
         self.headphones.shutdown();
         // Undo a solo's mutes and stop separate app captures.
         self.mixer.shutdown(&mut self.settings.mixer);
@@ -1771,6 +1816,7 @@ impl AppService {
                     "latency": self.settings.latency.clamp(0, 2),
                     "engine": self.settings.engine.clamp(0, 1),
                     "trackingConfig": self.settings.tracking_config.sanitized().to_json(),
+                    "gameView": self.game_view_json(),
                     "buffering": {
                         "queueMs": self.settings.buffering.queue_ms,
                         "maxQueueMs": self.settings.buffering.max_queue_ms,

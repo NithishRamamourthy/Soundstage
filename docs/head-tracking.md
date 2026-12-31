@@ -154,6 +154,56 @@ filter tuned to pass a 2.5 rad/s turn nearly unfiltered, as the old filter did.
 The classic C# engine does not use this block, but it keeps it when it saves settings, so
 switching engines does not reset `TrackingConfig`.
 
+## Game view
+
+*Head tracking > Game view* lets the head move the camera in games, for example to look at
+the mirrors (`engine/src/gameview.rs`). Off by default. It needs head tracking and spatial
+audio on, because the tracker only runs with a session, and it uses the head angles without
+the scene's sensitivity and axis options. Straight ahead is the tracker's front, so
+Recentre (`Ctrl+Alt+R`) resets it; auto recentre slowly moves it while you look aside.
+
+- **Smooth view** (`Mode` "smooth"): for games with TrackIR or FreeTrack support, such as
+  Assetto Corsa and F1. No other program is needed; opentrack's game output is built in.
+  Switch it on before you start the game, and turn on TrackIR or head tracking in the game's
+  settings if it has the option (F1 25: *Eye and Head Tracking > Head Tracking with TrackIR*).
+  Yaw and pitch are multiplied by `Gain`; two switches turn them the other way round.
+- **How it reaches the game**: while it is on, the per-user registry entries
+  `Software\NaturalPoint\NATURALPOINT\NPClient Location` and
+  `Software\Freetrack\FreetrackClient` (value `Path`) point at Soundstage's `game-client`
+  folder. A game loads `NPClient64.dll` or `freetrackclient64.dll` from there (one library,
+  `engine/gameclient/`), which reads the pose from the shared memory `FT_SharedMem`; the
+  engine writes it about 125 times a second. `TrackIR.exe` in the same folder does nothing:
+  some games only look for a tracker while a program of that name runs. Switching off or
+  closing Soundstage puts the entries back and ends it.
+- **Its limits**: 64-bit games only, and not the few older ones that scramble TrackIR data
+  with their own key (DiRT 3, F1 2015, Project CARS 2). Do not run opentrack or the TrackIR
+  software at the same time. Close the game before you update Soundstage, because the game
+  keeps the library open.
+- **Look left / right keys** (`Mode` "keys"): for games without head tracking, such as
+  Forza. Past `Angle` the chosen key is held, and let go once the head is back within 70 %
+  of it. Set the same keys in the game. Keys go only to a window that covers its whole
+  screen, not to a maximised window with a title bar; a full-screen video counts too. While
+  Num Lock is off, the number pad keys act as arrows, as they do on the keyboard. Keys are
+  let go when the window, tracking or the switch changes. A game started as administrator
+  does not receive them unless Soundstage runs as administrator too.
+
+Some online games forbid programs that press keys. Check the game's rules, or use the keys
+offline only.
+
+`GameView` in settings.json (`gameView.setConfig` takes the same names in camelCase):
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| Enabled | false | | on/off |
+| Mode | "smooth" | smooth, keys | how the game gets it |
+| Gain | 2.0 | 0.5 to 5 | view degrees per head degree (smooth) |
+| InvertYaw / InvertPitch | false | | turn the smooth view the other way |
+| Angle | 20 | 8 to 60 | degrees before a key is held (keys) |
+| LeftKey / RightKey | "" | A to Z, 0 to 9, Num0 to Num9, Left, Right, Up, Down | empty presses nothing |
+
+Checked with a stand-in program that finds, loads and reads the library as a game does. Not
+yet tried with real headphones or a real game.
+
 ## Protocol
 
 Commands (app to engine, JSON lines):

@@ -16,7 +16,7 @@ speakers stay fixed in the room as you turn your head; without it they turn with
 > run without audio devices, Bluetooth or a motion sensor: see the
 > [known limitations](docs/known-limitations.md) and the [hardware test list](docs/hardware-testing.md).
 
-![Soundstage 0.12.0 dashboard](docs/screenshots/dashboard.png)
+![Soundstage 0.13.0 dashboard](docs/screenshots/dashboard.png)
 
 | | |
 |---|---|
@@ -24,7 +24,7 @@ speakers stay fixed in the room as you turn your head; without it they turn with
 | ![Head tracking](docs/screenshots/tracking.png) **Head tracking** | ![Room acoustics](docs/screenshots/room.png) **Room acoustics** |
 | ![HRTF library](docs/screenshots/hrtf.png) **Ear profile (HRTF) library** | ![Diagnostics](docs/screenshots/diagnostics.png) **Diagnostics** |
 
-*Screenshots of the 0.12.0 interface, taken in the app's built-in preview mode, which fills the
+*Screenshots of the 0.13.0 interface, taken in the app's built-in preview mode, which fills the
 pages with sample values (no engine or headphones attached), at a 1280 x 800 window.*
 
 ## Install
@@ -78,6 +78,9 @@ Sony model connected over Bluetooth; see [docs/compatibility.md](docs/compatibil
 - Live tracking from the headphone's own motion sensor, with prediction that doesn't overshoot when you stop, auto recentre and Recentre
 - Sensor status, update rate and rejected readings; smooth recovery after the sensor drops out
 - Relaxed / Default / Fast presets, sensitivity, smoothing, prediction strength, inverted axes, yaw-only mode
+- Game view: turn your head to look at the mirrors in racing games, smoothly in games with TrackIR or FreeTrack support (Assetto Corsa, F1; no opentrack needed) or by holding the look left / right keys in others (Forza). Not tried in a real game yet
+
+![Game view on the Head tracking page](docs/screenshots/gameview.png)
 
 **App mixer** ([app-mixer.md](docs/app-mixer.md))
 
